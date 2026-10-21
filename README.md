@@ -126,4 +126,4 @@ S3 SDK 和环境变量模板已准备，具体存储服务、客户端和上传�
 
 Redis、消息队列、Worker、Kafka、React Native、Expo 和 contracts 包未纳入当前工程。认证、场景数据、Command、历史、资源处理和业务接口均未实现。
 
-原始规划见 [3D 空间编辑器项目规划与架构设计](./3D空间编辑器项目规划与架构设计.md)，当前工程范围见 [初始化决策](./docs/decisions/0001-scaffold.md)，当前阶段的后端策略见 [冻结 Nest 业务开发](./docs/decisions/0002-defer-nest.md)。
+当前工程范围见 [初始化决策](./docs/decisions/0001-scaffold.md)，当前阶段的后端策略见 [冻结 Nest 业务开发](./docs/decisions/0002-defer-nest.md)。

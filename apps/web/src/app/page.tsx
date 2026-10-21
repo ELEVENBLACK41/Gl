@@ -1,69 +1,32 @@
-import Image from "next/image";
+import { Viewer } from "@gl/viewer-web";
 
+/* 组合网站页面与查看器；三维场景的渲染和视角控制由 viewer-web 提供。 */
 export default function Home() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="flex h-dvh min-h-[420px] flex-col bg-[#edf1f4] text-[#26394b]">
+      <header className="flex items-center justify-between gap-4 border-b border-[#d6dfe6] bg-white px-5 py-4 sm:px-8">
+        <div className="flex items-center gap-4">
+          <span className="font-mono text-sm font-semibold tracking-[0.12em]">
+            GL SPACE
+          </span>
+          <span aria-hidden="true" className="h-4 w-px bg-[#d6dfe6]" />
+          <h1 className="text-sm font-medium">场景预览</h1>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+        <span className="text-xs text-[#607587]">透视视图</span>
+      </header>
+
+      <section aria-label="三维场景" className="relative min-h-0 flex-1">
+        <Viewer />
+        <div className="pointer-events-none absolute left-5 top-5 sm:left-8 sm:top-6">
+          <p className="text-sm font-medium">立方体</p>
+          <p className="mt-1 font-mono text-xs text-[#607587]">1 × 1 × 1 m</p>
         </div>
-      </main>
-    </div>
+      </section>
+
+      <footer className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-[#d6dfe6] bg-white px-5 py-3 text-xs text-[#607587] sm:px-8">
+        <p>左键拖动旋转 · 滚轮缩放 · 触屏双指缩放</p>
+        <p>网格间距 1 m</p>
+      </footer>
+    </main>
   );
 }

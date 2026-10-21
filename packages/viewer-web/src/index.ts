@@ -1,1 +1,1 @@
-export {};
+export { Viewer } from "./canvas/viewer";
