@@ -1,0 +1,129 @@
+# GL Space Editor
+
+3D 空间编辑器的基础工程。使用 pnpm workspace + Turborepo，按规划文档和 [Pascal Editor](https://github.com/pascalorg/editor#repository-architecture) 的模块职责划分目录。
+
+当前只有框架模板、工程配置、依赖和目录占位，没有编辑器或业务功能。
+
+当前阶段冻结 Nest 业务开发，优先完成浏览器中的场景编辑、撤销重做、本地保存与预览。保留 API 和服务端基础设施目录，默认开发启动不运行它们；启用云端业务前再评估后端需求。
+
+## 环境与启动
+
+- Node.js：当前按 22.21.1 初始化，版本记录在 `.node-version`。
+- pnpm：10.24.0，版本记录在根 `package.json`。
+- Docker：仅在需要启动本地 PostgreSQL 时使用。
+
+在仓库根目录执行：
+
+```sh
+pnpm install
+pnpm dev
+```
+
+Web：<http://localhost:3000>，保留 Next.js 默认欢迎页。
+
+API：手动运行 `pnpm dev:api` 后使用 <http://localhost:3001>，保留 NestJS 默认 Hello World。
+
+`pnpm dev` 与 `pnpm dev:web` 启动 Web 及其依赖包的开发任务，包括 `scene-core` 的 TypeScript 监听，不启动 API 或 `server-infra` 的监听。`pnpm dev:api` 保留为手动启动后端的入口，启动前会构建其共享依赖；后续共享依赖修改仍需另外编译并重启 API。
+
+全仓 `build` 和 `typecheck` 仍覆盖保留的后端包，以检查工程兼容性。冻结的是业务开发和默认开发启动；数据库命令仅按需手动执行。
+
+## 目录
+
+```text
+apps/
+  web/                 Next.js + React，页面与应用集成
+  api/                 NestJS，业务 API 的宿主
+packages/
+  scene-core/          场景 Schema、数据模型、命令、历史和序列化
+  nodes/               墙、门、窗、楼板、家具与楼层的构件能力
+  viewer-web/          R3F 画布、渲染、几何、资源和展示动画
+  editor-web/          工具、选择、吸附、面板、快捷键和编辑状态
+  ui-web/              Tailwind CSS + shadcn/ui 的公共配置
+  api-client/          API 请求与客户端类型
+  server-infra/        Prisma、PostgreSQL 和 S3 基础设施
+tooling/
+  typescript/          共享 TypeScript 配置
+infra/
+  compose.yaml         可选的本地 PostgreSQL
+docs/
+  decisions/           工程决策记录
+```
+
+业务子目录通过 `.gitkeep` 保留。共享包中的 `index.ts` 是空导出入口。
+
+## 已配置的技术
+
+| 范围 | 依赖 |
+| --- | --- |
+| Web | Next.js、React、Tailwind CSS、TanStack Query |
+| 3D | Three.js、React Three Fiber、Drei |
+| 数据与状态 | Zustand、Zod、Immer |
+| 动画 | GSAP、@gsap/react |
+| UI | shadcn CLI、Radix Slot、Lucide、CVA、clsx、tailwind-merge |
+| API | NestJS、Config、Swagger、class-validator、class-transformer |
+| 服务端基础设施 | Prisma 7、PostgreSQL 驱动与适配器、AWS S3 SDK |
+| 工程工具 | TypeScript、Turborepo、Biome、Vitest、Playwright |
+
+常用共享依赖版本统一放在 `pnpm-workspace.yaml` 的 catalog 中，实际安装版本由根目录 `pnpm-lock.yaml` 固定。Prisma 使用稳定的 7.x。
+
+## 常用命令
+
+```sh
+pnpm build            # 按依赖顺序构建共享服务端包、Web 和 API
+pnpm typecheck        # 检查工作区 TypeScript 配置
+pnpm lint             # Biome 检查
+pnpm format           # 格式化工程文件
+pnpm test             # Vitest，目前没有测试用例
+pnpm test:e2e         # Playwright，目前没有测试用例
+```
+
+Playwright 的浏览器在开始编写端到端用例时再安装：`pnpm exec playwright install chromium`。
+
+## UI 组件
+
+已配置 `apps/web` 与 `packages/ui-web` 的 `components.json`、基础主题和 `cn` 工具。
+
+需要具体组件时，在根目录运行：
+
+```sh
+pnpm --filter @gl/ui-web ui:add button
+```
+
+组件会添加到 `packages/ui-web/src/components`，应用通过 `@gl/ui-web/components/button` 引用。
+
+## 数据库与对象存储
+
+PostgreSQL 只提供本地 Compose 配置，初始化工程时不启动容器。
+
+```sh
+pnpm infra:up
+pnpm infra:down
+```
+
+Compose 的数据库为 `gl_space_editor`，用户名为 `gl`，密码 `gl_local` 仅用于本地开发，端口绑定在 `127.0.0.1:5432`。
+
+需要配置时，将相应目录的 `.env.example` 复制为 `.env`。Web、API 和 `server-infra` 各自维护自己的环境文件。
+
+`packages/server-infra/prisma/schema.prisma` 只有 generator 和 PostgreSQL datasource，没有业务模型。定义模型后再执行：
+
+```sh
+pnpm db:generate
+pnpm db:migrate
+pnpm db:studio
+```
+
+S3 SDK 和环境变量模板已准备，具体存储服务、客户端和上传接口后续实现。
+
+## 模块约束
+
+- `scene-core` 保持与 React、DOM、Three.js、GSAP 和 Nest 解耦；使用 Zustand 时从 `zustand/vanilla` 引用。
+- `viewer-web` 能独立使用；`editor-web` 组合查看器和工具界面。
+- `nodes` 不反向引用查看器和编辑器。
+- `ui-web` 不依赖场景与编辑器包，保持通用组件职责。
+- Web 通过 HTTP 调用 API，不导入 `apps/api` 或 `server-infra`。
+- Node 共享包输出到 `dist`；Web 共享包直接暴露源码，由 Next.js 编译。
+- Nest 默认监听自己的源码；修改服务端共享包后，需重启 API 进程以加载新的输出。
+
+Redis、消息队列、Worker、Kafka、React Native、Expo 和 contracts 包未纳入当前工程。认证、场景数据、Command、历史、资源处理和业务接口均未实现。
+
+原始规划见 [3D 空间编辑器项目规划与架构设计](./3D空间编辑器项目规划与架构设计.md)，当前工程范围见 [初始化决策](./docs/decisions/0001-scaffold.md)，当前阶段的后端策略见 [冻结 Nest 业务开发](./docs/decisions/0002-defer-nest.md)。

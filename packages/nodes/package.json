@@ -1,0 +1,26 @@
+{
+  "name": "@gl/nodes",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@gl/scene-core": "workspace:*"
+  },
+  "peerDependencies": {
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "@gl/typescript-config": "workspace:*",
+    "typescript": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "three": "catalog:",
+    "@types/three": "catalog:"
+  }
+}

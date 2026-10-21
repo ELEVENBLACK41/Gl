@@ -1,0 +1,33 @@
+{
+  "name": "@gl/web",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "typecheck": "next typegen && tsc --noEmit",
+    "ui:add": "pnpm --filter @gl/ui-web ui:add"
+  },
+  "dependencies": {
+    "@gl/editor-web": "workspace:*",
+    "@gl/viewer-web": "workspace:*",
+    "@gl/api-client": "workspace:*",
+    "@gl/ui-web": "workspace:*",
+    "next": "16.4.2",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "three": "catalog:",
+    "@tanstack/react-query": "catalog:"
+  },
+  "devDependencies": {
+    "@gl/typescript-config": "workspace:*",
+    "typescript": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@types/three": "catalog:",
+    "tailwindcss": "catalog:",
+    "@tailwindcss/turbopack": "^4.3.3"
+  }
+}

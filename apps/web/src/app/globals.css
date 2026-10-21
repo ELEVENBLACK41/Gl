@@ -1,0 +1,4 @@
+@import "@gl/ui-web/styles.css";
+
+@source "../../../../packages/editor-web/src";
+@source "../../../../packages/viewer-web/src";
