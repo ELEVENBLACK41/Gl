@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit"
   },
   "dependencies": {
-    "@gl/scene-core": "workspace:*",
+    "@gl/core": "workspace:*",
     "@gl/server-infra": "workspace:*",
     "@nestjs/common": "catalog:",
     "@nestjs/core": "catalog:",

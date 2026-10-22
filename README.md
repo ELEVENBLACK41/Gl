@@ -23,7 +23,7 @@ Web：<http://localhost:3000>，保留 Next.js 默认欢迎页。
 
 API：手动运行 `pnpm dev:api` 后使用 <http://localhost:3001>，保留 NestJS 默认 Hello World。
 
-`pnpm dev` 与 `pnpm dev:web` 启动 Web 及其依赖包的开发任务，包括 `scene-core` 的 TypeScript 监听，不启动 API 或 `server-infra` 的监听。`pnpm dev:api` 保留为手动启动后端的入口，启动前会构建其共享依赖；后续共享依赖修改仍需另外编译并重启 API。
+`pnpm dev` 与 `pnpm dev:web` 启动 Web 及其依赖包的开发任务，包括 `core` 的 TypeScript 监听，不启动 API 或 `server-infra` 的监听。`pnpm dev:api` 保留为手动启动后端的入口，启动前会构建其共享依赖；后续共享依赖修改仍需另外编译并重启 API。
 
 全仓 `build` 和 `typecheck` 仍覆盖保留的后端包，以检查工程兼容性。冻结的是业务开发和默认开发启动；数据库命令仅按需手动执行。
 
@@ -34,7 +34,7 @@ apps/
   web/                 Next.js + React，页面与应用集成
   api/                 NestJS，业务 API 的宿主
 packages/
-  scene-core/          场景 Schema、数据模型、命令、历史和序列化
+  core/                场景 Schema、数据模型、命令、历史和序列化
   nodes/               墙、门、窗、楼板、家具与楼层的构件能力
   viewer-web/          R3F 画布、渲染、几何、资源和展示动画
   editor-web/          工具、选择、吸附、面板、快捷键和编辑状态
@@ -116,7 +116,7 @@ S3 SDK 和环境变量模板已准备，具体存储服务、客户端和上传�
 
 ## 模块约束
 
-- `scene-core` 保持与 React、DOM、Three.js、GSAP 和 Nest 解耦；使用 Zustand 时从 `zustand/vanilla` 引用。
+- `core` 保持与 React、DOM、Three.js、GSAP 和 Nest 解耦；使用 Zustand 时从 `zustand/vanilla` 引用。
 - `viewer-web` 能独立使用；`editor-web` 组合查看器和工具界面。
 - `nodes` 不反向引用查看器和编辑器。
 - `ui-web` 不依赖场景与编辑器包，保持通用组件职责。

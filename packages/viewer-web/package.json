@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@gl/scene-core": "workspace:*",
+    "@gl/core": "workspace:*",
     "@gl/nodes": "workspace:*",
     "@react-three/fiber": "catalog:",
     "@react-three/drei": "catalog:",

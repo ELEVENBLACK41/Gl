@@ -14,7 +14,7 @@
 
 shadcn/ui 采用 CLI 与源码组件的方式组织，先准备基础主题和路径配置；具体组件在实际需要时添加。
 
-scene-core 与 server-infra 为可构建的 Node 共享包；其他 Web 包直接暴露 TypeScript 源码，由 Next.js 编译。核心场景类型与前端视图依赖保持分开。
+core 与 server-infra 为可构建的 Node 共享包；其他 Web 包直接暴露 TypeScript 源码，由 Next.js 编译。核心场景类型与前端视图依赖保持分开。
 
 Prisma 当前的 latest 标签为候选版本，初始化固定在稳定 7.x 系列。版本组合由根锁文件记录。
 

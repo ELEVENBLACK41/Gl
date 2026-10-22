@@ -1,5 +1,5 @@
 {
-  "name": "@gl/scene-core",
+  "name": "@gl/core",
   "version": "0.0.0",
   "private": true,
   "type": "commonjs",

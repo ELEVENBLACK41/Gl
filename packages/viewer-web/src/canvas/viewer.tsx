@@ -42,7 +42,7 @@ export function Viewer() {
       <OrbitControls
         makeDefault
         target={[0, 0.5, 0]}
-        enablePan={false}
+        enablePan={true}
         minDistance={2}
         maxDistance={16}
         maxPolarAngle={Math.PI / 2 - 0.05}

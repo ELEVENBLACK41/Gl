@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   transpilePackages: [
-    "@gl/scene-core",
+    "@gl/core",
     "@gl/nodes",
     "@gl/viewer-web",
     "@gl/editor-web",
