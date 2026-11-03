@@ -1,5 +1,6 @@
-/* 最后修改时间：2026-11-02；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-03；Edit By 性感蟑螂-Sliye */
 
+import type { NodeRegistry } from "../registry/registry.js";
 import { type BaseNode, SceneDocumentSchema } from "../schema/index.js";
 
 /* 组合字段与通用关系校验；建筑归属等领域规则由对应领域包负责 */
@@ -127,9 +128,67 @@ const ValidatedSceneDocumentSchema = SceneDocumentSchema.superRefine(
 );
 
 /*
- * 校验 input 中的未知场景数据，先解析字段，再检查节点索引、根节点和父链
+ * 校验 input 中的未知场景数据，通过 registry 查找宿主已注册的节点定义
+ * 依次执行节点字段、通用文档关系和领域关系校验，前一阶段失败不执行后一阶段
  * 返回 Zod 的成功数据或结构化错误，供后续加载和正式提交入口统一处理
  */
-export function validateSceneDocument(input: unknown) {
-  return ValidatedSceneDocumentSchema.safeParse(input);
+export function validateSceneDocument(input: unknown, registry: NodeRegistry) {
+  return SceneDocumentSchema.transform(
+    /* 按节点类型解析 document，向 context 汇总字段错误并保留扩展数据 */
+    (document, context) => {
+      for (const [nodeId, node] of Object.entries(document.nodes)) {
+        const definition = registry.get(node.type);
+
+        if (definition === undefined) {
+          context.addIssue({
+            code: "custom",
+            path: ["nodes", nodeId, "type"],
+            message: `节点类型「${node.type}」未注册`,
+            params: { code: "unregistered_node_type", nodeId },
+          });
+          continue;
+        }
+
+        const result = definition.schema.safeParse(node);
+
+        if (!result.success) {
+          for (const issue of result.error.issues) {
+            context.addIssue({
+              ...issue,
+              path: ["nodes", nodeId, ...issue.path],
+            });
+          }
+          continue;
+        }
+
+        /* 节点定义不能把输入解析成另一个已注册类型 */
+        if (result.data.type !== definition.type) {
+          context.addIssue({
+            code: "custom",
+            path: ["nodes", nodeId, "type"],
+            message: `节点解析结果与注册类型「${definition.type}」不一致`,
+            params: { code: "node_type_mismatch", nodeId },
+          });
+          continue;
+        }
+
+        /* 使用校验后的字段和默认值，同时保留 Schema 未声明的扩展字段 */
+        document.nodes[nodeId] = { ...node, ...result.data };
+      }
+
+      return document;
+    },
+  )
+    .pipe(ValidatedSceneDocumentSchema)
+    .transform(
+      /* 通用关系有效后，使用 registry 中的领域规则校验 document，并向 context 报错 */
+      (document, context) => {
+        for (const node of Object.values(document.nodes)) {
+          registry.get(node.type)?.validateRelations?.(node, document, context);
+        }
+
+        return document;
+      },
+    )
+    .safeParse(input);
 }
