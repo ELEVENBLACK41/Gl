@@ -32,7 +32,7 @@ export function Viewer({ referenceOrigin, referenceRotation }: ViewerProps) {
         target={referenceOrigin}
         enablePan={true}
         minDistance={2}
-        maxDistance={30}
+        maxDistance={50}
         maxPolarAngle={Math.PI / 2 - 0.05}
       />
     </Canvas>

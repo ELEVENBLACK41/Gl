@@ -7,7 +7,7 @@ import {
 } from "@gl/architecture/definitions";
 import { NodeRegistry } from "@gl/core";
 
-/* 为服务端创建文档和客户端编辑会话提供一致的建筑节点定义 */
+/* 由 Web 宿主统一注册建筑节点，供服务端生成初始文档和客户端创建会话 */
 export function createEditorSceneRegistry() {
   const registry = new NodeRegistry();
   registry.register(siteDefinition);

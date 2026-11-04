@@ -3,8 +3,8 @@
 import { createDefaultScene } from "@gl/architecture/create-default-scene";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { EditorSession } from "./editor-session";
-import { createEditorSceneRegistry } from "./scene-registry";
+import { EditorSession } from "@/components/editor-session";
+import { createEditorSceneRegistry } from "@/lib/scene-registry";
 
 /* 在请求时生成并校验默认场景，将文档交给客户端编辑会话 */
 async function DefaultSceneViewer() {

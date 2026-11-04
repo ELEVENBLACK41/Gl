@@ -7,7 +7,7 @@ import { createSceneStore } from "@gl/core";
 import type { SceneDocument } from "@gl/core/schema";
 import { Viewer } from "@gl/viewer-web";
 import { useState, useSyncExternalStore } from "react";
-import { createEditorSceneRegistry } from "./scene-registry";
+import { createEditorSceneRegistry } from "@/lib/scene-registry";
 
 /* 用 initialDocument 初始化独立会话，订阅文档并将首层坐标传给查看器 */
 export function EditorSession({
