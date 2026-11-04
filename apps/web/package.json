@@ -10,6 +10,8 @@
     "ui:add": "pnpm --filter @gl/ui-web ui:add"
   },
   "dependencies": {
+    "@gl/architecture": "workspace:*",
+    "@gl/core": "workspace:*",
     "@gl/editor-web": "workspace:*",
     "@gl/viewer-web": "workspace:*",
     "@gl/api-client": "workspace:*",

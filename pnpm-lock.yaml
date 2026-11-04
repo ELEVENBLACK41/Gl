@@ -174,6 +174,12 @@ importers:
       '@gl/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
+      '@gl/architecture':
+        specifier: workspace:*
+        version: link:../../packages/architecture
+      '@gl/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@gl/editor-web':
         specifier: workspace:*
         version: link:../../packages/editor-web

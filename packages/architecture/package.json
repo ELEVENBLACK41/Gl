@@ -4,6 +4,10 @@
   "private": true,
   "type": "commonjs",
   "exports": {
+    "./create-default-scene": {
+      "types": "./dist/create-default-scene.d.ts",
+      "default": "./dist/create-default-scene.js"
+    },
     "./definitions": {
       "types": "./dist/definitions/index.d.ts",
       "default": "./dist/definitions/index.js"
