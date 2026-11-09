@@ -51,7 +51,8 @@ export function Viewer({
       <color attach="background" args={["#edf1f4"]} />
       {groundColor && (
         <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[220, 220]} />
+          {/* 默认场景地面 */}
+          <planeGeometry args={[1000, 1000]} />
           <meshBasicMaterial color={groundColor} />
         </mesh>
       )}
@@ -69,7 +70,7 @@ export function Viewer({
         enablePan={true}
         minDistance={2}
         maxDistance={50}
-        maxPolarAngle={Math.PI / 2 - 0.05}
+        // maxPolarAngle={Math.PI / 2 - 0.05}
       />
     </Canvas>
   );

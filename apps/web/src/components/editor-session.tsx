@@ -9,17 +9,44 @@ import {
 } from "@gl/architecture/schema";
 import { createSceneStore } from "@gl/core";
 import type { SceneDocument } from "@gl/core/schema";
-import { SiteBoundaryEditor } from "@gl/editor-web";
+import { type BoundaryDraft, SiteBoundaryEditor } from "@gl/editor-web";
 import { type PlanPoint, Viewer } from "@gl/viewer-web";
 import { useState, useSyncExternalStore } from "react";
 import { createEditorSceneRegistry } from "@/lib/scene-registry";
+import { SiteDisplay } from "./site-display";
 
 /* 校验拖动草稿 points 是否满足场地节点的边界字段约束 */
 function isSiteBoundaryValid(points: readonly PlanPoint[]) {
   return SiteNodeSchema.shape.boundary.safeParse(points).success;
 }
 
-/* 用 initialDocument 初始化独立会话，提供首层坐标和场地编辑入口 */
+/* 用 boundary 或有效草稿绘制场地，编辑工具通过 onCommit 提交确认的坐标 */
+function EditableSite({
+  boundary,
+  onCommit,
+}: {
+  boundary: readonly PlanPoint[];
+  onCommit: (points: readonly PlanPoint[]) => void;
+}) {
+  const [draft, setDraft] = useState<BoundaryDraft | null>(null);
+
+  return (
+    <>
+    {/* 默认场地的颜色 */}
+      <SiteDisplay boundary={draft?.valid ? draft.points : boundary} />
+      {/* 调整默认场地的工具 */}
+      <SiteBoundaryEditor
+        boundary={boundary}
+        draft={draft}
+        isBoundaryValid={isSiteBoundaryValid}
+        onDraftChange={setDraft}
+        onCommit={onCommit}
+      />
+    </>
+  );
+}
+
+/* 用 initialDocument 初始化独立会话，以首层坐标为参考从正前方查看场地 */
 export function EditorSession({
   initialDocument,
 }: {
@@ -54,15 +81,14 @@ export function EditorSession({
     <Viewer
       referenceOrigin={[x, y + activeLevel.elevation, z]}
       referenceRotation={building.rotation}
-      cameraOffset={[9, 12, 10]}
+      cameraOffset={[0, 20, 14]}  //调整初始相机视角的默认值
       groundColor="#e7ece8"
     >
       {/* 默认场地 */}
       {site.boundary && (
-        <SiteBoundaryEditor
+        <EditableSite
           key={site.id}
           boundary={site.boundary}
-          isBoundaryValid={isSiteBoundaryValid}
           onCommit={commitSiteBoundary}
         />
       )}
