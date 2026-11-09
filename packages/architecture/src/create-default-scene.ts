@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-04；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
 
 import { type NodeRegistry, validateSceneDocument } from "@gl/core";
 import type { SceneDocument } from "@gl/core/schema";
@@ -12,14 +12,21 @@ import {
 } from "./schema/index.js";
 
 /*
- * 新建包含一个场地、一栋楼和一个首层的独立场景
- * registry 由宿主提供，需注册三类建筑节点定义，用于完整校验并返回结果
+ * 组装包含默认场地轮廓、一栋楼和一个首层的新建场景
+ * registry 由宿主提供，用于完整文档校验
  */
 export function createDefaultScene(registry: NodeRegistry) {
   const site: SiteNode = {
     id: `site_${globalThis.crypto.randomUUID()}`,
     type: SiteNodeSchema.shape.type.value,
     parentId: null,
+    /* 新建场地以原点为中心，初始宽 10 米、深 8 米 */
+    boundary: [
+      [-5, -4],
+      [5, -4],
+      [5, 4],
+      [-5, 4],
+    ],
   };
 
   const building: BuildingNode = {

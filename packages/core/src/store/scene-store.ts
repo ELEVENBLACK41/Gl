@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-04；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
 
 import { z } from "zod";
 import { createStore } from "zustand/vanilla";
@@ -80,6 +80,36 @@ export function createSceneStore(
 
       store.setState(result.data, true);
       return result;
+    },
+
+    /* 按 nodeId 更新 fields 中的节点参数，完整校验通过后一次发布，返回是否成功 */
+    updateNode(nodeId: string, fields: Readonly<Record<string, unknown>>) {
+      const document = store.getState();
+      const node = Object.hasOwn(document.nodes, nodeId)
+        ? document.nodes[nodeId]
+        : undefined;
+      if (!node) return false;
+
+      const updatedNode = { ...node, ...fields };
+      if (
+        updatedNode.id !== node.id ||
+        updatedNode.type !== node.type ||
+        updatedNode.parentId !== node.parentId
+      ) {
+        return false;
+      }
+
+      const result = validateSceneDocument(
+        {
+          ...document,
+          nodes: { ...document.nodes, [nodeId]: updatedNode },
+        },
+        registry,
+      );
+      if (!result.success) return false;
+
+      store.setState(result.data, true);
+      return true;
     },
   };
 }
