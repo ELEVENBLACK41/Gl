@@ -9,7 +9,11 @@ import {
 } from "@gl/architecture/schema";
 import { createSceneStore } from "@gl/core";
 import type { SceneDocument } from "@gl/core/schema";
-import { type BoundaryDraft, SiteBoundaryEditor } from "@gl/editor-web";
+import {
+  type BoundaryDraft,
+  EditorSidebar,
+  SiteBoundaryEditor,
+} from "@gl/editor-web";
 import { type PlanPoint, Viewer } from "@gl/viewer-web";
 import { useState, useSyncExternalStore } from "react";
 import { createEditorSceneRegistry } from "@/lib/scene-registry";
@@ -32,7 +36,7 @@ function EditableSite({
 
   return (
     <>
-    {/* 默认场地的颜色 */}
+      {/* 默认场地的颜色 */}
       <SiteDisplay boundary={draft?.valid ? draft.points : boundary} />
       {/* 调整默认场地的工具 */}
       <SiteBoundaryEditor
@@ -78,20 +82,24 @@ export function EditorSession({
   }
 
   return (
-    <Viewer
-      referenceOrigin={[x, y + activeLevel.elevation, z]}
-      referenceRotation={building.rotation}
-      cameraOffset={[0, 20, 14]}  //调整初始相机视角的默认值
-      groundColor="#e7ece8"
-    >
-      {/* 默认场地 */}
-      {site.boundary && (
-        <EditableSite
-          key={site.id}
-          boundary={site.boundary}
-          onCommit={commitSiteBoundary}
-        />
-      )}
-    </Viewer>
+    <div className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-1">
+      {/* 侧边栏 */}
+      <EditorSidebar />
+      <Viewer
+        referenceOrigin={[x, y + activeLevel.elevation, z]}
+        referenceRotation={building.rotation}
+        cameraOffset={[0, 20, 14]}
+        groundColor="#e7ece8"
+      >
+        {/* 默认场地 */}
+        {site.boundary && (
+          <EditableSite
+            key={site.id}
+            boundary={site.boundary}
+            onCommit={commitSiteBoundary}
+          />
+        )}
+      </Viewer>
+    </div>
   );
 }
