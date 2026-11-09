@@ -1,63 +1,108 @@
 /* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
-// 此文件为拖动场地角点的编辑工具，提供轮廓预览、边长标注和合法性校验
-import {
-  PlanDragHandle,
-  PlanOverlay,
-  type PlanPoint,
-  PlanSurface,
-} from "@gl/viewer-web";
+
+import { PlanDragHandle, PlanOverlay, type PlanPoint, PlanSurface } from '@gl/viewer-web'
+import { useRef, useState } from 'react'
+
+type BoundaryView = '2d' | '3d'
 
 export interface BoundaryDraft {
-  index: number;
-  points: readonly PlanPoint[];
-  valid: boolean;
+  view: BoundaryView
+  index: number
+  points: readonly PlanPoint[]
+  valid: boolean
 }
 
-interface SiteBoundaryEditorProps {
-  boundary: readonly PlanPoint[];
-  draft: BoundaryDraft | null;
-  isBoundaryValid: (points: readonly PlanPoint[]) => boolean;
-  onDraftChange: (draft: BoundaryDraft | null) => void;
-  onCommit: (points: readonly PlanPoint[]) => void;
+interface BoundaryGesture {
+  view: BoundaryView
+  index: number
+  boundary: readonly PlanPoint[]
+}
+
+/* 以 boundary 为基准，将 index 对应的角点替换为 point */
+function moveCorner(boundary: readonly PlanPoint[], index: number, point: PlanPoint) {
+  const candidate = [...boundary]
+  candidate[index] = point
+  return candidate
 }
 
 /*
- * 按 boundary 和 draft 显示角点手柄、边长和非法轮廓提示
- * isBoundaryValid 校验候选边界，onDraftChange 更新草稿，onCommit 提交正式边界
+ * 从 boundary 创建两侧共用的拖动草稿，isBoundaryValid 校验候选点列
+ * onCommit 将确认的轮廓交给宿主提交
  */
+export function useSiteBoundaryDrag(
+  boundary: readonly PlanPoint[] | undefined,
+  isBoundaryValid: (points: readonly PlanPoint[]) => boolean,
+  onCommit: (points: readonly PlanPoint[]) => void,
+) {
+  const [draft, setDraft] = useState<BoundaryDraft | null>(null)
+  const gesture = useRef<BoundaryGesture | null>(null)
+
+  /* 为 view 中的第 index 个角点锁定同一个场地手势 */
+  function startCorner(view: BoundaryView, index: number) {
+    if (gesture.current || !boundary?.[index]) return false
+    gesture.current = { view, index, boundary }
+    setDraft({ view, index, points: boundary, valid: true })
+    return true
+  }
+
+  /* 用 point 更新当前角点并发布给两侧预览 */
+  function updateCorner(point: PlanPoint) {
+    const active = gesture.current
+    if (!active) return
+    const points = moveCorner(active.boundary, active.index, point)
+    setDraft({
+      view: active.view,
+      index: active.index,
+      points,
+      valid: isBoundaryValid(points),
+    })
+  }
+
+  /* 用最终的 point 结束手势，取消或非法时只清理草稿 */
+  function finishDrag(point: PlanPoint | null) {
+    const active = gesture.current
+    gesture.current = null
+    setDraft(null)
+    if (!active || !point) return
+    const original = active.boundary[active.index]
+    if (point[0] === original?.[0] && point[1] === original[1]) return
+    const candidate = moveCorner(active.boundary, active.index, point)
+    if (isBoundaryValid(candidate)) onCommit(candidate)
+  }
+
+  return { draft, startCorner, updateCorner, finishDrag }
+}
+
+export type SiteBoundaryDrag = ReturnType<typeof useSiteBoundaryDrag>
+
+/* 从 points 按闭合边序计算标注的中点与米制长度 */
+export function getBoundaryMeasurements(points: readonly PlanPoint[]) {
+  return points.flatMap(
+    /* 将当前的 [x, z] 与下一顶点组成一条边 */
+    ([x, z], index) => {
+      const next = points[(index + 1) % points.length]
+      if (!next) return []
+      const [nextX, nextZ] = next
+      const center: PlanPoint = [(x + nextX) / 2, (z + nextZ) / 2]
+      return { center, length: Math.hypot(nextX - x, nextZ - z) }
+    },
+  )
+}
+
+/* 用 boundary 和 drag 绘制三维手柄、边长和非法轮廓 */
 export function SiteBoundaryEditor({
   boundary,
-  draft,
-  isBoundaryValid,
-  onDraftChange,
-  onCommit,
-}: SiteBoundaryEditorProps) {
-  const points = draft?.points ?? boundary;
-
-  /* 从正式边界派生副本，将 index 对应的角点移动到 point */
-  function moveCorner(index: number, point: PlanPoint) {
-    const candidate = [...boundary];
-    candidate[index] = point;
-    return candidate;
-  }
-
-  /* 丢弃拖动草稿，index 对应的角点在 point 有效且发生变化时交给宿主提交 */
-  function finishDrag(index: number, point: PlanPoint | null) {
-    onDraftChange(null);
-    const original = boundary[index];
-    if (!point || (point[0] === original?.[0] && point[1] === original[1])) {
-      return;
-    }
-    const candidate = moveCorner(index, point);
-    if (isBoundaryValid(candidate)) onCommit(candidate);
-  }
+  drag: { draft, startCorner, updateCorner, finishDrag },
+}: {
+  boundary: readonly PlanPoint[]
+  drag: SiteBoundaryDrag
+}) {
+  const points = draft?.points ?? boundary
 
   return (
     <>
       {/* 非法草稿仅显示红色轮廓，由宿主继续绘制正式场地 */}
-      {draft && !draft.valid && (
-        <PlanSurface points={draft.points} edgeColor="#ad423e" />
-      )}
+      {draft && !draft.valid && <PlanSurface points={draft.points} edgeColor="#ad423e" />}
       {points.map(
         /* 按固定角点顺序绑定手柄，草稿位置变化时保持同一个输入元素 */
         (point, index) => (
@@ -65,49 +110,27 @@ export function SiteBoundaryEditor({
             key={`corner-${index}`}
             point={point}
             label={`拖动场地角点 ${index + 1}`}
-            disabled={draft !== null && draft.index !== index}
+            disabled={draft !== null && (draft.view !== '3d' || draft.index !== index)}
             onStart={
-              /* 用正式轮廓初始化当前角点的拖动草稿 */
-              () => onDraftChange({ index, points: boundary, valid: true })
+              /* 由三维视口开始移动该角点 */
+              () => startCorner('3d', index)
             }
-            onMove={
-              /* 根据移动位置 next 更新当前角点的预览轮廓 */
-              (next) => {
-                const candidate = moveCorner(index, next);
-                onDraftChange({
-                  index,
-                  points: candidate,
-                  valid: isBoundaryValid(candidate),
-                });
-              }
-            }
-            onEnd={
-              /* 使用释放位置 next 结束手势，将合法边界交给宿主 */
-              (next) => finishDrag(index, next)
-            }
+            onMove={updateCorner}
+            onEnd={finishDrag}
           />
         ),
       )}
-      {draft?.points.map(
-        /* 将边长标注放在当前角点与下一角点的中间，最后一条边闭合回起点 */
-        ([x, z], index) => {
-          const next = points[(index + 1) % points.length];
-          if (!next) return null;
-          const [nextX, nextZ] = next;
-          const length = Math.hypot(nextX - x, nextZ - z);
-          return (
-            // 边长的标注位置在当前角点和下一角点的中点，显示两位小数的米单位
-            <PlanOverlay
-              key={`edge-${index}`}
-              point={[(x + nextX) / 2, (z + nextZ) / 2]}
-            >
-              <span className="rounded bg-[#f3f6f3] px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-[#263f34] shadow-sm select-none">
+      {draft &&
+        getBoundaryMeasurements(draft.points).map(
+          /* 在 center 显示对应边的长度 */
+          ({ center, length }, index) => (
+            <PlanOverlay key={`edge-${index}`} point={center}>
+              <span className="rounded bg-background px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-foreground shadow-sm select-none">
                 {length.toFixed(2)} m
               </span>
             </PlanOverlay>
-          );
-        },
-      )}
+          ),
+        )}
     </>
-  );
+  )
 }

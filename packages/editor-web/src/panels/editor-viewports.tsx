@@ -1,0 +1,106 @@
+/* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
+
+'use client'
+
+import { Button } from '@gl/ui-web/components/button'
+import { type ReactNode, useState } from 'react'
+
+const viewModes = ['3d', '2d'] as const
+type ViewMode = (typeof viewModes)[number]
+
+/*
+ * 排列 plan 和 scene 两个视口并管理显示模式
+ * isEditing 表示场地手势进行中，此时保留当前视口布局
+ */
+export function EditorViewports({
+  plan,
+  scene,
+  isEditing,
+}: {
+  plan: ReactNode
+  scene: ReactNode
+  isEditing: boolean
+}) {
+  const [singleView, setSingleView] = useState<ViewMode>('3d')
+  const [firstView, setFirstView] = useState<ViewMode>('2d')
+  const [split, setSplit] = useState(false)
+  const views = { '2d': plan, '3d': scene }
+
+  /* 切换分屏，单视图保留上次选择的模式 */
+  function toggleSplit() {
+    setSplit(
+      /* open 是当前分屏状态 */
+      (open) => !open,
+    )
+  }
+
+  /* 将 mode 视口切到 next，分屏时交换两个视口的位置 */
+  function selectView(mode: ViewMode, next: ViewMode) {
+    if (mode === next) return
+    if (split) {
+      setFirstView(firstView === mode ? next : mode)
+    } else {
+      setSingleView(next)
+    }
+  }
+
+  return (
+    <div
+      className={`relative grid min-h-0 min-w-0 grid-cols-1 gap-px bg-border ${
+        split ? 'grid-rows-2 md:grid-cols-2 md:grid-rows-1' : 'grid-rows-1'
+      }`}
+    >
+      <Button
+        type="button"
+        variant={split ? 'secondary' : 'outline'}
+        size="sm"
+        aria-pressed={split}
+        disabled={isEditing}
+        className="absolute top-2 right-2 z-20"
+        onClick={toggleSplit}
+      >
+        Split
+      </Button>
+      {viewModes.map(
+        /* 固定挂载 mode 的视口，通过网格顺序调整位置 */
+        (mode) => (
+          <section
+            key={mode}
+            aria-label={`${mode.toUpperCase()} 视图`}
+            hidden={!split && mode !== singleView}
+            className={`relative min-h-0 min-w-0 overflow-hidden ${
+              mode === firstView ? 'order-1' : 'order-2'
+            }`}
+          >
+            <div
+              role="group"
+              aria-label="视图类型"
+              className="absolute top-2 left-2 z-10 flex rounded-md border border-border bg-background p-0.5 shadow-sm"
+            >
+              {viewModes.map(
+                /* next 对应按钮选择的视图模式 */
+                (next) => (
+                  <Button
+                    key={next}
+                    type="button"
+                    size="sm"
+                    variant={next === mode ? 'secondary' : 'ghost'}
+                    aria-pressed={next === mode}
+                    disabled={isEditing}
+                    onClick={
+                      /* 将当前视口切到按钮的模式 */
+                      () => selectView(mode, next)
+                    }
+                  >
+                    {next.toUpperCase()}
+                  </Button>
+                ),
+              )}
+            </div>
+            {views[mode]}
+          </section>
+        ),
+      )}
+    </div>
+  )
+}
