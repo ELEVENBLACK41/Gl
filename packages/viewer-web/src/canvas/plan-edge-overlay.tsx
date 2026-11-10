@@ -8,6 +8,7 @@ import { type PlanPoint, type PlanReference, planToWorld } from './plan-referenc
 /*
  * 为 reference 上 start 到 end 的线段提供三维拾取
  * label 标识命中对象，highlightColor 控制选中描边，onSelect 接收短点击
+ * onHoverChange 将命中区域的进入和离开交给宿主处理
  */
 export function PlanEdgeOverlay({
   start,
@@ -16,6 +17,7 @@ export function PlanEdgeOverlay({
   label,
   highlightColor,
   onSelect,
+  onHoverChange,
 }: {
   start: PlanPoint
   end: PlanPoint
@@ -23,6 +25,7 @@ export function PlanEdgeOverlay({
   label: string
   highlightColor?: string
   onSelect?: () => void
+  onHoverChange?: (hovered: boolean) => void
 }) {
   const stroke = useRef<Mesh>(null)
   const hitArea = useRef<Mesh>(null)
@@ -31,15 +34,27 @@ export function PlanEdgeOverlay({
   const length = Math.hypot(dx, dz)
   const center = planToWorld(reference, [start[0] + dx / 2, start[1] + dz / 2], 0.025)
 
-  /* 由 event 确认边的短点击，重叠区域优先留给角点 */
+  /* 由 event 确认边的短点击，重叠区域优先留给拖动手柄 */
   function select(event: ThreeEvent<MouseEvent>) {
     const hitVertex = event.intersections.some(
-      /* 只在实际命中角点拾取区域时让出点击 */
+      /* 只在实际命中手柄拾取区域时让出点击 */
       ({ object }) => object.userData.planVertex === true,
     )
     if (event.button !== 0 || event.delta > 4 || hitVertex) return
     event.stopPropagation()
     onSelect?.()
+  }
+
+  /* 用 event 确认当前命中边，忽略相机手势和触屏经过 */
+  function hover(event: ThreeEvent<PointerEvent>) {
+    if (event.buttons || event.pointerType === 'touch') return
+    event.stopPropagation()
+    onHoverChange?.(true)
+  }
+
+  /* 告知宿主指针已离开边的命中区域 */
+  function leave() {
+    onHoverChange?.(false)
   }
 
   useFrame(
@@ -67,6 +82,8 @@ export function PlanEdgeOverlay({
         name={label}
         scale={[length, 0.2, 0.2]}
         onClick={onSelect ? select : undefined}
+        onPointerMove={onHoverChange ? hover : undefined}
+        onPointerOut={onHoverChange ? leave : undefined}
       >
         <boxGeometry />
         <meshBasicMaterial colorWrite={false} depthWrite={false} />

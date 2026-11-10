@@ -8,6 +8,7 @@ type DragPointer = Pick<PointerEvent, 'button' | 'isPrimary' | 'pointerId' | 'cl
 
 interface PlanPointerDragOptions {
   point: PlanPoint
+  minMovePixels?: number
   projectPointer: (event: PointerPosition) => PlanPoint | null
   onStart?: () => boolean | void
   onMove: (point: PlanPoint) => void
@@ -30,13 +31,22 @@ export function usePlanPointerDrag() {
 
   /*
    * 在 handle 捕获 event 对应的指针，point 是拖动起点，projectPointer 提供平面坐标
+   * minMovePixels 区分短按与拖动，达到后持续更新候选直到释放
    * onStart 可拒绝本次手势，onMove 和 onEnd 接收预览及释放坐标
    * pauseControls 可暂停当前视口的导航并返回恢复方法
    */
   function startPlanDrag(
     event: DragPointer,
     handle: Element & GlobalEventHandlers,
-    { point, projectPointer, onStart, onMove, onEnd, pauseControls }: PlanPointerDragOptions,
+    {
+      point,
+      minMovePixels = 0,
+      projectPointer,
+      onStart,
+      onMove,
+      onEnd,
+      pauseControls,
+    }: PlanPointerDragOptions,
   ) {
     if (event.button !== 0 || !event.isPrimary || cancelDrag.current) return false
     const start = projectPointer(event)
@@ -44,6 +54,9 @@ export function usePlanPointerDrag() {
     const [startX, startZ] = start
 
     const pointerId = event.pointerId
+    const startClientX = event.clientX
+    const startClientY = event.clientY
+    let movedEnough = minMovePixels === 0
     handle.setPointerCapture(pointerId)
 
     const resumeControls = pauseControls?.()
@@ -62,6 +75,9 @@ export function usePlanPointerDrag() {
 
     /* 根据当前 event 和按下点之间的位移计算手柄位置，保留抓取偏移 */
     function candidateAt(event: PointerEvent): PlanPoint | null {
+      movedEnough ||=
+        Math.hypot(event.clientX - startClientX, event.clientY - startClientY) >= minMovePixels
+      if (!movedEnough) return null
       const hit = projectPointer(event)
       return hit && [point[0] + (hit[0] - startX), point[1] + (hit[1] - startZ)]
     }

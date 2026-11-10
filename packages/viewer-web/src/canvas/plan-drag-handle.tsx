@@ -14,6 +14,9 @@ interface PlanDragHandleProps {
   label: string
   color: string
   disabled: boolean
+  markerRadiusPixels?: number
+  minMovePixels?: number
+  onHoverChange?: (hovered: boolean) => void
   onStart: () => boolean | void
   onMove: (point: PlanPoint) => void
   onEnd: (point: PlanPoint | null) => void
@@ -22,6 +25,8 @@ interface PlanDragHandleProps {
 /*
  * 在 reference 上的 point 显示以 label 命名的拖动手柄，color 是可见颜色
  * disabled 用于让出输入，命中区域使用独立 Mesh
+ * markerRadiusPixels 调整可见半径，minMovePixels 指定开始拖动所需的像素位移
+ * onHoverChange 将手柄的悬停状态交给宿主
  * onStart 和 onMove 提供预览事件，onEnd 提供释放坐标，取消时传 null
  */
 export function PlanDragHandle({
@@ -30,6 +35,9 @@ export function PlanDragHandle({
   label,
   color,
   disabled,
+  markerRadiusPixels = 6,
+  minMovePixels,
+  onHoverChange,
   onStart,
   onMove,
   onEnd,
@@ -83,6 +91,7 @@ export function PlanDragHandle({
   function startDrag(event: ThreeEvent<PointerEvent>) {
     const accepted = startPlanDrag(event.nativeEvent, get().gl.domElement, {
       point,
+      minMovePixels,
       projectPointer,
       onStart,
       onMove,
@@ -95,9 +104,21 @@ export function PlanDragHandle({
     }
   }
 
-  /* 阻止 event 继续命中角点后方的边 */
+  /* 阻止 event 继续命中手柄后方的边 */
   function stopClick(event: ThreeEvent<MouseEvent>) {
     event.stopPropagation()
+  }
+
+  /* 用 event 确认指针位于手柄，保持宿主显示与手柄相连的边 */
+  function hover(event: ThreeEvent<PointerEvent>) {
+    if (event.buttons || event.pointerType === 'touch') return
+    event.stopPropagation()
+    onHoverChange?.(true)
+  }
+
+  /* 告知宿主指针已离开手柄的命中区域 */
+  function leave() {
+    onHoverChange?.(false)
   }
 
   useFrame(
@@ -105,7 +126,7 @@ export function PlanDragHandle({
     ({ camera, size, viewport }) => {
       if (!size.width) return
       const pixel = viewport.getCurrentViewport(camera, position, size).width / size.width
-      marker.current?.scale.setScalar(pixel * 6)
+      marker.current?.scale.setScalar(pixel * markerRadiusPixels)
       hitArea.current?.scale.setScalar(pixel * 12)
     },
   )
@@ -125,6 +146,8 @@ export function PlanDragHandle({
         userData={{ planVertex: true }}
         onPointerDown={disabled ? undefined : startDrag}
         onClick={disabled ? undefined : stopClick}
+        onPointerMove={!disabled && onHoverChange ? hover : undefined}
+        onPointerOut={!disabled && onHoverChange ? leave : undefined}
       >
         <sphereGeometry args={[1, 12, 8]} />
         <meshBasicMaterial colorWrite={false} depthWrite={false} />

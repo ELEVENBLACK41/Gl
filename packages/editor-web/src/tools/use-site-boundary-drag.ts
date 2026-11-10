@@ -4,18 +4,29 @@ import type { PlanPoint } from '@gl/viewer-web'
 import { useRef, useState } from 'react'
 
 type BoundaryView = '2d' | '3d'
+type BoundaryHandleKind = 'corner' | 'midpoint'
+
+export const SITE_MIDPOINT_DRAG_PIXELS = 4
 
 export interface BoundaryDraft {
   view: BoundaryView
+  kind: BoundaryHandleKind
   index: number
+  edgeIndex: number
   points: readonly PlanPoint[]
   valid: boolean
 }
 
 interface BoundaryGesture {
-  view: BoundaryView
-  index: number
   boundary: readonly PlanPoint[]
+  initialDraft: BoundaryDraft
+}
+
+export interface BoundaryHandle {
+  kind: BoundaryHandleKind
+  index: number
+  edgeIndex: number
+  point: PlanPoint
 }
 
 /* 以 boundary 为基准，将 index 对应的角点替换为 point */
@@ -27,43 +38,86 @@ function moveCorner(boundary: readonly PlanPoint[], index: number, point: PlanPo
 
 /*
  * 从 boundary 创建两侧共用的拖动草稿，isBoundaryValid 校验候选点列
- * onCommit 将确认的轮廓交给宿主提交
+ * onCommit 将确认的轮廓和手势开始时的正式点列交给宿主，返回是否提交成功
  */
 export function useSiteBoundaryDrag(
   boundary: readonly PlanPoint[] | undefined,
   isBoundaryValid: (points: readonly PlanPoint[]) => boolean,
-  onCommit: (points: readonly PlanPoint[]) => void,
+  onCommit: (points: readonly PlanPoint[], previousBoundary: readonly PlanPoint[]) => boolean,
 ) {
   const [draft, setDraft] = useState<BoundaryDraft | null>(null)
   const [selectedEdge, setSelectedEdge] = useState<number | null>(null)
+  const [hoveredEdge, setHoveredEdge] = useState<{ view: BoundaryView; index: number } | null>(null)
   const gesture = useRef<BoundaryGesture | null>(null)
-  const selectedCorners =
-    selectedEdge !== null && boundary?.[selectedEdge]
-      ? [selectedEdge, (selectedEdge + 1) % boundary.length]
-      : []
+  const edges = getBoundaryMeasurements(draft?.points ?? boundary ?? [])
 
   /* 以 index 同步两侧的选中边，传 null 时清选 */
   function selectEdge(index: number | null) {
     if (gesture.current || (index !== null && !boundary?.[index])) return
     setSelectedEdge(index)
+    if (index === null) setHoveredEdge(null)
+  }
+
+  /* 记录 view 命中的 index，hovered 为 false 时只清理对应的边，null 清理当前视口 */
+  function setEdgeHover(view: BoundaryView, index: number | null, hovered = true) {
+    if (gesture.current) return
+    setHoveredEdge(
+      /* 使用 current 确认离开的边，避免相邻命中区域覆盖新的悬停 */
+      (current) => {
+        if (index === null || !hovered) {
+          return current?.view === view && (index === null || current.index === index)
+            ? null
+            : current
+        }
+        return current?.view === view && current.index === index ? current : { view, index }
+      },
+    )
+  }
+
+  /* view 优先显示自己的悬停边，移出后回到双视口共享的选中边 */
+  function getActiveEdge(view: BoundaryView) {
+    return hoveredEdge?.view === view ? hoveredEdge.index : selectedEdge
+  }
+
+  /* 保存正式点列 previousBoundary 与 initialDraft，直到本次手势结束 */
+  function beginGesture(previousBoundary: readonly PlanPoint[], initialDraft: BoundaryDraft) {
+    gesture.current = { boundary: previousBoundary, initialDraft }
+    setSelectedEdge(initialDraft.edgeIndex)
+    setDraft(initialDraft)
+    return true
   }
 
   /* 为 view 中的第 index 个角点锁定同一个场地手势 */
   function startCorner(view: BoundaryView, index: number) {
-    if (gesture.current || !boundary?.[index] || !selectedCorners.includes(index)) return false
-    gesture.current = { view, index, boundary }
-    setDraft({ view, index, points: boundary, valid: true })
-    return true
+    const edgeIndex = getActiveEdge(view)
+    if (gesture.current || !boundary?.[index] || edgeIndex === null) return false
+    if (index !== edgeIndex && index !== (edgeIndex + 1) % boundary.length) return false
+    return beginGesture(boundary, {
+      view,
+      kind: 'corner',
+      index,
+      edgeIndex,
+      points: boundary,
+      valid: true,
+    })
   }
 
-  /* 用 point 更新当前角点并发布给两侧预览 */
+  /* 在 view 命中的 edgeIndex 后插入草稿中点，闭合边的中点追加到末尾 */
+  function startMidpoint(view: BoundaryView, edgeIndex: number) {
+    const edge = edges[edgeIndex]
+    if (gesture.current || !boundary || !edge || edgeIndex !== getActiveEdge(view)) return false
+    const index = edgeIndex + 1
+    const points = [...boundary.slice(0, index), edge.center, ...boundary.slice(index)]
+    return beginGesture(boundary, { view, kind: 'midpoint', index, edgeIndex, points, valid: true })
+  }
+
+  /* 用 point 更新当前角点并发布给两侧预览，新插入的顶点走同一条路径 */
   function updateCorner(point: PlanPoint) {
-    const active = gesture.current
-    if (!active) return
-    const points = moveCorner(active.boundary, active.index, point)
+    const initial = gesture.current?.initialDraft
+    if (!initial) return
+    const points = moveCorner(initial.points, initial.index, point)
     setDraft({
-      view: active.view,
-      index: active.index,
+      ...initial,
       points,
       valid: isBoundaryValid(points),
     })
@@ -72,24 +126,65 @@ export function useSiteBoundaryDrag(
   /* 用最终的 point 结束手势，取消或非法时只清理草稿 */
   function finishDrag(point: PlanPoint | null) {
     const active = gesture.current
+    if (!active) return
     gesture.current = null
     setDraft(null)
-    if (!active || !point) return
-    const original = active.boundary[active.index]
+    setHoveredEdge(null)
+    if (!point) return
+    const initial = active.initialDraft
+    const original = initial.points[initial.index]
     if (point[0] === original?.[0] && point[1] === original[1]) return
-    const candidate = moveCorner(active.boundary, active.index, point)
-    if (isBoundaryValid(candidate)) onCommit(candidate)
+    const candidate = moveCorner(initial.points, initial.index, point)
+    if (
+      isBoundaryValid(candidate) &&
+      onCommit(candidate, active.boundary) &&
+      initial.kind === 'midpoint'
+    ) {
+      setSelectedEdge(null)
+    }
   }
 
-  const edges = getBoundaryMeasurements(draft?.points ?? boundary ?? [])
+  /* 为 view 派生高亮边和手柄，插点后继续用原边序号标识捕获指针的中点手柄 */
+  function getViewState(view: BoundaryView): {
+    highlightedEdges: number[]
+    handles: BoundaryHandle[]
+  } {
+    if (draft) {
+      const point = draft.points[draft.index]!
+      const index = draft.kind === 'midpoint' ? draft.edgeIndex : draft.index
+      return {
+        highlightedEdges: [(draft.index - 1 + edges.length) % edges.length, draft.index],
+        handles: [{ kind: draft.kind, index, edgeIndex: draft.edgeIndex, point }],
+      }
+    }
+
+    const edgeIndex = getActiveEdge(view)
+    const edge = edgeIndex === null ? undefined : edges[edgeIndex]
+    if (!edge) return { highlightedEdges: [], handles: [] }
+    return {
+      highlightedEdges: [edge.index],
+      handles: [
+        { kind: 'corner', index: edge.index, edgeIndex: edge.index, point: edge.start },
+        {
+          kind: 'corner',
+          index: (edge.index + 1) % edges.length,
+          edgeIndex: edge.index,
+          point: edge.end,
+        },
+        { kind: 'midpoint', index: edge.index, edgeIndex: edge.index, point: edge.center },
+      ],
+    }
+  }
 
   return {
     draft,
     edges,
     selectedEdge,
-    selectedCorners,
+    getViewState,
     selectEdge,
+    setEdgeHover,
     startCorner,
+    startMidpoint,
     updateCorner,
     finishDrag,
   }

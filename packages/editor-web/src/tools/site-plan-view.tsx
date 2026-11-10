@@ -4,7 +4,11 @@
 
 import { type PlanPoint, usePlanPointerDrag } from '@gl/viewer-web'
 import { type PointerEvent as ReactPointerEvent, useEffect, useId, useRef, useState } from 'react'
-import type { SiteBoundaryDrag } from './use-site-boundary-drag'
+import {
+  type BoundaryHandle,
+  SITE_MIDPOINT_DRAG_PIXELS,
+  type SiteBoundaryDrag,
+} from './use-site-boundary-drag'
 
 type PointerPosition = Pick<PointerEvent, 'clientX' | 'clientY'>
 
@@ -70,16 +74,23 @@ function polygonPoints(points: readonly PlanPoint[]) {
     .join(' ')
 }
 
+/* 从 SVG 命中目标 target 读取所属边，画布空白返回 null */
+function getSiteEdgeIndex(target: EventTarget | null) {
+  const edge = target instanceof SVGElement ? target.getAttribute('data-site-edge') : null
+  return edge === null ? null : Number(edge)
+}
+
 /* 用 boundary 显示米制平面，drag 提供两侧共用的选择、草稿和提交手势 */
 export function SitePlanView({
   boundary,
   drag: {
     draft,
     edges,
-    selectedEdge,
-    selectedCorners,
+    getViewState,
     selectEdge,
+    setEdgeHover,
     startCorner,
+    startMidpoint,
     updateCorner,
     finishDrag,
   },
@@ -108,12 +119,8 @@ export function SitePlanView({
     height,
   }
   const gridStep = pixelsPerMeter < 8 ? 5 : 1
-  const points = draft?.points ?? boundary
   const filledPoints = draft?.valid ? draft.points : boundary
-  const selected = edges.find(
-    /* 用共享的 index 找到要高亮的边 */
-    ({ index }) => index === selectedEdge,
-  )
+  const { highlightedEdges, handles } = getViewState('2d')
   const handleRadius = 6 / pixelsPerMeter
   const color =
     draft && !draft.valid ? 'var(--editor-site-invalid)' : 'var(--editor-site-selection)'
@@ -183,20 +190,30 @@ export function SitePlanView({
     [isEditing],
   )
 
+  /* 用 event 的 SVG 命中同步当前悬停边，线段和手柄使用同一边序号 */
+  function updateHover(event: ReactPointerEvent<SVGSVGElement>) {
+    if (isEditing || panning.current || event.buttons || event.pointerType === 'touch') return
+    setEdgeHover('2d', getSiteEdgeIndex(event.target))
+  }
+
+  /* 离开平面视口时清除它的悬停 */
+  function clearHover() {
+    setEdgeHover('2d', null)
+  }
+
   /* 用 event 的按下位置区分短点击和画布平移 */
   function startPan(event: ReactPointerEvent<SVGSVGElement>) {
     if (isEditing) return
     const project = getPlanProjection(event.currentTarget)
     if (!project) return
-    const edge =
-      event.target instanceof SVGLineElement ? event.target.getAttribute('data-site-edge') : null
-    const edgeIndex = edge === null ? null : Number(edge)
+    const edgeIndex = getSiteEdgeIndex(event.target)
     let didPan = false
 
     /* center 达到像素阈值后才更新取景中心 */
     function moveCenter(center: PlanPoint) {
       const moved = Math.hypot(center[0] - camera.center[0], center[1] - camera.center[1])
       if (!didPan && moved * pixelsPerMeter <= 4) return
+      if (!didPan) clearHover()
       didPan = true
       setCamera({ ...camera, center })
     }
@@ -230,11 +247,10 @@ export function SitePlanView({
     if (accepted) event.preventDefault()
   }
 
-  /* 将 event 对应的第 index 个 point 交给共享角点拖动 */
+  /* 从 event 捕获指针，按手柄 kind 将 index 交给移动角点或插点手势 */
   function startPointDrag(
     event: ReactPointerEvent<SVGCircleElement>,
-    point: PlanPoint,
-    index: number,
+    { point, kind, index }: BoundaryHandle,
   ) {
     event.stopPropagation()
     const svg = svgRef.current
@@ -244,10 +260,11 @@ export function SitePlanView({
 
     const accepted = startPlanDrag(event, event.currentTarget, {
       point,
+      minMovePixels: kind === 'midpoint' ? SITE_MIDPOINT_DRAG_PIXELS : undefined,
       projectPointer,
       onStart:
-        /* 由二维视口开始移动该角点 */
-        () => startCorner('2d', index),
+        /* 由二维视口开始当前手柄对应的手势 */
+        () => (kind === 'midpoint' ? startMidpoint('2d', index) : startCorner('2d', index)),
       onMove: updateCorner,
       onEnd: finishDrag,
     })
@@ -264,6 +281,8 @@ export function SitePlanView({
         preserveAspectRatio="none"
         viewBox={`${frame.x} ${frame.z} ${frame.width} ${frame.height}`}
         onPointerDown={startPan}
+        onPointerMove={updateHover}
+        onPointerLeave={clearHover}
       >
         <defs>
           <pattern id={gridId} width={gridStep} height={gridStep} patternUnits="userSpaceOnUse">
@@ -293,18 +312,23 @@ export function SitePlanView({
             vectorEffect="non-scaling-stroke"
           />
         )}
-        {/* 二维选中边的高亮描边 */}
-        {selected && (
-          <line
-            x1={selected.start[0]}
-            y1={selected.start[1]}
-            x2={selected.end[0]}
-            y2={selected.end[1]}
-            stroke={color}
-            strokeWidth={3}
-            vectorEffect="non-scaling-stroke"
-            pointerEvents="none"
-          />
+        {/* 二维悬停、选中和拖动中分割边的高亮描边 */}
+        {edges.map(
+          /* 从共享视图状态读取 index 对应的高亮 */
+          ({ index, start, end }) =>
+            highlightedEdges.includes(index) && (
+              <line
+                key={index}
+                x1={start[0]}
+                y1={start[1]}
+                x2={end[0]}
+                y2={end[1]}
+                stroke={color}
+                strokeWidth={3}
+                vectorEffect="non-scaling-stroke"
+                pointerEvents="none"
+              />
+            ),
         )}
         {/* SVG 线段负责选边命中，透明笔触提供固定像素容差 */}
         {edges.map(
@@ -324,38 +348,62 @@ export function SitePlanView({
             />
           ),
         )}
-        {/* 选中边的两个端点各有可见圆点和更宽的 SVG 命中区域 */}
-        {selectedCorners.map(
-          /* 通过 index 绑定当前可拖动的场地角点 */
-          (index) => {
-            const point = points?.[index]
-            if (!point) return null
-            const disabled = draft !== null && (draft.view !== '2d' || draft.index !== index)
+        {/* 圆点区分端点和加点，独立的 SVG 命中区域负责拖动 */}
+        {handles.map(
+          /* 以手柄 kind 和 index 保持插点前后的捕获对象 */
+          (handle) => {
+            const { kind, index, edgeIndex, point } = handle
+            const disabled = draft !== null && draft.view !== '2d'
+            const isAddHandle = kind === 'midpoint' && !draft
+            const radius = isAddHandle ? handleRadius * 0.8 : handleRadius
+            const arm = radius / 2
+            const label =
+              kind === 'midpoint'
+                ? `拖动场地边 ${edgeIndex + 1} 的中点添加角点`
+                : `拖动场地角点 ${index + 1}`
             return (
-              <g key={index}>
+              <g key={`${kind}-${index}`}>
                 <circle
                   cx={point[0]}
                   cy={point[1]}
-                  r={handleRadius}
+                  r={radius * 1.65}
                   fill={color}
-                  stroke="var(--background)"
+                  fillOpacity={0.18}
+                  pointerEvents="none"
+                />
+                <circle
+                  cx={point[0]}
+                  cy={point[1]}
+                  r={radius}
+                  fill={isAddHandle ? 'var(--background)' : color}
+                  stroke={isAddHandle ? color : 'var(--background)'}
                   strokeWidth={2}
                   vectorEffect="non-scaling-stroke"
                   pointerEvents="none"
                 />
+                {isAddHandle && (
+                  <path
+                    d={`M ${point[0] - arm} ${point[1]} h ${2 * arm} M ${point[0]} ${point[1] - arm} v ${2 * arm}`}
+                    stroke={color}
+                    strokeWidth={1.5}
+                    vectorEffect="non-scaling-stroke"
+                    pointerEvents="none"
+                  />
+                )}
                 <circle
                   cx={point[0]}
                   cy={point[1]}
                   r={handleRadius * 2}
                   className="cursor-grab fill-transparent active:cursor-grabbing"
                   pointerEvents={disabled ? 'none' : 'all'}
-                  aria-label={`拖动场地角点 ${index + 1}`}
+                  data-site-edge={edgeIndex}
+                  aria-label={label}
                   onPointerDown={
-                    /* 将 event 交给当前角点的捕获手势 */
-                    (event) => startPointDrag(event, point, index)
+                    /* 将 event 交给当前 handle 的捕获手势 */
+                    (event) => startPointDrag(event, handle)
                   }
                 >
-                  <title>{`拖动场地角点 ${index + 1}`}</title>
+                  <title>{label}</title>
                 </circle>
               </g>
             )
@@ -365,10 +413,10 @@ export function SitePlanView({
       {edges.map(
         /* 在 center 显示对应边的长度 */
         ({ center, length, index }) =>
-          (draft || selectedEdge === index) && (
+          (draft || highlightedEdges.includes(index)) && (
             <span
               key={`edge-${index}`}
-              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded bg-background px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-foreground shadow-sm select-none"
+              className="pointer-events-none absolute -mt-5 -translate-x-1/2 -translate-y-1/2 rounded bg-background px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-foreground shadow-sm select-none"
               style={getOverlayPosition(center, frame)}
             >
               {length.toFixed(2)} m

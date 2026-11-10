@@ -26,7 +26,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
 }
 
 /*
- * 将 boundary 和拖动草稿同时交给二维、三维视口，onCommit 提交确认坐标
+ * 将 boundary 和拖动草稿同时交给二维、三维视口，onCommit 校对正式点列后提交确认坐标
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
  * 2D 3D的内容交给EditorViewports，plan里面SitePlanView的是2D内容，
  * scene里面是3D内容，Viewer是3D的画布，里面有SiteDisplay和SiteBoundaryEditor
@@ -38,7 +38,7 @@ function EditableSite({
   referenceRotation,
 }: {
   boundary: readonly PlanPoint[] | undefined
-  onCommit: (points: readonly PlanPoint[]) => void
+  onCommit: (points: readonly PlanPoint[], previousBoundary: readonly PlanPoint[]) => boolean
   referenceOrigin: [number, number, number]
   referenceRotation: number
 }) {
@@ -79,9 +79,8 @@ function EditableSite({
                     reference={siteReference}
                     palette={palette}
                   />
-                  {/* 场地边界的三维拾取与选中边的端点手柄 */}
+                  {/* 场地边界的三维拾取、端点和中点手柄 */}
                   <SiteBoundaryEditor
-                    boundary={boundary}
                     reference={siteReference}
                     selectionColor={palette.selectionColor}
                     invalidColor={palette.invalidColor}
@@ -119,9 +118,22 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
   const site = SiteNodeSchema.parse(nodes[building.parentId])
   const [x, y, z] = building.position
 
-  /* 将编辑工具确认的 points 作为场地节点参数提交给正式文档 */
-  function commitSiteBoundary(points: readonly PlanPoint[]) {
-    sceneStore.updateNode(site.id, { boundary: points })
+  /* 对比 previousBoundary 和当前场地，防止把过时手势的 points 写入新轮廓 */
+  function commitSiteBoundary(
+    points: readonly PlanPoint[],
+    previousBoundary: readonly PlanPoint[],
+  ) {
+    const current = SiteNodeSchema.safeParse(sceneStore.getState().nodes[site.id])
+    const currentBoundary = current.success ? current.data.boundary : undefined
+    if (currentBoundary?.length !== previousBoundary.length) return false
+    const matches = currentBoundary.every(
+      /* 将当前的 [x, z] 与手势开始时相同 index 的坐标比较 */
+      ([x, z], index) => {
+        const previous = previousBoundary[index]
+        return previous?.[0] === x && previous[1] === z
+      },
+    )
+    return matches && sceneStore.updateNode(site.id, { boundary: points })
   }
 
   return (

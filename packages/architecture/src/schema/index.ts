@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
 
 import { BaseNodeSchema } from "@gl/core/schema";
 import { z } from "zod";
@@ -14,9 +14,10 @@ const SitePointSchema = z.tuple([z.number(), z.number()]);
 export const SiteNodeSchema = BaseNodeSchema.extend({
   type: z.literal("architecture:site"),
   parentId: z.null(),
-  /* 场地基准面内按边界顺序存放的四个 [x, z] 角点，单位为米，旧文档可缺省 */
+  /* 场地基准面内按边界顺序存放至少三个 [x, z] 角点，单位为米，首点只存一次，旧文档可缺省 */
   boundary: z
-    .tuple([SitePointSchema, SitePointSchema, SitePointSchema, SitePointSchema])
+    .array(SitePointSchema)
+    .min(3)
     .refine(isValidSiteBoundary, "场地边界不能自交、重合或退化")
     .optional(),
 });
