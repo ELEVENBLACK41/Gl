@@ -1,22 +1,18 @@
-/* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
 // 此文件为拖动场地角点的编辑工具，提供轮廓预览、边长标注和合法性校验
-import { useMemo } from "react";
-import { Shape, Vector2 } from "three";
-
-export type PlanPoint = readonly [x: number, z: number];
+import { useMemo } from 'react'
+import { Shape, Vector2 } from 'three'
+import type { PlanPoint, PlanReference } from '../canvas/plan-reference'
 
 interface PlanSurfaceProps {
-  points: readonly PlanPoint[];
-  fillColor?: string;
-  edgeColor: string;
+  points: readonly PlanPoint[]
+  reference?: PlanReference
+  fillColor?: string
+  edgeColor: string
 }
 
-/* 在 XZ 基准面绘制 points 围成的轮廓，fillColor 用于填充，edgeColor 用于描边 */
-export function PlanSurface({
-  points,
-  fillColor,
-  edgeColor,
-}: PlanSurfaceProps) {
+/* 在 reference 的 XZ 平面绘制 points 围成的轮廓，fillColor 填充，edgeColor 描边 */
+export function PlanSurface({ points, reference, fillColor, edgeColor }: PlanSurfaceProps) {
   const shape = useMemo(
     /* 将 points 从 XZ 坐标换到 Shape 使用的 XY 坐标 */
     () =>
@@ -27,7 +23,7 @@ export function PlanSurface({
         ),
       ),
     [points],
-  );
+  )
   const positions = useMemo(
     /* 稍微抬高轮廓，避免和同一平面的填色、网格互相遮挡 */
     () =>
@@ -38,10 +34,13 @@ export function PlanSurface({
         ),
       ),
     [points],
-  );
+  )
 
   return (
-    <group>
+    <group
+      position={reference ? [...reference.origin] : undefined}
+      rotation={reference ? [0, reference.rotation, 0] : undefined}
+    >
       {fillColor && (
         <mesh rotation={[-Math.PI / 2, 0, 0]}>
           <shapeGeometry args={[shape]} />
@@ -55,5 +54,5 @@ export function PlanSurface({
         <lineBasicMaterial color={edgeColor} />
       </lineLoop>
     </group>
-  );
+  )
 }

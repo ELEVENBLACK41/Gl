@@ -1,0 +1,45 @@
+/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+
+'use client'
+
+import { useEffect, useState } from 'react'
+
+interface SitePalette {
+  fillColor: string
+  edgeColor: string
+  selectionColor: string
+  invalidColor: string
+}
+
+/* 从根样式读取 WebGL 可用的场地颜色，在主题变化时同步更新 */
+export function useSitePalette() {
+  const [palette, setPalette] = useState<SitePalette>()
+
+  useEffect(
+    /* 订阅根节点的主题类 */
+    () => {
+      const root = document.documentElement
+
+      /* 读取根样式中已生效的场地颜色 token */
+      function updatePalette() {
+        const styles = getComputedStyle(root)
+        setPalette({
+          fillColor: styles.getPropertyValue('--editor-site-fill').trim(),
+          edgeColor: styles.getPropertyValue('--editor-site-edge').trim(),
+          selectionColor: styles.getPropertyValue('--editor-site-selection').trim(),
+          invalidColor: styles.getPropertyValue('--editor-site-invalid').trim(),
+        })
+      }
+
+      updatePalette()
+      const observer = new MutationObserver(updatePalette)
+      observer.observe(root, { attributes: true, attributeFilter: ['class'] })
+
+      /* 卸载时移除主题观察器 */
+      return () => observer.disconnect()
+    },
+    [],
+  )
+
+  return palette
+}

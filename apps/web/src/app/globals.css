@@ -1,4 +1,20 @@
+/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+
 @import "@gl/ui-web/styles.css";
 
 @source "../../../../packages/editor-web/src";
 @source "../../../../packages/viewer-web/src";
+
+:root {
+  --editor-site-fill: #afc1b3;
+  --editor-site-edge: #587064;
+  --editor-site-selection: #03ce9f;
+  --editor-site-invalid: #ad423e;
+}
+
+.dark {
+  --editor-site-fill: #38453e;
+  --editor-site-edge: #8baa9b;
+  --editor-site-selection: #81d2ba;
+  --editor-site-invalid: #f08982;
+}

@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -12,10 +12,13 @@ import {
   SitePlanView,
   useSiteBoundaryDrag,
 } from '@gl/editor-web'
-import { type PlanPoint, Viewer } from '@gl/viewer-web'
+import { type PlanPoint, type PlanReference, Viewer } from '@gl/viewer-web'
 import { useState, useSyncExternalStore } from 'react'
+import { useSitePalette } from '@/hooks/use-site-palette'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { SiteDisplay } from './site-display'
+
+const siteReference: PlanReference = { origin: [0, 0, 0], rotation: 0 }
 
 /* 校验拖动草稿 points 是否满足场地节点的边界字段约束 */
 function isSiteBoundaryValid(points: readonly PlanPoint[]) {
@@ -40,29 +43,57 @@ function EditableSite({
   referenceRotation: number
 }) {
   const drag = useSiteBoundaryDrag(boundary, isSiteBoundaryValid, onCommit)
+  const palette = useSitePalette()
+
+  /* 主键 event 未命中三维边或角点时，同步清除两侧的选中边 */
+  function clearSelection(event: MouseEvent) {
+    if (event.button === 0) drag.selectEdge(null)
+  }
 
   return (
-    <EditorViewports
-      isEditing={drag.draft !== null}
-      plan={<SitePlanView boundary={boundary} drag={drag} />}  
-      scene={
-        <Viewer
-          referenceOrigin={referenceOrigin}
-          referenceRotation={referenceRotation}
-          cameraOffset={[0, 20, 14]}
-          groundColor="#e7ece8"
-        >
-          {boundary && (
-            <>
-              {/* 默认的场地区域 */}
-              <SiteDisplay boundary={drag.draft?.valid ? drag.draft.points : boundary} />
-              {/* 这个是四个角的点位 */}
-              <SiteBoundaryEditor boundary={boundary} drag={drag} />
-            </>
-          )}
-        </Viewer>
-      }
-    />
+    <>
+      {/* 编辑器主视口，负责排布二维和三维内容 */}
+      <EditorViewports
+        isEditing={drag.draft !== null}
+        plan={
+          <>
+            {/* 场地平面图，共享选边和角点草稿 */}
+            <SitePlanView boundary={boundary} drag={drag} />
+          </>
+        }
+        scene={
+          <>
+            {/* 三维画布，使用楼层参考定位相机与网格 */}
+            <Viewer
+              referenceOrigin={referenceOrigin}
+              referenceRotation={referenceRotation}
+              cameraOffset={[0, 20, 14]}
+              groundColor="#e7ece8"
+              onPointerMissed={clearSelection}
+            >
+              {boundary && palette && (
+                <>
+                  {/* 默认的场地区域 */}
+                  <SiteDisplay
+                    boundary={drag.draft?.valid ? drag.draft.points : boundary}
+                    reference={siteReference}
+                    palette={palette}
+                  />
+                  {/* 场地边界的三维拾取与选中边的端点手柄 */}
+                  <SiteBoundaryEditor
+                    boundary={boundary}
+                    reference={siteReference}
+                    selectionColor={palette.selectionColor}
+                    invalidColor={palette.invalidColor}
+                    drag={drag}
+                  />
+                </>
+              )}
+            </Viewer>
+          </>
+        }
+      />
+    </>
   )
 }
 
@@ -97,6 +128,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     <div className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-1">
       {/* 侧边栏 */}
       <EditorSidebar />
+      {/* 当前场地的双视口编辑会话 */}
       <EditableSite
         key={site.id}
         boundary={site.boundary}

@@ -1,11 +1,10 @@
-/* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
-import { Button } from '@gl/ui-web/components/button'
 import { type PlanPoint, usePlanPointerDrag } from '@gl/viewer-web'
 import { type PointerEvent as ReactPointerEvent, useEffect, useId, useRef, useState } from 'react'
-import { getBoundaryMeasurements, type SiteBoundaryDrag } from './site-boundary-editor'
+import type { SiteBoundaryDrag } from './use-site-boundary-drag'
 
 type PointerPosition = Pick<PointerEvent, 'clientX' | 'clientY'>
 
@@ -71,10 +70,19 @@ function polygonPoints(points: readonly PlanPoint[]) {
     .join(' ')
 }
 
-/* 用 boundary 显示米制平面，drag 提供两侧共用的草稿和提交手势 */
+/* 用 boundary 显示米制平面，drag 提供两侧共用的选择、草稿和提交手势 */
 export function SitePlanView({
   boundary,
-  drag: { draft, startCorner, updateCorner, finishDrag },
+  drag: {
+    draft,
+    edges,
+    selectedEdge,
+    selectedCorners,
+    selectEdge,
+    startCorner,
+    updateCorner,
+    finishDrag,
+  },
 }: {
   boundary: readonly PlanPoint[] | undefined
   drag: SiteBoundaryDrag
@@ -102,6 +110,13 @@ export function SitePlanView({
   const gridStep = pixelsPerMeter < 8 ? 5 : 1
   const points = draft?.points ?? boundary
   const filledPoints = draft?.valid ? draft.points : boundary
+  const selected = edges.find(
+    /* 用共享的 index 找到要高亮的边 */
+    ({ index }) => index === selectedEdge,
+  )
+  const handleRadius = 6 / pixelsPerMeter
+  const color =
+    draft && !draft.valid ? 'var(--editor-site-invalid)' : 'var(--editor-site-selection)'
 
   useEffect(
     /* 跟踪视口的实际尺寸，隐藏时保留上一次有效尺寸 */
@@ -168,18 +183,25 @@ export function SitePlanView({
     [isEditing],
   )
 
-  /* 在 event 发生于平面图背景时拖动平面取景中心 */
+  /* 用 event 的按下位置区分短点击和画布平移 */
   function startPan(event: ReactPointerEvent<SVGSVGElement>) {
     if (isEditing) return
     const project = getPlanProjection(event.currentTarget)
     if (!project) return
+    const edge =
+      event.target instanceof SVGLineElement ? event.target.getAttribute('data-site-edge') : null
+    const edgeIndex = edge === null ? null : Number(edge)
+    let didPan = false
 
-    /* 按 center 更新取景中心，保留按下时的缩放比例 */
+    /* center 达到像素阈值后才更新取景中心 */
     function moveCenter(center: PlanPoint) {
+      const moved = Math.hypot(center[0] - camera.center[0], center[1] - camera.center[1])
+      if (!didPan && moved * pixelsPerMeter <= 4) return
+      didPan = true
       setCamera({ ...camera, center })
     }
 
-    startPlanDrag(event, {
+    const accepted = startPlanDrag(event, event.currentTarget, {
       point: camera.center,
       projectPointer:
         /* 视图中心的平移方向与 pointer 的世界位移相反 */
@@ -194,26 +216,33 @@ export function SitePlanView({
         },
       onMove: moveCenter,
       onEnd:
-        /* 使用释放位置 center，取消时回到按下前的中心 */
+        /* 释放位置 center 用于结束平移，短点击则选择按下的边 */
         (center) => {
           panning.current = false
-          moveCenter(center ?? camera.center)
+          if (!center) {
+            if (didPan) setCamera(camera)
+            return
+          }
+          moveCenter(center)
+          if (!didPan) selectEdge(edgeIndex)
         },
     })
+    if (accepted) event.preventDefault()
   }
 
   /* 将 event 对应的第 index 个 point 交给共享角点拖动 */
   function startPointDrag(
-    event: ReactPointerEvent<HTMLButtonElement>,
+    event: ReactPointerEvent<SVGCircleElement>,
     point: PlanPoint,
     index: number,
   ) {
+    event.stopPropagation()
     const svg = svgRef.current
     if (!svg) return
     const projectPointer = getPlanProjection(svg)
     if (!projectPointer) return
 
-    startPlanDrag(event, {
+    const accepted = startPlanDrag(event, event.currentTarget, {
       point,
       projectPointer,
       onStart:
@@ -222,13 +251,15 @@ export function SitePlanView({
       onMove: updateCorner,
       onEnd: finishDrag,
     })
+    if (accepted) event.preventDefault()
   }
 
   return (
     <div className="relative size-full overflow-hidden bg-background">
       <svg
         ref={svgRef}
-        aria-hidden="true"
+        role="group"
+        aria-label="场地平面图"
         className="block size-full touch-none cursor-grab active:cursor-grabbing"
         preserveAspectRatio="none"
         viewBox={`${frame.x} ${frame.z} ${frame.width} ${frame.height}`}
@@ -256,16 +287,85 @@ export function SitePlanView({
         {draft && !draft.valid && (
           <polygon
             points={polygonPoints(draft.points)}
-            className="fill-none stroke-destructive"
+            className="fill-none"
+            stroke="var(--editor-site-invalid)"
             strokeWidth={2}
             vectorEffect="non-scaling-stroke"
           />
         )}
+        {/* 二维选中边的高亮描边 */}
+        {selected && (
+          <line
+            x1={selected.start[0]}
+            y1={selected.start[1]}
+            x2={selected.end[0]}
+            y2={selected.end[1]}
+            stroke={color}
+            strokeWidth={3}
+            vectorEffect="non-scaling-stroke"
+            pointerEvents="none"
+          />
+        )}
+        {/* SVG 线段负责选边命中，透明笔触提供固定像素容差 */}
+        {edges.map(
+          /* 保留 index，交给平面图的短点击处理 */
+          ({ index, start, end }) => (
+            <line
+              key={index}
+              data-site-edge={index}
+              x1={start[0]}
+              y1={start[1]}
+              x2={end[0]}
+              y2={end[1]}
+              className="cursor-pointer stroke-transparent"
+              strokeWidth={12}
+              vectorEffect="non-scaling-stroke"
+              pointerEvents={draft ? 'none' : 'stroke'}
+            />
+          ),
+        )}
+        {/* 选中边的两个端点各有可见圆点和更宽的 SVG 命中区域 */}
+        {selectedCorners.map(
+          /* 通过 index 绑定当前可拖动的场地角点 */
+          (index) => {
+            const point = points?.[index]
+            if (!point) return null
+            const disabled = draft !== null && (draft.view !== '2d' || draft.index !== index)
+            return (
+              <g key={index}>
+                <circle
+                  cx={point[0]}
+                  cy={point[1]}
+                  r={handleRadius}
+                  fill={color}
+                  stroke="var(--background)"
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
+                  pointerEvents="none"
+                />
+                <circle
+                  cx={point[0]}
+                  cy={point[1]}
+                  r={handleRadius * 2}
+                  className="cursor-grab fill-transparent active:cursor-grabbing"
+                  pointerEvents={disabled ? 'none' : 'all'}
+                  aria-label={`拖动场地角点 ${index + 1}`}
+                  onPointerDown={
+                    /* 将 event 交给当前角点的捕获手势 */
+                    (event) => startPointDrag(event, point, index)
+                  }
+                >
+                  <title>{`拖动场地角点 ${index + 1}`}</title>
+                </circle>
+              </g>
+            )
+          },
+        )}
       </svg>
-      {draft &&
-        getBoundaryMeasurements(draft.points).map(
-          /* 在 center 显示对应边的长度 */
-          ({ center, length }, index) => (
+      {edges.map(
+        /* 在 center 显示对应边的长度 */
+        ({ center, length, index }) =>
+          (draft || selectedEdge === index) && (
             <span
               key={`edge-${index}`}
               className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded bg-background px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-foreground shadow-sm select-none"
@@ -274,27 +374,6 @@ export function SitePlanView({
               {length.toFixed(2)} m
             </span>
           ),
-        )}
-      {points?.map(
-        /* 将 point 的手柄锚定到平面图，对侧拖动时仅同步位置 */
-        (point, index) => (
-          <Button
-            key={`corner-${index}`}
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={`拖动场地角点 ${index + 1}`}
-            disabled={draft !== null && (draft.view !== '2d' || draft.index !== index)}
-            className="absolute size-8 -translate-x-1/2 -translate-y-1/2 touch-none cursor-grab rounded-full active:cursor-grabbing"
-            style={getOverlayPosition(point, frame)}
-            onPointerDown={
-              /* 捕获 event 对应的角点拖动 */
-              (event) => startPointDrag(event, point, index)
-            }
-          >
-            <span className="size-3.5 rounded-full border-2 border-background bg-primary shadow-sm" />
-          </Button>
-        ),
       )}
     </div>
   )
