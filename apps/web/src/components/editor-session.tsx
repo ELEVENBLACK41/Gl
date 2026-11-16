@@ -12,6 +12,9 @@ import {
   SitePlanView,
   useSiteBoundaryDrag,
 } from '@gl/editor-web'
+import { createBoxNode } from '@gl/nodes/box'
+import { BoxIcon } from '@gl/ui-web'
+import { Button } from '@gl/ui-web/components/button'
 import { type PlanPoint, type PlanReference, SceneRenderer, Viewer } from '@gl/viewer-web'
 import { type ReactNode, useState, useSyncExternalStore } from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
@@ -110,6 +113,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     /* 仅在会话挂载时创建 Store 和节点注册表 */
     () => createSceneStore(initialDocument, createEditorSceneRegistry()),
   )
+  const [boxError, setBoxError] = useState<string | null>(null)
   const { nodes } = useSyncExternalStore(
     sceneStore.subscribe,
     sceneStore.getState,
@@ -130,6 +134,12 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     /* 当前楼层直接管理的构件使用楼层局部坐标 */
     (node) => node.parentId === activeLevel.id,
   )
+
+  /* 将方盒放在当前楼层的局部原点，由场景 Store 校验后提交 */
+  function addBox() {
+    const result = sceneStore.addNode(createBoxNode({ parentId: activeLevel.id }))
+    setBoxError(result.success ? null : '无法在当前楼层放置 Box')
+  }
 
   /* 对比 previousBoundary 和当前场地，防止把过时手势的 points 写入新轮廓 */
   function commitSiteBoundary(
@@ -152,7 +162,26 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-1">
       {/* 侧边栏 */}
-      <EditorSidebar />
+      <EditorSidebar>
+        <h3 className="mb-2 text-xs font-medium text-muted-foreground">Primitives</h3>
+        {/* 放置默认方盒的构件卡片 */}
+        <Button
+          type="button"
+          variant="secondary"
+          aria-label="放置 Box"
+          className="size-20 cursor-pointer flex-col gap-2 rounded-xl p-2 shadow-none hover:bg-primary/10 [&_svg]:size-7"
+          onClick={addBox}
+        >
+          {/* 方盒的等轴图标 */}
+          <BoxIcon aria-hidden="true" />
+          <span className="text-xs">Box</span>
+        </Button>
+        {boxError && (
+          <p role="alert" className="mt-2 text-xs text-destructive">
+            {boxError}
+          </p>
+        )}
+      </EditorSidebar>
       {/* 当前场地的双视口编辑会话 */}
       <EditableSite
         key={site.id}
