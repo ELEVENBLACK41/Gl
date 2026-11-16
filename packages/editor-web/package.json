@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@gl/core": "workspace:*",
-    "@gl/nodes": "workspace:*",
     "@gl/viewer-web": "workspace:*",
     "@gl/ui-web": "workspace:*",
     "zustand": "catalog:",

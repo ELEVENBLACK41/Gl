@@ -1,7 +1,14 @@
-/* 最后修改时间：2026-11-03；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
 
 import { z } from "zod";
-import { BaseNodeSchema } from "./base.js";
+import { type BaseNode, BaseNodeSchema } from "./base.js";
+
+type SceneNode = BaseNode & Record<string, unknown>;
+
+/* 校验并复制 JSON 扩展字段，领域参数的具体类型由各节点定义提供 */
+const SceneNodeSchema: z.ZodType<SceneNode, SceneNode> = BaseNodeSchema.catchall(
+  z.json().optional(),
+);
 
 /*
  ******  场景 Scene  ******
@@ -14,7 +21,7 @@ export const SceneDocumentSchema = z.strictObject({
   /* 所有长度统一使用米，构件参数沿用此单位 */
   units: z.literal("meters"),
   /* 按节点 ID 索引；保留具体构件的扩展字段，避免解析时丢失参数 */
-  nodes: z.record(z.string().min(1), BaseNodeSchema.loose()),
+  nodes: z.record(z.string().min(1), SceneNodeSchema),
   /* 保存根节点的 ID；存在性和归属由独立的文档关系校验负责 */
   rootNodeIds: z.array(z.string().min(1, "根节点 ID 不能为空")),
 });

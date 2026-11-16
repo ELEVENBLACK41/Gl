@@ -183,6 +183,9 @@ importers:
       '@gl/editor-web':
         specifier: workspace:*
         version: link:../../packages/editor-web
+      '@gl/nodes':
+        specifier: workspace:*
+        version: link:../../packages/nodes
       '@gl/ui-web':
         specifier: workspace:*
         version: link:../../packages/ui-web
@@ -267,9 +270,6 @@ importers:
 
   packages/editor-web:
     dependencies:
-      '@gl/nodes':
-        specifier: workspace:*
-        version: link:../nodes
       '@gl/core':
         specifier: workspace:*
         version: link:../core
@@ -329,6 +329,9 @@ importers:
       '@gl/typescript-config':
         specifier: workspace:*
         version: link:../../tooling/typescript
+      '@react-three/fiber':
+        specifier: 'catalog:'
+        version: 9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1)
       '@types/react':
         specifier: 'catalog:'
         version: 19.3.0
@@ -338,6 +341,12 @@ importers:
       '@types/three':
         specifier: 'catalog:'
         version: 0.186.0
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.0(react@19.3.0)
       three:
         specifier: 'catalog:'
         version: 0.186.1
@@ -455,9 +464,6 @@ importers:
 
   packages/viewer-web:
     dependencies:
-      '@gl/nodes':
-        specifier: workspace:*
-        version: link:../nodes
       '@gl/core':
         specifier: workspace:*
         version: link:../core

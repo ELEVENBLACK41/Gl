@@ -4,10 +4,22 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./box": "./src/box/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./box": {
+      "types": "./dist/box/index.d.ts",
+      "default": "./dist/box/index.js"
+    },
+    "./box/render": {
+      "types": "./dist/box/render.d.ts",
+      "default": "./dist/box/render.js"
+    }
   },
   "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -16,13 +28,21 @@
     "zod": "catalog:"
   },
   "peerDependencies": {
+    "react": "^19.3.0",
     "three": "^0.186.1"
+  },
+  "peerDependenciesMeta": {
+    "react": { "optional": true },
+    "three": { "optional": true }
   },
   "devDependencies": {
     "@gl/typescript-config": "workspace:*",
+    "@react-three/fiber": "catalog:",
     "typescript": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
     "three": "catalog:",
     "@types/three": "catalog:"
   }

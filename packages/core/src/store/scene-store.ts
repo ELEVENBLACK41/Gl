@@ -1,10 +1,14 @@
-/* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
 
+import { freeze, type Immutable } from "immer";
 import { z } from "zod";
 import { createStore } from "zustand/vanilla";
 import type { NodeRegistry } from "../registry/registry.js";
 import type { SceneDocument } from "../schema/index.js";
 import { validateSceneDocument } from "../validation/scene-document.js";
+
+/* 正式文档在读取、订阅和新增回执中使用同一种深只读快照 */
+export type SceneSnapshot = Immutable<SceneDocument>;
 
 /* 用 nodeId 定位新增失败的节点，code 和 message 分别供调用方判断和展示 */
 function rejectNodeAddition(nodeId: string, code: string, message: string) {
@@ -23,7 +27,7 @@ function rejectNodeAddition(nodeId: string, code: string, message: string) {
 
 /*
  * 为单个会话创建独立 Store，使用宿主提供的 registry 校验 initialDocument
- * 初始文档非法时抛出校验错误；读取和订阅得到的快照按不可变数据使用
+ * 初始文档非法时抛出校验错误；通过校验的正式快照在发布前深冻结
  */
 export function createSceneStore(
   initialDocument: unknown,
@@ -34,7 +38,17 @@ export function createSceneStore(
     throw initial.error;
   }
 
-  const store = createStore<SceneDocument>(() => initial.data);
+  const store = createStore<SceneSnapshot>(
+    /* 使用已完成校验的初始文档创建首份快照 */
+    () => freeze(initial.data, true),
+  );
+
+  /* 将已校验的 document 冻结后一次发布，并返回同一份正式快照 */
+  function publish(document: SceneDocument): SceneSnapshot {
+    const snapshot = freeze(document, true);
+    store.setState(snapshot, true);
+    return snapshot;
+  }
 
   return {
     getState: store.getState,
@@ -45,7 +59,7 @@ export function createSceneStore(
     addNode(
       node: SceneDocument["nodes"][string],
     ):
-      | { success: true; data: SceneDocument }
+      | { success: true; data: SceneSnapshot }
       | { success: false; error: z.ZodError } {
       const document = store.getState();
       if (Object.hasOwn(document.nodes, node.id)) {
@@ -56,7 +70,7 @@ export function createSceneStore(
         );
       }
 
-      const candidate: SceneDocument = {
+      const candidate = {
         ...document,
         nodes: { ...document.nodes, [node.id]: node },
         rootNodeIds:
@@ -78,8 +92,7 @@ export function createSceneStore(
         );
       }
 
-      store.setState(result.data, true);
-      return result;
+      return { success: true, data: publish(result.data) };
     },
 
     /* 按 nodeId 更新 fields 中的节点参数，完整校验通过后一次发布，返回是否成功 */
@@ -108,7 +121,7 @@ export function createSceneStore(
       );
       if (!result.success) return false;
 
-      store.setState(result.data, true);
+      publish(result.data);
       return true;
     },
   };

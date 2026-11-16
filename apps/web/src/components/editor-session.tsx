@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -12,10 +12,11 @@ import {
   SitePlanView,
   useSiteBoundaryDrag,
 } from '@gl/editor-web'
-import { type PlanPoint, type PlanReference, Viewer } from '@gl/viewer-web'
-import { useState, useSyncExternalStore } from 'react'
+import { type PlanPoint, type PlanReference, SceneRenderer, Viewer } from '@gl/viewer-web'
+import { type ReactNode, useState, useSyncExternalStore } from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
+import { sceneRenderers } from '@/lib/scene-renderers'
 import { SiteDisplay } from './site-display'
 
 const siteReference: PlanReference = { origin: [0, 0, 0], rotation: 0 }
@@ -28,6 +29,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
 /*
  * 将 boundary 和拖动草稿同时交给二维、三维视口，onCommit 校对正式点列后提交确认坐标
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
+ * levelContents 是按同一楼层参考绘制的构件内容
  * 2D 3D的内容交给EditorViewports，plan里面SitePlanView的是2D内容，
  * scene里面是3D内容，Viewer是3D的画布，里面有SiteDisplay和SiteBoundaryEditor
  */
@@ -36,11 +38,13 @@ function EditableSite({
   onCommit,
   referenceOrigin,
   referenceRotation,
+  levelContents,
 }: {
   boundary: readonly PlanPoint[] | undefined
   onCommit: (points: readonly PlanPoint[], previousBoundary: readonly PlanPoint[]) => boolean
   referenceOrigin: [number, number, number]
   referenceRotation: number
+  levelContents: ReactNode
 }) {
   const drag = useSiteBoundaryDrag(boundary, isSiteBoundaryValid, onCommit)
   const palette = useSitePalette()
@@ -88,6 +92,10 @@ function EditableSite({
                   />
                 </>
               )}
+              {/* 将楼层局部坐标中的构件放入三维场景 */}
+              <group position={referenceOrigin} rotation={[0, referenceRotation, 0]}>
+                {levelContents}
+              </group>
             </Viewer>
           </>
         }
@@ -108,8 +116,9 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     sceneStore.getInitialState,
   )
 
+  const sceneNodes = Object.values(nodes)
   const activeLevel = LevelNodeSchema.parse(
-    Object.values(nodes).find(
+    sceneNodes.find(
       /* 从默认场景的节点中定位首层 node */
       (node) => node.type === LevelNodeSchema.shape.type.value,
     ),
@@ -117,6 +126,10 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
   const building = BuildingNodeSchema.parse(nodes[activeLevel.parentId])
   const site = SiteNodeSchema.parse(nodes[building.parentId])
   const [x, y, z] = building.position
+  const levelNodes = sceneNodes.filter(
+    /* 当前楼层直接管理的构件使用楼层局部坐标 */
+    (node) => node.parentId === activeLevel.id,
+  )
 
   /* 对比 previousBoundary 和当前场地，防止把过时手势的 points 写入新轮廓 */
   function commitSiteBoundary(
@@ -147,6 +160,12 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
         onCommit={commitSiteBoundary}
         referenceOrigin={[x, y + activeLevel.elevation, z]}
         referenceRotation={building.rotation}
+        levelContents={
+          <>
+            {/* 根据宿主注册的组件绘制正式文档中的构件 */}
+            <SceneRenderer nodes={levelNodes} renderers={sceneRenderers} />
+          </>
+        }
       />
     </div>
   )

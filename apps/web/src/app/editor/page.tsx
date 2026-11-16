@@ -14,7 +14,7 @@ async function DefaultSceneViewer() {
   if (!scene.success) {
     throw new Error("无法创建默认场景", { cause: scene.error });
   }
-
+  // 将初始场景数据传递给客户端编辑会话
   return <EditorSession initialDocument={scene.data} />;
 }
 

@@ -13,6 +13,7 @@
     "@gl/architecture": "workspace:*",
     "@gl/core": "workspace:*",
     "@gl/editor-web": "workspace:*",
+    "@gl/nodes": "workspace:*",
     "@gl/viewer-web": "workspace:*",
     "@gl/api-client": "workspace:*",
     "@gl/ui-web": "workspace:*",

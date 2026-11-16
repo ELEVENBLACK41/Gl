@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -53,6 +53,10 @@ export function Viewer({
       fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
     >
       <color attach="background" args={['#edf1f4']} />
+      {/* 构件材质的基础环境光 */}
+      <ambientLight intensity={0.7} />
+      {/* 用侧上方的光线区分构件的各个表面 */}
+      <directionalLight position={[4, 8, 5]} intensity={2} />
       {groundColor && (
         <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           {/* 默认场景地面 */}

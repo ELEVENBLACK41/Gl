@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@gl/core": "workspace:*",
-    "@gl/nodes": "workspace:*",
     "@react-three/fiber": "catalog:",
     "@react-three/drei": "catalog:",
     "zustand": "catalog:",
