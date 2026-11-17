@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -9,9 +9,11 @@ interface SitePalette {
   edgeColor: string
   selectionColor: string
   invalidColor: string
+  nodeHoverColor: string
+  nodeSelectionColor: string
 }
 
-/* 从根样式读取 WebGL 可用的场地颜色，在主题变化时同步更新 */
+/* 从根样式读取场地和构件描边的 WebGL 颜色，在主题变化时同步更新 */
 export function useSitePalette() {
   const [palette, setPalette] = useState<SitePalette>()
 
@@ -20,7 +22,7 @@ export function useSitePalette() {
     () => {
       const root = document.documentElement
 
-      /* 读取根样式中已生效的场地颜色 token */
+      /* 读取根样式中已生效的场地与构件颜色 token */
       function updatePalette() {
         const styles = getComputedStyle(root)
         setPalette({
@@ -28,6 +30,8 @@ export function useSitePalette() {
           edgeColor: styles.getPropertyValue('--editor-site-edge').trim(),
           selectionColor: styles.getPropertyValue('--editor-site-selection').trim(),
           invalidColor: styles.getPropertyValue('--editor-site-invalid').trim(),
+          nodeHoverColor: styles.getPropertyValue('--editor-node-hover').trim(),
+          nodeSelectionColor: styles.getPropertyValue('--editor-node-selection').trim(),
         })
       }
 

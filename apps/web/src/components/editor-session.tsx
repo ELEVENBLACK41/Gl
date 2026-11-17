@@ -11,10 +11,11 @@ import {
   SiteBoundaryEditor,
   SitePlanView,
   useNodePlacement,
+  useNodeSelection,
   useSiteBoundaryDrag,
 } from '@gl/editor-web'
 import { type PlanPoint, type PlanReference, SceneRenderer, Viewer } from '@gl/viewer-web'
-import { type ReactNode, useState, useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { sceneRenderers } from '@/lib/scene-renderers'
@@ -31,7 +32,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
 /*
  * 将 boundary 和拖动草稿同时交给二维、三维视口，onCommit 校对正式点列后提交确认坐标
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
- * levelContents 是按同一楼层参考绘制的构件内容
+ * levelNodes 是按同一楼层参考绘制并拾取的构件节点
  * activeLevelId 提供待放置构件的父级，onPlaceNode 提交确认后的构件
  * 2D 3D的内容交给EditorViewports，plan里面SitePlanView的是2D内容，
  * scene里面是3D内容，Viewer是3D的画布，里面有SiteDisplay和SiteBoundaryEditor
@@ -41,7 +42,7 @@ function EditableSite({
   onCommit,
   referenceOrigin,
   referenceRotation,
-  levelContents,
+  levelNodes,
   activeLevelId,
   onPlaceNode,
 }: {
@@ -49,17 +50,27 @@ function EditableSite({
   onCommit: (points: readonly PlanPoint[], previousBoundary: readonly PlanPoint[]) => boolean
   referenceOrigin: [number, number, number]
   referenceRotation: number
-  levelContents: ReactNode
+  levelNodes: readonly SceneDocument['nodes'][string][]
   activeLevelId: string
   onPlaceNode: ReturnType<typeof createSceneStore>['addNode']
 }) {
   const placement = useNodePlacement(onPlaceNode)
   const drag = useSiteBoundaryDrag(boundary, isSiteBoundaryValid, onCommit, !placement.active)
   const palette = useSitePalette()
+  const selectionEnabled = !placement.active && drag.draft === null
+  const { hoveredNodeId, selectedNodeId, setHoveredNodeId, setSelectedNodeId } =
+    useNodeSelection(selectionEnabled)
 
-  /* 三维视口的空白短点击同步清除两侧的选中边 */
+  /* 三维视口的空白短点击清除构件选择和两侧共享的场地选边 */
   function clearSelection() {
     drag.selectEdge(null)
+    setSelectedNodeId(null)
+  }
+
+  /* 布局变化后等待三维视口重新提供悬停命中和摆放落点 */
+  function clearViewportInput() {
+    setHoveredNodeId(null)
+    placement.updatePoint(null)
   }
 
   return (
@@ -75,10 +86,7 @@ function EditableSite({
       <EditorViewports
         isEditing={drag.draft !== null}
         feedback={placement.feedback}
-        onLayoutChange={
-          /* 切换布局后等待视口提供新落点 */
-          () => placement.updatePoint(null)
-        }
+        onLayoutChange={clearViewportInput}
         plan={
           <>
             {/* 场地平面图，共享选边和角点草稿 */}
@@ -93,7 +101,7 @@ function EditableSite({
               referenceRotation={referenceRotation}
               cameraOffset={[0, 20, 14]}
               groundColor="#e7ece8"
-              onPointerMissed={placement.active ? undefined : clearSelection}
+              onPointerMissed={selectionEnabled ? clearSelection : undefined}
               planPointer={
                 placement.active
                   ? { onMove: placement.updatePoint, onClick: placement.confirmPlacement }
@@ -119,7 +127,19 @@ function EditableSite({
               )}
               {/* 将楼层局部坐标中的构件放入三维场景 */}
               <group position={referenceOrigin} rotation={[0, referenceRotation, 0]}>
-                {levelContents}
+                {/* 根据宿主注册的组件绘制正式构件并接收三维命中 */}
+                <SceneRenderer
+                  nodes={levelNodes}
+                  renderers={sceneRenderers}
+                  selection={{
+                    hoveredNodeId,
+                    selectedNodeId: selectionEnabled ? selectedNodeId : null,
+                    hoverColor: palette?.nodeHoverColor,
+                    selectionColor: palette?.nodeSelectionColor,
+                    onHover: selectionEnabled ? setHoveredNodeId : undefined,
+                    onSelect: selectionEnabled ? setSelectedNodeId : undefined,
+                  }}
+                />
                 {/* 预览在同一楼层参考下单独订阅落点 */}
                 <NodePlacementPreview source={placement.preview} />
               </group>
@@ -187,12 +207,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
         referenceRotation={building.rotation}
         activeLevelId={activeLevel.id}
         onPlaceNode={sceneStore.addNode}
-        levelContents={
-          <>
-            {/* 根据宿主注册的组件绘制正式文档中的构件 */}
-            <SceneRenderer nodes={levelNodes} renderers={sceneRenderers} />
-          </>
-        }
+        levelNodes={levelNodes}
       />
     </div>
   )

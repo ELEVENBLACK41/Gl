@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
 
 @import "@gl/ui-web/styles.css";
 
@@ -10,6 +10,10 @@
   --editor-site-edge: #587064;
   --editor-site-selection: #03ce9f;
   --editor-site-invalid: #ad423e;
+  /* 构建的hover颜色 */
+  --editor-node-hover: #4b91df;
+  /* 构建的点击颜色 */
+  --editor-node-selection: #2469b7;
 }
 
 .dark {
@@ -17,4 +21,6 @@
   --editor-site-edge: #8baa9b;
   --editor-site-selection: #81d2ba;
   --editor-site-invalid: #f08982;
+  --editor-node-hover: #7bb8fa;
+  --editor-node-selection: #bcdcff;
 }

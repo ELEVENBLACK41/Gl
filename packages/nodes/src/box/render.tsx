@@ -1,19 +1,22 @@
-/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
 
 import type { BaseNode } from '@gl/core/schema'
 import type {} from '@react-three/fiber'
+import type { ReactNode } from 'react'
 import { BoxNodeSchema } from './schema.js'
 
 /* 摆放时让预览网格退出射线拾取 */
 function skipRaycast() {}
 
-/* 根据 node 的底面锚点绘制长方体，preview 指定半透明的预览表现 */
+/* 根据 node 的底面锚点绘制长方体，preview 指定半透明预览，outline 随网格变换 */
 export function BoxRenderer({
   node,
   preview = false,
+  outline,
 }: {
   node: Readonly<BaseNode>
   preview?: boolean
+  outline?: ReactNode
 }) {
   const {
     id,
@@ -40,6 +43,7 @@ export function BoxRenderer({
         opacity={preview ? 0.45 : 1}
         depthWrite={!preview}
       />
+      {outline}
     </mesh>
   )
 }
