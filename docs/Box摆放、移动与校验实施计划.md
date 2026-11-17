@@ -1,26 +1,31 @@
-<!-- 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye -->
 
-# Box 摆放、移动与校验实施计划
+# Box 编辑基础实施计划
 
 ## 目标
 
-在 `/editor` 点击 Build 面板里的 Box，进入摆放工具。鼠标移入三维视口后，半透明方盒跟随当前楼层上的落点，主键短点击确认一次，Esc 取消。选中已有 Box 后可进入移动工具，沿用同样的落点、预览、确认和取消流程
+用 Box 跑通共用的构件编辑流程，覆盖悬停、单选、选中操作条、摆放和移动、空间校验、吸附和测量反馈、修改尺寸、复制删除与撤销。下一种构件通过宿主接入已有的选择、动作和提交流程，并提供自己的数据、显示与约束
 
-目前 Box 卡片直接把新节点提交到楼层局部原点，`EditorSession` 用 `boxError` 和一段 JSX 展示提交失败。楼层局部渲染、Box 的默认尺寸与锚点、Store 的新增和更新都已有实现。[编辑会话](../apps/web/src/components/editor-session.tsx) · [Box 数据](../packages/nodes/src/box/schema.ts) · [场景 Store](../packages/core/src/store/scene-store.ts)
+截至 `72a33db`，Box 卡片已接入摆放预览、确认和 Esc 取消，三维视口已有短点击分发。Box 文档保存楼层局部位置、绕 Y 轴旋转和三个尺寸，以底面中心为锚点。三维构件悬停与选中、移动已有节点、空间规则、历史及 Mesh 编辑待实施。第一轮的浏览器验收继续按下方清单执行。[摆放协调器](../packages/editor-web/src/tools/use-node-placement.ts) · [Box 数据](../packages/nodes/src/box/schema.ts) · [场景 Store](../packages/core/src/store/scene-store.ts)
 
 ## Pascal 参考与 GL 落点
 
 - Pascal 的 Item 新建和移动共用 `usePlacementCoordinator` 与草稿能力。GL 复用候选落点到提交的流程，新增和移动各自提供提交回调。现有场地工具已经将拖动预览与正式提交分开，可参考它的会话归属和取消行为。[新建工具](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/item/tool.tsx#L12-L45) · [移动工具](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/item/move-tool.tsx#L140-L195) · [GL 场地工具](../packages/editor-web/src/tools/use-site-boundary-drag.ts)
-- 按 E-001、E-002、E-005 和 E-007，构件由宿主注入，交互有一个状态来源，正式写入发生在确认时。GL 用现有编辑会话承载摆放状态，沿用 Store 的文档校验与一次发布。[Pascal 架构约束](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/DECISIONS.md#architecture-invariants) · [GL 文件架构约定](./文件架构约定.md)
+- 按 E-001、E-002、E-005 至 E-007，宿主注入构件能力，编辑会话统一决定输入归属，草稿确认后一次发布。GL 从现有短点击、摆放协调器、渲染映射和 Store 演进。公开编辑契约随实际消费者增加，现有 `NodeDefinition` 继续承载纯数据定义。[Pascal 架构约束](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/DECISIONS.md#architecture-invariants) · [GL 文件架构约定](./文件架构约定.md)
+- 图 1 对应悬停轮廓，图 2 对应选中轮廓和浮动操作条。固定版本 Pascal 的 Block 操作条确实提供移动、编辑 Mesh、删除。GL 由选中节点当前可用的动作生成一处操作条，首个落地的动作是移动，其他动作在对应轮次接入。[Pascal 选择规则](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/selection-managers.md) · [Block 操作条](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/selection.tsx#L3966)
 - Pascal 的落地查询接收楼层、候选变换和排除的节点 ID。GL 先用同楼层的 Box 验证这条契约。当前 GL 的 2D 视口绘制场地轮廓，首版的构件输入和预览放在三维视口。以后平面图绘制构件时，可提供同样的楼层局部落点，接入同一个工具。[空间查询](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/spatial-queries.md#canplaceonfloor) · [GL 视口](../packages/editor-web/src/panels/editor-viewports.tsx)
+- 图 3、4 的预览颜色表达落点合法性，三维对齐层绘制虚线、端点和距离标签。GL 从同一候选派生状态色、冲突原因和辅助线，冲突时仍可显示有效的测量参考。吸附按 E-004 借鉴可见模式，确认仍校验最终候选。[摆放预览](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/components/tools/shared/placement-box.tsx#L146-L185) · [三维对齐层](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/components/editor/alignment-3d-guide-layer.tsx#L14-L27) · [吸附模式](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/tools.md#L75-L111)
+- 图 5 是 Block 的组件级 Mesh 编辑。GL 先用 Box 的面手柄验证尺寸编辑，再独立验证可持久化的自由 Mesh 拓扑。共用会话处理输入归属，组件选择和几何规则由构件的编辑能力提供。[Mesh 编辑输入归属](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/interaction-scope.md#L55-L73)
 
 ## 操作与状态
 
 | 操作 | 表现与结果 |
 | --- | --- |
+| 空闲时悬停构件 | 命中可选对象时显示悬停轮廓，离开后清除。悬停和选中分别记录，选中轮廓优先于同一对象的悬停轮廓 |
+| 空闲时主键短点击构件 | 选中命中最近的可选构件，在选中对象上方显示操作条，点画布空白清选。操作条跟随相机与视口尺寸，锚点离开视口后隐藏。按钮点击只派发对应动作 |
 | 点击 Box 卡片 | 进入待落点状态，取一次 Box 默认参数。反馈区提示移入三维视口，正式文档保留操作前的快照 |
 | 指针进入三维视口 | 使用当前相机和楼层参考投射到水平面。拿到落点后，Box 的底面中心跟随指针，预览使用与正式 Box 相同的尺寸和锚点 |
-| 主键短点击三维视口 | 用本次点击重算落点，按最新快照校验。合法时提交一次，成功后退出工具 |
+| 摆放或移动时主键短点击三维视口 | 用本次点击重算落点，按最新快照校验。合法时提交一次，成功后退出工具 |
 | 离开三维视口或切到单 2D | 清空候选和预览，工具回到待落点。单 2D 可用现有视口按钮切回 3D，Split 从三维一侧摆放 |
 | 收起 Build 或改变视口大小 | 保留当前工具。下一次指针移动或确认按新画布范围计算落点 |
 | Esc、切换工具、切换楼层或结束编辑会话 | 结束当前操作并清理草稿与反馈。场景保留上一次正式提交的结果 |
@@ -28,29 +33,34 @@
 
 三维输入适配在同一视口内判断主键按下、移动和释放，沿用现有场地选边的 4 像素阈值。只要手势曾超过阈值，本次就交给相机导航，回拖到起点也算拖动。正在拖场地时从现有草稿状态派生 Box 卡片的禁用状态，松手提交场地改动或按 Esc 取消后可进入摆放。摆放激活后，二维和三维的场地编辑输入让给当前工具，场地轮廓继续显示。[场地选边](../packages/viewer-web/src/canvas/plan-edge-overlay.tsx) · [场地指针手势](../packages/viewer-web/src/interaction/use-plan-pointer-drag.ts)
 
+编辑会话优先把输入交给当前活动工具。空闲时按同一次视口拾取的最近可交互命中分发，场地边与其手柄重叠时沿用手柄优先。工具接管时，保留操作目标 ID，清掉悬停并隐藏普通操作条。移动结束后原节点仍可被选中。删除后清除失效 ID，楼层切换和会话结束时一起清理选中、候选和辅助显示
+
 场地和楼层各用自己的参考系。Viewer 用楼栋变换和楼层标高定位当前水平面，世界命中点经现有 `worldToPlan` 换算为局部 `[x, z]`。新增投影到楼层水平面，保存 `[x, 0, z]`。移动把投影面抬到原 Box 的底面高度，保留其局部 Y、尺寸、旋转和父级。预览与正式渲染都在同一楼层变换下绘制，Box 的半高偏移由显示层处理一次。[平面参考](../packages/viewer-web/src/canvas/plan-reference.ts) · [现有屏幕投影](../packages/viewer-web/src/canvas/plan-drag-handle.tsx) · [Box 显示](../packages/nodes/src/box/render.tsx)
 
 ## 包职责
 
 | 位置 | 职责 |
 | --- | --- |
-| `packages/viewer-web/src/canvas/` | 承接三维输入，提供楼层局部落点与命中的节点 ID。摆放和场地拖动共用屏幕到参考面的投影计算 |
-| `packages/editor-web/src/tools/` | 当前构件工具的生命周期、候选、确认和取消。先实现新建，接入移动时沿用该状态和输入路径 |
-| `packages/editor-web/src/selection/` | 根据命中 ID 做选中和清空。选中 ID 属于编辑会话，供高亮及移动入口读取 |
-| `packages/editor-web/src/panels/editor-viewports.tsx` | 放置一处共用反馈区，呈现当前工具的提示或失败原因 |
-| `packages/nodes/src/box/` | 提供 Box 创建、显示与 Box 空间规则。预览复用已有几何和锚点，透明度属于显示参数 |
-| `apps/web/src/components/editor-session.tsx` | 组装工具、侧栏、楼层参考与构件能力，将校验通过的操作提交给当前 Store |
-| `packages/core/src/store/` | 现有 `addNode` 和 `updateNode` 通过 `validateSceneDocument` 校验候选文档，成功后发布一次不可变快照 |
+| `packages/viewer-web/src/canvas/`、`renderers/` | 提供楼层局部落点、对象到节点 ID 的映射、对象包围范围与屏幕投影。轮廓、线和手柄接收视口输入和显示参数，场地与构件复用短点击和投影计算 |
+| `packages/editor-web/src/tools/` | 当前工具的输入归属、候选、确认和取消。复用 `useNodePlacement` 承接新建、移动和复制落点。编辑会话从同一份候选派生预览与反馈 |
+| `packages/editor-web/src/selection/`、`panels/` | 根据命中维护会话中的悬停和选中，按当前可用动作显示一处浮动操作条。视口中的共用反馈区呈现当前工具提示或失败原因 |
+| `packages/nodes/src/box/` | Box 的创建、显示、尺寸语义和空间规则。预览复用已有几何和锚点。后续自由 Mesh 的权威数据和拓扑规则归支持该能力的构件目录 |
+| `apps/web/src/components/editor-session.tsx`、`apps/web/src/lib/` | 宿主组装工具、楼层参考、渲染与领域贡献，并把提交交给当前 Store。应用专用高亮和状态色从根样式 token 读取后传入视口 |
+| `packages/core/src/store/` | 管理正式文档与历史。现有 `addNode` 和 `updateNode` 通过 `validateSceneDocument` 校验候选文档，成功后发布一次不可变快照 |
 
 构件的创建和校验入口由 Web 宿主注入，`editor-web` 依赖公开的通用接口。新增文件按独立职责确定，优先在现有工具、视口、注册和构件目录中落地。只有跨包调用才加导出。[GL 文件架构约定](./文件架构约定.md) · [ADR 0003](./decisions/0003-campus-editor-architecture.md)
+
+复用边界以实际操作为准。家具可以提供落地和移动能力，墙提供端点、厚度与门窗宿主规则，楼栋提供自身变换与子节点关系规则。它们都能使用同一份选择和操作条、草稿生命周期与提交入口。涉及宿主或多节点联动的操作，由领域计算完整候选变更后交给 Store 原子校验发布。纯空间计算或编辑编排出现独立消费者时，再按 ADR 评估 `spatial` 与 `editor-core` 的抽取时机
 
 ## 共用反馈与校验
 
 ### 共用的视口反馈
 
-第一轮删除 `boxError` 和 Box 卡片内的错误 JSX。构件卡片把用户选择交给工具，视口用一处 `role="status"` 展示提示。待落点显示操作指引，候选被阻止时显示具体原因，提交被拒绝时保留草稿供调整。提示从候选状态与提交回执得出。落点变化或退出操作时清理该次失败，提示文案变化时才更新播报
+构件卡片把用户选择交给工具，视口用一处 `role="status"` 展示提示。待落点显示操作指引，候选被阻止时显示具体原因，提交被拒绝时保留草稿供调整。提示从候选状态与提交回执得出。落点变化或退出操作时清理该次失败，提示文案变化时才更新播报
 
 宿主将 Store 回执转成这次操作的一条反馈。`addNode` 拒绝时可使用回执里的可读校验原因。第三轮的 `updateNode` 返回 `false` 时提示「未能完成移动，请调整落点或按 Esc 取消」。构件只提供自身参数、预览和规则。视口用现有主题 token 显示反馈，遇到另一个实际复用它的位置再提炼通用组件
+
+预览按当前规则的结果显示。无落点收起预览，有落点且规则尚未接入时保持中性，通过后显示绿色线框或底面，阻止时显示红色并给出文字原因。正式对象的材质继续由节点参数驱动，轮廓与草稿状态色在显示层表达
 
 ### 第一轮就接入的检查
 
@@ -67,15 +77,17 @@
 
 ## 实施轮次与验收
 
+下一次开发先回归第一轮的摆放与场地交互，再实施第二轮的三维悬停和单选。后续各轮按验收结果逐步接入动作
+
 ### 第一轮 · 新建 Box 跟随、确认和取消
 
-先把场地和摆放会共用的屏幕投影提取出来，验证场地拖动后再接 Box 工具。摆放使用中性半透明预览，复用 Box 的渲染锚点
+场地拖动和 Box 摆放已使用共用的屏幕投影。摆放使用中性半透明预览，复用 Box 的底面锚点
 
-| 拟改文件 | 工作 |
+| 已接入范围 | 工作 |
 | --- | --- |
-| 新增 `packages/viewer-web/src/canvas/plan-pointer-projection.ts`，修改同目录的 `plan-drag-handle.tsx` 和 `viewer.tsx` | 共用射线投影，Viewer 提供视口内落点和短点击 |
-| 新增 `packages/editor-web/src/tools/use-node-placement.ts`，修改该包的 `src/index.ts` 和 `src/panels/editor-viewports.tsx` | 对宿主提供构件工具，视口呈现一处反馈 |
-| `packages/editor-web/src/tools/use-site-boundary-drag.ts` 和 `apps/web/src/components/editor-session.tsx` | 用场地工具现有草稿和摆放状态决定输入归属。宿主组装卡片激活、Box 默认参数与正式提交 |
+| `packages/viewer-web/src/canvas/` 的 `plan-pointer-projection.ts`、`plan-drag-handle.tsx`、`scene-pointer-events.ts`、`viewer.tsx`，以及 `interaction/short-click.ts` | 共用射线投影，Viewer 提供视口内落点和短点击 |
+| 新增 `packages/editor-web/src/tools/use-node-placement.ts`、`node-placement-preview.tsx`，修改该包的 `src/index.ts` 和 `src/panels/editor-viewports.tsx` | 对宿主提供构件工具，视口呈现一处反馈，预览订阅候选 |
+| `packages/editor-web/src/tools/use-site-boundary-drag.ts`、`apps/web/src/components/editor-session.tsx` 和 `build-palette.tsx` | 用场地工具现有草稿和摆放状态决定输入归属。宿主组装卡片激活、Box 默认参数与正式提交 |
 | `packages/nodes/src/box/render.tsx` | 同一绘制入口接收预览所需的透明度和拾取设置，复用底面锚点 |
 
 - [ ] 点卡片后正式场景节点数不变。移动鼠标可以预览，点击非原点落下一个 Box，输出坐标是当前楼层的局部坐标
@@ -84,21 +96,23 @@
 - [ ] 临时给楼栋设置平移、旋转并改变楼层标高，预览与确认后的底面落点一致。退出工具后可继续拖场地
 - [ ] 一次有效点击只发布一次。提交失败时共用反馈区显示原因，正式快照保持原样
 
-### 第二轮 · 三维点选
+### 第二轮 · 三维悬停和单选
 
-在 `viewer-web` 的节点渲染根建立稳定 ID 的命中映射，子 Mesh 命中能回到同一文档节点。视口把命中 ID 交给 `editor-web/src/selection/`，显示层根据选中 ID 高亮。高亮颜色由宿主从根样式 token 提供
+在 `viewer-web` 的节点渲染根建立稳定 ID 的命中映射，子 Mesh 命中回到同一文档节点。沿用现有事件管理器分发悬停、短点击和空白点击。`editor-web/src/selection/` 管理 `hoveredNodeId` 和 `selectedNodeId`。同一轮廓绘制入口接收这两种状态，宿主从根样式 token 提供颜色
 
-拟改 `packages/viewer-web/src/renderers/scene-renderer.tsx` 与 `packages/viewer-web/src/canvas/viewer.tsx`，新增 `packages/editor-web/src/selection/use-node-selection.ts` 并从该包 `src/index.ts` 导出。`apps/web/src/components/editor-session.tsx` 接入选择，`packages/nodes/src/box/render.tsx` 绘制高亮并使用 `apps/web/src/app/globals.css` 提供的选择颜色
+候选范围是 `viewer-web` 现有场景渲染与输入入口、`editor-web` 的选择状态和公开入口、`apps/web` 的编辑会话和根样式。Box 显示入口按通用高亮参数的实际接入需要修改
 
-- [ ] 点 Box 后高亮，点空白清除。重叠命中选择最前方的可选节点，相机拖动和侧栏点击保留原选中
-- [ ] 分屏切换或收放侧栏后仍可准确点选。选中与高亮变化期间 Store 的快照保持原样
+- [ ] 悬停显示轮廓，移出清掉悬停。短点击显示选中轮廓，点空白清选。两个 Box 前后遮挡时选中靠前的可选节点
+- [ ] 使用临时多子 Mesh 样本验证各子 Mesh 都归同一 ID。侧栏、相机手势和场地手柄分别接收自己的输入，分屏及收放侧栏后仍能准确点选
+- [ ] 悬停与选中产生零次 Store 发布。摆放时指针经过已放置的 Box 继续驱动草稿，普通悬停轮廓保持隐藏。场地选边及顶点拖动通过回归验收
 
-### 第三轮 · 移动已有 Box
+### 第三轮 · 浮动操作条与移动已有 Box
 
-用选中 ID 接入视口的「移动」入口。给第一轮的工具新增移动意图和提交回调，确认时向 `updateNode` 提交位置。显示层让候选预览替代原位置显示，取消时清除这层预览
+从选中 ID 和节点当前可用的动作生成操作条，首个动作为「移动」。由 `viewer-web` 提供三维对象的投影锚点，`editor-web` 在视口叠层放置操作条。使用 `ui-web` 的通用按钮，图标按钮有可读名称。点击后进入第一轮的摆放协调器，候选预览接管原位置显示，确认时向 `updateNode` 提交位置
 
-拟改 `packages/editor-web/src/tools/use-node-placement.ts`、`packages/editor-web/src/panels/editor-viewports.tsx` 和 `apps/web/src/components/editor-session.tsx`。工具仍通过第一轮的视口输入取得落点，宿主按原 Box 的底面高度给出移动参考面
+主要落点是 `packages/editor-web/src/tools/use-node-placement.ts`、`packages/editor-web/src/panels/` 和 `apps/web/src/components/editor-session.tsx`。视口投影复用上一轮的对象映射，按操作条锚点实际需要补充公开入口。工具通过第一轮的视口输入取得落点，宿主按原 Box 的底面高度给出移动参考面
 
+- [ ] 操作条跟随对象，在相机转动和侧栏展开后仍与对象对齐。点击操作条只启动移动，下一次画布短点击才确认；工具运行时隐藏操作条
 - [ ] 选择一个 Box，移动到另一位置并确认，节点数量和 ID 一致，只有位置变化
 - [ ] 移动中按 Esc，Box 回到原位，正式快照保持原样。再次移动能走完整流程
 - [ ] 新建和移动实际使用同一套落点计算、取消和视口反馈
@@ -108,9 +122,42 @@
 新增 `packages/nodes/src/box/placement.ts` 提供纯数据判定，经同目录 `index.ts` 的公开入口由宿主加载。修改 `apps/web/src/components/editor-session.tsx` 和 `packages/editor-web/src/tools/use-node-placement.ts`，将规则接入共用的新建和移动流程
 
 - [ ] 两个同层 Box 重叠时拦截，贴边、贴角和分离时可提交。用具有不同尺寸的 Box 验证底面与高度区间
+- [ ] 非零朝向的 Box 按保守包围盒判定。代理相交时显示「包围盒重叠」，含实体分离但代理相交的样本
+- [ ] 已通过规则的候选显示绿色，冲突显示红色及原因，预览和确认走同一规则。浮动操作条、预览轮廓与底面叠层各自按当前工具状态更新
 - [ ] 移动排除自身，另一个 Box 仍参与校验。异层 Box 及高度不重叠的 Box 不挡住本次落点
 - [ ] 预览后用临时验证数据改变场景，再点击确认，按最新快照决定结果。失败和取消均产生零次发布
 - [ ] 用原点叠放的旧数据打开场景，可以将其中一个 Box 移到合法位置
+
+### 第五轮起 · 吸附与测量、参数编辑、复制删除和历史
+
+按下面的切片交付，每个切片有独立验收。视口与操作条复用前几轮已验证的入口
+
+| 切片 | 交付与验收 |
+| --- | --- |
+| 吸附与对齐距离 | 按 Pascal Block 的规则让新建和移动共用网格、对齐线和关闭吸附三种模式。匹配到附近构件时，辅助线标注两端的间距。预览和确认都校验应用模式后的落点，冲突时仍可显示有效的参考线 |
+| 一步撤销与重做 | Store 记录正式操作。一次新建或移动对应一步历史，撤销与重做各发布一次，撤销后再提交会截断 redo。连续预览、取消与失败各产生零条记录 |
+| 复制和删除 | 浮动操作条按能力接入删除，复制用现有摆放工具生成新 ID 的候选，确认前可取消。首版删除单个 Box 时核对引用和子节点，复杂联动由对应领域提供原子操作。移动、复制、删除都能各自一步撤销和重做 |
+| 参数编辑 | 操作条接入「编辑尺寸」。先做选中顶面后沿局部 Y 拖动或输入高度，两种输入生成同一 `size[1]` 候选，底面锚点固定。后续再接宽深与绕 Y 轴旋转，逻辑共用该候选到提交路径；尺寸、旋转和位置变动继续走 Box 空间检查。拖动期间零发布，确认后几何吻合、历史只记一次，Esc 恢复原值 |
+| 本地文件回环 | 用总规划 M3 的导入导出与本地保存入口验证 Box。移动、尺寸、旋转和复制结果在重开后可继续使用，加载复用 `validateSceneDocument` |
+
+#### 摆放与移动的吸附模式
+
+Pascal 的 Block 声明结构类吸附，整体摆放与移动使用默认开启网格的 `polygon` 上下文。GL 的 Box 用这组模式做首版，后续家具可按 Pascal 的 `item` 上下文默认使用对齐线。宿主注入构件的吸附能力和参考面，编辑会话按操作上下文保存模式，新建和移动由同一协调器读取。Viewer 根据传入的楼层参考、格距与辅助线数据绘制。[Pascal Block 定义](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/definition.ts#L66-L78) · [默认模式](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/lib/snapping-mode.ts#L80-L94) · [交互上下文与快捷键](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/interaction-scope.md#L128-L152)
+
+- **网格**是默认模式。以活动楼层局部原点和 XZ 轴为基准，将 Box 的底面中心对齐到最近的格点。步长默认 `0.5 m`，轻按 Ctrl 按 `0.5 m → 0.25 m → 0.1 m → 0.05 m` 循环。例如半米网格下 `[1.26, -0.74]` 落到 `[1.5, -0.5]`。[Pascal 步长设置](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/store/use-editor.tsx#L620-L645)
+- **对齐线**使用同楼层构件的 XZ 占地包围盒角点，移动时排除自身。每轴筛选偏差在 `0.08 m` 内的角点对，优先选另一轴间距最小的一对，同距再比较吸附轴偏差。候选沿匹配轴贴齐，虚线连接匹配角点并标注间距。超出阈值时该轴跟随指针。以后由墙、楼板等提供各自的对齐锚点。[Pascal 占地角点](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/services/alignment-anchors.ts#L114-L127) · [匹配与距离](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/services/alignment.ts#L165-L250) · [摆放的对齐阈值](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/shared/floor-placement.ts#L13)
+- **关闭吸附**时直接使用楼层投影落点。网格和关闭吸附模式下，匹配到的对齐线也可作为测量参考。视口显示当前模式和网格步长，点击模式控件或轻按 Shift 按「网格 → 对齐线 → 关闭吸附」循环。退出工具时清理辅助线。[Pascal 模式分派](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/lib/snapping-mode.ts#L27-L48) · [辅助线的显示条件](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/store/use-editor.tsx#L1742-L1754)
+- [ ] 在新建和移动中切换三种模式。用平移并旋转过的楼栋确认格线、草稿和正式位置一致，用不同尺寸的 Box 验证按角点对齐及单轴吸附，关闭吸附时按指针落点摆放
+- [ ] 三种模式都用本次点击和最新场景计算确认候选，再执行同层空间校验。测试原始落点合法、吸附后重叠时显示红色和原因并阻止确认。切换模式和 Esc 取消产生零次发布
+
+### 后续专项 · 自由 Mesh 编辑
+
+Pascal 的 Block 有顶点、边和面选择、组件移动/旋转/缩放，`Operations` 按选择提供挤出、内插、环切、合并、溶解、倒角等操作。「更多」里有全选、反选、清选、X-ray 与删除组件。对勾退出编辑模式，每条已确认命令独立提交。GL 分阶段接入这些能力，第一条拓扑操作用 Box 形状的初始网格验证单面挤出。[Pascal 编辑工具条和命令](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/selection.tsx#L3767-L3958) · [Pascal Block 数据](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/block.ts#L249-L263)
+
+- 在支持编辑拓扑的构件定义独立的可序列化拓扑，稳定的组件身份来自拓扑数据。显示 Mesh、射线命中索引和空间代理根据它派生。参数 Box 的几何继续由 `size` 驱动。首版以独立的自由 Mesh 示例验证，现有 Box 转成可编辑网格涉及节点类型、原 ID 和引用的语义，等专项设计正式替换操作
+- 支持拓扑的节点在浮动操作条提供「编辑 Mesh」。编辑会话持有当前工具和目标节点 ID，构件的编辑贡献维护点、边、面选择与当前命令草稿。Viewer 提供命中、线框与手柄显示，菜单根据当前组件和可用命令生成。确认提交一次，Esc 取消当前操作并回到组件选择。对勾退出模式并清理临时选择与未提交的草稿，已提交的命令通过历史撤回
+- [ ] 从选中节点的「编辑 Mesh」进入，选面后挤出，预览使用同一份候选拓扑，非法或退化结果给出原因。确认一次发布一次，Esc 取消产生零发布，对勾退出后一步撤销恢复原拓扑，保存重开后能再次选面编辑
+- [ ] 用实际操作逐步验证点边面切换、组件变换及其他拓扑命令。墙、门窗和楼栋继续从各自领域提供端点、宿主或整体变换能力，共用选择、工具会话和提交机制
 
 ## 逐轮检查
 
