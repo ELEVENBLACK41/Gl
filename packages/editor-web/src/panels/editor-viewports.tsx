@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -11,15 +11,20 @@ type ViewMode = (typeof viewModes)[number]
 /*
  * 排列 plan 和 scene 两个视口并管理显示模式
  * isEditing 表示场地手势进行中，此时保留当前视口布局
+ * feedback 展示当前工具的提示，onLayoutChange 通知工具清除旧布局上的落点
  */
 export function EditorViewports({
   plan,
   scene,
   isEditing,
+  feedback,
+  onLayoutChange,
 }: {
   plan: ReactNode
   scene: ReactNode
   isEditing: boolean
+  feedback?: string | null
+  onLayoutChange?: () => void
 }) {
   const [singleView, setSingleView] = useState<ViewMode>('3d')
   const [firstView, setFirstView] = useState<ViewMode>('2d')
@@ -28,6 +33,7 @@ export function EditorViewports({
 
   /* 切换分屏，单视图保留上次选择的模式 */
   function toggleSplit() {
+    onLayoutChange?.()
     setSplit(
       /* open 是当前分屏状态 */
       (open) => !open,
@@ -37,6 +43,7 @@ export function EditorViewports({
   /* 将 mode 视口切到 next，分屏时交换两个视口的位置 */
   function selectView(mode: ViewMode, next: ViewMode) {
     if (mode === next) return
+    onLayoutChange?.()
     if (split) {
       setFirstView(firstView === mode ? next : mode)
     } else {
@@ -61,6 +68,12 @@ export function EditorViewports({
       >
         Split
       </Button>
+      <p
+        role="status"
+        className="pointer-events-none absolute bottom-3 left-1/2 z-20 w-max max-w-[90%] -translate-x-1/2 wrap-anywhere rounded-md border border-border bg-background px-3 py-1.5 text-center text-xs text-foreground shadow-sm empty:sr-only"
+      >
+        {feedback}
+      </p>
       {viewModes.map(
         /* 固定挂载 mode 的视口，通过网格顺序调整位置 */
         (mode) => (

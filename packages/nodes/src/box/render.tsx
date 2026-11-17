@@ -4,8 +4,17 @@ import type { BaseNode } from '@gl/core/schema'
 import type {} from '@react-three/fiber'
 import { BoxNodeSchema } from './schema.js'
 
-/* 用已注册的 node 参数绘制长方体，从底面锚点换算到网格中心 */
-export function BoxRenderer({ node }: { node: Readonly<BaseNode> }) {
+/* 摆放时让预览网格退出射线拾取 */
+function skipRaycast() {}
+
+/* 根据 node 的底面锚点绘制长方体，preview 指定半透明的预览表现 */
+export function BoxRenderer({
+  node,
+  preview = false,
+}: {
+  node: Readonly<BaseNode>
+  preview?: boolean
+}) {
   const {
     id,
     position: [x, y, z],
@@ -16,11 +25,21 @@ export function BoxRenderer({ node }: { node: Readonly<BaseNode> }) {
 
   return (
     /* 处于所属楼层局部坐标中的长方体网格 */
-    <mesh name={id} position={[x, y + size[1] / 2, z]} rotation={[0, rotation, 0]}>
+    <mesh
+      name={id}
+      position={[x, y + size[1] / 2, z]}
+      rotation={[0, rotation, 0]}
+      raycast={preview ? skipRaycast : undefined}
+    >
       {/* 场景参数驱动的几何尺寸 */}
       <boxGeometry args={size} />
       {/* 使用构件记录的颜色，并接收视口光照 */}
-      <meshStandardMaterial color={color} />
+      <meshStandardMaterial
+        color={color}
+        transparent={preview}
+        opacity={preview ? 0.45 : 1}
+        depthWrite={!preview}
+      />
     </mesh>
   )
 }

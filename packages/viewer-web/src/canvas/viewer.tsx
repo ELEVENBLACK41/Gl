@@ -1,10 +1,12 @@
-/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
 import { OrbitControls } from '@react-three/drei/core/OrbitControls'
-import { Canvas, type RootState } from '@react-three/fiber'
-import type { ReactNode } from 'react'
+import { Canvas, type RootState, type RootStore } from '@react-three/fiber'
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { trackShortClicks } from '../interaction/short-click'
+import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
 
 interface ViewerProps {
   referenceOrigin: [number, number, number]
@@ -12,6 +14,7 @@ interface ViewerProps {
   cameraOffset?: [number, number, number]
   groundColor?: string
   onPointerMissed?: (event: MouseEvent) => void
+  planPointer?: ScenePointerOptions['planPointer']
   children?: ReactNode
 }
 
@@ -19,6 +22,7 @@ interface ViewerProps {
  * 以 referenceOrigin 和 referenceRotation 定位网格，cameraOffset 指定初始相机相对参考点的偏移
  * groundColor 控制场景基准面颜色，children 由宿主提供场景内容
  * onPointerMissed 由宿主处理未命中场景对象的点击
+ * planPointer 接收参考面落点和主键短点击
  */
 export function Viewer({
   referenceOrigin,
@@ -26,10 +30,45 @@ export function Viewer({
   cameraOffset,
   groundColor,
   onPointerMissed,
+  planPointer,
   children,
 }: ViewerProps) {
   const [x, y, z] = referenceOrigin
   const [dx, dy, dz] = cameraOffset ?? [4, 3, 5]
+  const pointerOptions: ScenePointerOptions = {
+    reference: { origin: referenceOrigin, rotation: referenceRotation },
+    planPointer,
+    onPointerMissed,
+  }
+  const optionsRef = useRef(pointerOptions)
+  useLayoutEffect(
+    /* 工具切换时只更新输入配置，视口继续沿用同一个事件管理器 */
+    () => {
+      optionsRef.current = pointerOptions
+    },
+    [pointerOptions],
+  )
+  const [sceneInput] = useState(
+    /* 将手势和命中分发绑定到同一个画布实例 */
+    () => {
+      const shortClicks = trackShortClicks(
+        /* 主指针离开或取消时收起预览 */
+        () => optionsRef.current.planPointer?.onMove(null),
+      )
+      return {
+        ...shortClicks.handlers,
+        /* store 持有当前画布的相机和拾取状态 */
+        events(store: RootStore) {
+          return createScenePointerEvents(
+            store,
+            /* 在事件到来时读取最新参考面和回调 */
+            () => optionsRef.current,
+            shortClicks.acceptClick,
+          )
+        },
+      }
+    },
+  )
 
   /* 使用 Canvas 的初始 size 放宽窄屏取景，保持 camera 的观察方向 */
   function frameInitialView({ camera, size }: RootState) {
@@ -40,6 +79,7 @@ export function Viewer({
 
   return (
     <Canvas
+      {...sceneInput}
       frameloop="demand"
       dpr={[1, 2]}
       camera={{
@@ -49,7 +89,6 @@ export function Viewer({
         far: 100,
       }}
       onCreated={cameraOffset ? frameInitialView : undefined}
-      onPointerMissed={onPointerMissed}
       fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
     >
       <color attach="background" args={['#edf1f4']} />

@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
 
 import { type ThreeEvent, useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
@@ -34,13 +34,13 @@ export function PlanEdgeOverlay({
   const length = Math.hypot(dx, dz)
   const center = planToWorld(reference, [start[0] + dx / 2, start[1] + dz / 2], 0.025)
 
-  /* 由 event 确认边的短点击，重叠区域优先留给拖动手柄 */
+  /* 接收视口已判定的短点击 event，重叠区域优先留给拖动手柄 */
   function select(event: ThreeEvent<MouseEvent>) {
     const hitVertex = event.intersections.some(
       /* 只在实际命中手柄拾取区域时让出点击 */
       ({ object }) => object.userData.planVertex === true,
     )
-    if (event.button !== 0 || event.delta > 4 || hitVertex) return
+    if (hitVertex) return
     event.stopPropagation()
     onSelect?.()
   }

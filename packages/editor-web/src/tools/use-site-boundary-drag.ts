@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
 
 import type { PlanPoint } from '@gl/viewer-web'
 import { useRef, useState } from 'react'
@@ -39,11 +39,13 @@ function moveCorner(boundary: readonly PlanPoint[], index: number, point: PlanPo
 /*
  * 从 boundary 创建两侧共用的拖动草稿，isBoundaryValid 校验候选点列
  * onCommit 将确认的轮廓和手势开始时的正式点列交给宿主，返回是否提交成功
+ * enabled 指定场地编辑是否可以接收输入
  */
 export function useSiteBoundaryDrag(
   boundary: readonly PlanPoint[] | undefined,
   isBoundaryValid: (points: readonly PlanPoint[]) => boolean,
   onCommit: (points: readonly PlanPoint[], previousBoundary: readonly PlanPoint[]) => boolean,
+  enabled = true,
 ) {
   const [draft, setDraft] = useState<BoundaryDraft | null>(null)
   const [selectedEdge, setSelectedEdge] = useState<number | null>(null)
@@ -53,14 +55,14 @@ export function useSiteBoundaryDrag(
 
   /* 以 index 同步两侧的选中边，传 null 时清选 */
   function selectEdge(index: number | null) {
-    if (gesture.current || (index !== null && !boundary?.[index])) return
+    if (!enabled || gesture.current || (index !== null && !boundary?.[index])) return
     setSelectedEdge(index)
     if (index === null) setHoveredEdge(null)
   }
 
   /* 记录 view 命中的 index，hovered 为 false 时只清理对应的边，null 清理当前视口 */
   function setEdgeHover(view: BoundaryView, index: number | null, hovered = true) {
-    if (gesture.current) return
+    if (gesture.current || (!enabled && index !== null && hovered)) return
     setHoveredEdge(
       /* 使用 current 确认离开的边，避免相邻命中区域覆盖新的悬停 */
       (current) => {
@@ -76,6 +78,7 @@ export function useSiteBoundaryDrag(
 
   /* view 优先显示自己的悬停边，移出后回到双视口共享的选中边 */
   function getActiveEdge(view: BoundaryView) {
+    if (!enabled) return null
     return hoveredEdge?.view === view ? hoveredEdge.index : selectedEdge
   }
 
