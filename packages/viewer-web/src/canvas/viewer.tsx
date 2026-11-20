@@ -6,6 +6,7 @@ import { OrbitControls } from '@react-three/drei/core/OrbitControls'
 import { Canvas, type RootState, type RootStore } from '@react-three/fiber'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { trackShortClicks } from '../interaction/short-click'
+import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
 
 interface ViewerProps {
@@ -14,7 +15,7 @@ interface ViewerProps {
   cameraOffset?: [number, number, number]
   groundColor?: string
   onPointerMissed?: (event: MouseEvent) => void
-  planPointer?: ScenePointerOptions['planPointer']
+  planPointer?: NonNullable<ScenePointerOptions['planPointer']> & { reference?: PlanReference }
   children?: ReactNode
 }
 
@@ -22,7 +23,7 @@ interface ViewerProps {
  * 以 referenceOrigin 和 referenceRotation 定位网格，cameraOffset 指定初始相机相对参考点的偏移
  * groundColor 控制场景基准面颜色，children 由宿主提供场景内容
  * onPointerMissed 由宿主处理未命中场景对象的点击
- * planPointer 接收参考面落点和主键短点击
+ * planPointer 接收参考面落点和主键短点击，可独立指定工具参考面
  */
 export function Viewer({
   referenceOrigin,
@@ -36,7 +37,7 @@ export function Viewer({
   const [x, y, z] = referenceOrigin
   const [dx, dy, dz] = cameraOffset ?? [4, 3, 5]
   const pointerOptions: ScenePointerOptions = {
-    reference: { origin: referenceOrigin, rotation: referenceRotation },
+    reference: planPointer?.reference ?? { origin: referenceOrigin, rotation: referenceRotation },
     planPointer,
     onPointerMissed,
   }
