@@ -4,6 +4,7 @@ export {
   checkFloorPlacement,
   type FloorPlacementResult,
 } from "./placement/check-floor-placement.js";
+export { snapPointToGrid } from "./placement/snap-point-to-grid.js";
 export { NodeRegistry } from "./registry/registry.js";
 export type { FloorPlacementVolume, NodeDefinition } from "./registry/types.js";
 export { createSceneStore, type SceneSnapshot } from "./store/scene-store.js";

@@ -18,7 +18,11 @@ export function NodePlacementPreview({
   renderers: ReadonlyMap<string, SceneNodeRenderer>
   feedbackColors?: { valid: string; invalid: string }
 }) {
-  const draft = useStore(source)
+  const draft = useStore(
+    source,
+    /* 预览只读取当前草稿，吸附设置由工具会话维护 */
+    ({ draft }) => draft,
+  )
   const node = draft?.node
   const preview = useMemo(
     /* 按 node 的类型取已注册的模型，指针移动时沿用初始模型 */

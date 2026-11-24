@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 // 双视口编辑器，支持 2D 平面和 3D 场景的组合布局
 
 'use client'
@@ -13,18 +13,26 @@ type ViewMode = (typeof viewModes)[number]
  * 排列 plan 和 scene 两个视口并管理显示模式
  * isEditing 表示场地手势进行中，此时保留当前视口布局
  * feedback 展示当前工具的提示，onLayoutChange 通知工具清除旧布局上的落点
+ * snapping 提供活动摆放工具的吸附状态和切换操作
  */
 export function EditorViewports({
   plan,
   scene,
   isEditing,
   feedback,
+  snapping,
   onLayoutChange,
 }: {
   plan: ReactNode
   scene: ReactNode
   isEditing: boolean
   feedback?: string | null
+  snapping?: {
+    mode: 'grid' | 'off'
+    step: number
+    cycleSnappingMode: () => void
+    cycleGridStep: () => void
+  } | null
   onLayoutChange?: () => void
 }) {
   const [singleView, setSingleView] = useState<ViewMode>('3d')
@@ -111,6 +119,37 @@ export function EditorViewports({
                 ),
               )}
             </div>
+            {mode === '3d' && snapping && (
+              <div
+                role="group"
+                aria-label="摆放吸附"
+                className="absolute top-12 left-2 z-10 flex items-center gap-1"
+              >
+                {/* 切换当前摆放工具的吸附模式 */}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  title="切换吸附模式（Shift）"
+                  onClick={snapping.cycleSnappingMode}
+                >
+                  {snapping.mode === 'grid' ? '网格吸附' : '关闭吸附'}
+                </Button>
+                {snapping.mode === 'grid' && (
+                  /* 切换网格步长并显示当前间距 */
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={`网格步长 ${snapping.step} 米`}
+                    title="切换网格步长（Ctrl）"
+                    onClick={snapping.cycleGridStep}
+                  >
+                    {snapping.step} m
+                  </Button>
+                )}
+              </div>
+            )}
             {views[mode]}
           </section>
         ),

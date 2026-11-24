@@ -143,6 +143,8 @@
 
 #### 摆放与移动的吸附模式
 
+首轮已接入网格和关闭吸附。摆放和移动默认使用 `0.5 m` 网格，视口控件与轻按 Shift 共用模式切换，轻按 Ctrl 或点步长按钮轮换网格间距。工具会话记录当前设置，切换后用同一个原始落点重算预览。对齐线与距离标注在下一轮接入。[共享摆放协调器](../packages/editor-web/src/tools/use-node-placement.ts) · [网格计算](../packages/core/src/placement/snap-point-to-grid.ts)
+
 Pascal 的 Block 声明结构类吸附，整体摆放与移动使用默认开启网格的 `polygon` 上下文。GL 的 Box 用这组模式做首版，后续家具可按 Pascal 的 `item` 上下文默认使用对齐线。宿主注入构件的吸附能力和参考面，编辑会话按操作上下文保存模式，新建和移动由同一协调器读取。Viewer 根据传入的楼层参考、格距与辅助线数据绘制。[Pascal Block 定义](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/definition.ts#L66-L78) · [默认模式](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/lib/snapping-mode.ts#L80-L94) · [交互上下文与快捷键](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/interaction-scope.md#L128-L152)
 
 - **网格**是默认模式。以活动楼层局部原点和 XZ 轴为基准，将 Box 的底面中心对齐到最近的格点。步长默认 `0.5 m`，轻按 Ctrl 按 `0.5 m → 0.25 m → 0.1 m → 0.05 m` 循环。例如半米网格下 `[1.26, -0.74]` 落到 `[1.5, -0.5]`。[Pascal 步长设置](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/store/use-editor.tsx#L620-L645)

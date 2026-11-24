@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -9,11 +9,14 @@ import { trackShortClicks } from '../interaction/short-click'
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
 
+const gridSize = 20
+
 interface ViewerProps {
   referenceOrigin: [number, number, number]
   referenceRotation: number
   cameraOffset?: [number, number, number]
   groundColor?: string
+  gridStep?: number
   onPointerMissed?: (event: MouseEvent) => void
   planPointer?: NonNullable<ScenePointerOptions['planPointer']> & { reference?: PlanReference }
   children?: ReactNode
@@ -22,6 +25,7 @@ interface ViewerProps {
 /*
  * 以 referenceOrigin 和 referenceRotation 定位网格，cameraOffset 指定初始相机相对参考点的偏移
  * groundColor 控制场景基准面颜色，children 由宿主提供场景内容
+ * gridStep 指定楼层参考面上的可见网格间距
  * onPointerMissed 由宿主处理未命中场景对象的点击
  * planPointer 接收参考面落点和主键短点击，可独立指定工具参考面
  */
@@ -30,6 +34,7 @@ export function Viewer({
   referenceRotation,
   cameraOffset,
   groundColor,
+  gridStep = 1,
   onPointerMissed,
   planPointer,
   children,
@@ -104,10 +109,11 @@ export function Viewer({
           <meshBasicMaterial color={groundColor} />
         </mesh>
       )}
+      {/* 按当前楼层参考和步长绘制可见网格 */}
       <gridHelper
         position={groundColor ? [x, y + 0.006, z] : referenceOrigin}
         rotation={[0, referenceRotation, 0]}
-        args={[20, 20, '#9aaab8', '#cdd6de']}
+        args={[gridSize, gridSize / gridStep, '#9aaab8', '#cdd6de']}
       />
       {children}
 

@@ -73,7 +73,7 @@ function EditableSite({
   onMoveNode: (source: FloorMoveTarget, position: PlacementNode['position']) => string | null
   validatePlacement: (node: PlacementNode, movingNodeId?: string) => FloorPlacementResult
 }) {
-  const placement = useNodePlacement(onPlaceNode, validatePlacement)
+  const placement = useNodePlacement(onPlaceNode, validatePlacement, registry)
   const drag = useSiteBoundaryDrag(boundary, isSiteBoundaryValid, onCommit, !placement.active)
   const palette = useSitePalette()
   const selectionEnabled = !placement.active && drag.draft === null
@@ -145,6 +145,7 @@ function EditableSite({
       <EditorViewports
         isEditing={drag.draft !== null}
         feedback={placement.feedback}
+        snapping={placement.snapping}
         onLayoutChange={clearViewportInput}
         plan={
           <>
@@ -160,6 +161,7 @@ function EditableSite({
               referenceRotation={referenceRotation}
               cameraOffset={[0, 20, 14]}
               groundColor="#e7ece8"
+              gridStep={placement.snapping?.mode === 'grid' ? placement.snapping.step : undefined}
               onPointerMissed={selectionEnabled ? clearSelection : undefined}
               planPointer={
                 placement.active

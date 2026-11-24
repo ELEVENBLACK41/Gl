@@ -9,6 +9,7 @@ export const boxDefinition = {
   type: BoxNodeSchema.shape.type.value,
   schema: BoxNodeSchema,
   movable: "floor",
+  snapProfile: "structural",
   /* 将 node 的楼层、底面中心、尺寸和朝向交给公共落地查询 */
   getFloorPlacementVolume(node) {
     return {

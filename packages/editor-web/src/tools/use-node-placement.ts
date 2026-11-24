@@ -1,10 +1,15 @@
 /* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 // 摆放协调器
 
-import type { FloorPlacementResult } from '@gl/core'
+import {
+  type FloorPlacementResult,
+  type NodeDefinition,
+  type NodeRegistry,
+  snapPointToGrid,
+} from '@gl/core'
 import type { SceneDocument } from '@gl/core/schema'
 import type { PlanPoint } from '@gl/viewer-web'
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 
@@ -18,6 +23,13 @@ type PlacementCommit = (candidate: PlacementNode) => string | null
 /* 检查 candidate 的落点，movingNodeId 是移动时应排除的原节点 */
 type PlacementValidation = (candidate: PlacementNode, movingNodeId?: string) => FloorPlacementResult
 
+const nextGridStep = { 0.5: 0.25, 0.25: 0.1, 0.1: 0.05, 0.05: 0.5 } as const
+
+interface PlacementSnapping {
+  mode: 'grid' | 'off'
+  step: keyof typeof nextGridStep
+}
+
 interface EvaluatedPlacement {
   candidate: PlacementNode
   result: FloorPlacementResult
@@ -27,12 +39,19 @@ interface PlacementDraft {
   node: PlacementNode
   intent: 'create' | 'move'
   commit: PlacementCommit
+  snapProfile: NodeDefinition['snapProfile']
+  rawPoint: PlanPoint | null
   placement: EvaluatedPlacement | null
   error: string | null
 }
 
+interface PlacementState {
+  draft: PlacementDraft | null
+  snapping: PlacementSnapping
+}
+
 export type PlacementPreviewSource = Pick<
-  StoreApi<PlacementDraft | null>,
+  StoreApi<PlacementState>,
   'getInitialState' | 'getState' | 'subscribe'
 >
 
@@ -63,103 +82,188 @@ function getPlacementFeedback(draft: PlacementDraft | null) {
 
 /*
  * 管理新建和移动的共享落点流程，onCommit 是创建构件时的正式提交入口
- * validatePlacement 提供两种操作共用的落点校验
+ * validatePlacement 提供两种操作共用的落点校验，registry 提供构件的吸附能力
  */
 export function useNodePlacement(
   onCommit: PlacementCommit,
   validatePlacement: PlacementValidation,
+  registry: NodeRegistry,
 ) {
   const [store] = useState(
-    /* 每个编辑会话持有独立的摆放草稿来源 */
+    /* 每个编辑会话拥有独立的草稿和楼层吸附设置 */
     () =>
-      createStore<PlacementDraft | null>(
-        /* 初始状态等待用户选择构件 */
-        () => null,
+      createStore<PlacementState>(
+        /* 新会话默认使用半米网格 */
+        () => ({ draft: null, snapping: { mode: 'grid', step: 0.5 } }),
       ),
   )
   const intent = useStore(
     store,
     /* 侧栏和工具互斥由草稿意图派生 */
-    (draft) => draft?.intent ?? null,
+    ({ draft }) => draft?.intent ?? null,
   )
   const referenceHeight = useStore(
     store,
     /* 用草稿锚点高度定位落点参考面 */
-    (draft) => draft?.node.position[1] ?? 0,
+    ({ draft }) => draft?.node.position[1] ?? 0,
   )
   const replacedNodeId = useStore(
     store,
     /* 移动候选出现时由草稿接管原构件的显示 */
-    (draft) => (draft?.intent === 'move' && draft.placement ? draft.node.id : null),
+    ({ draft }) => (draft?.intent === 'move' && draft.placement ? draft.node.id : null),
   )
   const active = intent !== null
-  const feedback = useStore(store, getPlacementFeedback)
+  const feedback = useStore(
+    store,
+    /* 仅订阅当前草稿对应的提示文字 */
+    ({ draft }) => getPlacementFeedback(draft),
+  )
+  const snapping = useStore(
+    store,
+    /* 支持吸附的活动草稿才显示相关控件 */
+    ({ draft, snapping }) => (draft?.snapProfile ? snapping : null),
+  )
   const preview: PlacementPreviewSource = store
 
+  const cycleSnappingShortcut = useEffectEvent(
+    /* 键盘和按钮调用同一组切换操作，使用当前工具和校验回调 */
+    (key: 'Shift' | 'Control') => {
+      if (key === 'Shift') cycleSnappingMode()
+      else cycleGridStep()
+    },
+  )
+
   useEffect(
-    /* 工具激活时接收 Esc，退出或卸载时移除监听 */
+    /* 工具激活时接收 Esc 和独立的修饰键轻按 */
     () => {
       if (!active) return
 
-      /* 由 event 判断是否取消当前摆放 */
-      function cancelOnEscape(event: KeyboardEvent) {
-        if (event.key !== 'Escape') return
-        event.preventDefault()
-        store.setState(null, true)
+      let pendingTap: 'Shift' | 'Control' | null = null
+
+      /* event 为 Esc 时取消草稿，其他键用于识别是否形成组合键 */
+      function handleKeyDown(event: KeyboardEvent) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          store.setState({ draft: null })
+          pendingTap = null
+          return
+        }
+        if (event.repeat && event.key === pendingTap) return
+        pendingTap = null
+        if (event.defaultPrevented || event.altKey || event.metaKey) return
+
+        const target = event.target
+        if (
+          target instanceof HTMLElement &&
+          (target.isContentEditable || target.closest('input, textarea, select'))
+        ) {
+          return
+        }
+        if (event.key === 'Shift' && !event.ctrlKey) pendingTap = 'Shift'
+        if (event.key === 'Control' && !event.shiftKey) pendingTap = 'Control'
       }
 
-      window.addEventListener('keydown', cancelOnEscape)
-      /* 局部工具释放它注册的取消入口 */
-      return () => window.removeEventListener('keydown', cancelOnEscape)
+      /* 只有单独按下并释放的 event 才触发切换 */
+      function handleKeyUp(event: KeyboardEvent) {
+        if (event.key !== pendingTap) return
+        const key = pendingTap
+        pendingTap = null
+        if (!event.defaultPrevented) cycleSnappingShortcut(key)
+      }
+
+      /* 失焦时浏览器可能不发送松键，清除待识别的轻按 */
+      function clearPendingTap() {
+        pendingTap = null
+      }
+
+      window.addEventListener('keydown', handleKeyDown)
+      window.addEventListener('keyup', handleKeyUp)
+      window.addEventListener('blur', clearPendingTap)
+      /* 工具结束时释放自己的键盘入口 */
+      return () => {
+        window.removeEventListener('keydown', handleKeyDown)
+        window.removeEventListener('keyup', handleKeyUp)
+        window.removeEventListener('blur', clearPendingTap)
+      }
     },
     [active, store],
   )
 
   /* 以 node 建立待落点草稿，moveCommit 提供移动原构件时的提交入口 */
   function startPlacement(node: PlacementNode, moveCommit?: PlacementCommit) {
-    store.setState(
-      {
+    store.setState({
+      draft: {
         node,
         intent: moveCommit ? 'move' : 'create',
         commit: moveCommit ?? onCommit,
+        snapProfile: registry.get(node.type)?.snapProfile,
+        rawPoint: null,
         placement: null,
         error: null,
       },
-      true,
-    )
+    })
   }
 
-  /* 将 draft 和本次 point 合成候选，移动时从校验中排除原节点 */
-  function evaluatePlacement(draft: PlacementDraft, point: PlanPoint): EvaluatedPlacement {
-    const candidate = positionNode(draft.node, point)
+  /* 用 snapping 解析本次 point 后校验候选，移动时排除 draft 的原节点 */
+  function evaluatePlacement(
+    draft: PlacementDraft,
+    point: PlanPoint,
+    snapping: PlacementSnapping,
+  ): EvaluatedPlacement {
+    const resolvedPoint =
+      draft.snapProfile && snapping.mode === 'grid' ? snapPointToGrid(point, snapping.step) : point
+    const candidate = positionNode(draft.node, resolvedPoint)
     const movingNodeId = draft.intent === 'move' ? draft.node.id : undefined
     return { candidate, result: validatePlacement(candidate, movingNodeId) }
   }
 
   /* 更新当前 point，离开参考面时传 null 清除预览 */
   function updatePoint(point: PlanPoint | null) {
-    const draft = store.getState()
+    const { draft, snapping } = store.getState()
     if (!draft || (!point && !draft.placement)) return
 
-    const placement = point ? evaluatePlacement(draft, point) : null
+    const placement = point ? evaluatePlacement(draft, point, snapping) : null
     const previous = draft.placement
     const samePoint =
-      point?.[0] === previous?.candidate.position[0] &&
-      point?.[1] === previous?.candidate.position[2]
+      placement?.candidate.position[0] === previous?.candidate.position[0] &&
+      placement?.candidate.position[2] === previous?.candidate.position[2]
     const error =
       samePoint && placement?.result.status === previous?.result.status ? draft.error : null
-    store.setState({ ...draft, placement, error }, true)
+    store.setState({ draft: { ...draft, rawPoint: point, placement, error } })
+  }
+
+  /* 应用 snapping，并从 draft 的原始落点刷新当前预览 */
+  function updateSnapping(draft: PlacementDraft, snapping: PlacementSnapping) {
+    const { rawPoint } = draft
+    const placement = rawPoint ? evaluatePlacement(draft, rawPoint, snapping) : null
+    store.setState({ snapping, draft: { ...draft, placement, error: null } })
+  }
+
+  /* 在当前楼层工具的网格和关闭吸附两种模式之间切换 */
+  function cycleSnappingMode() {
+    const { draft, snapping } = store.getState()
+    if (!draft?.snapProfile) return
+    updateSnapping(draft, { ...snapping, mode: snapping.mode === 'grid' ? 'off' : 'grid' })
+  }
+
+  /* 在启用网格吸附时轮换步长，预览随新步长刷新 */
+  function cycleGridStep() {
+    const { draft, snapping } = store.getState()
+    if (!draft?.snapProfile || snapping.mode !== 'grid') return
+    updateSnapping(draft, { ...snapping, step: nextGridStep[snapping.step] })
   }
 
   /* 用短点击当时的 point 提交，失败后可继续调整落点 */
   function confirmPlacement(point: PlanPoint) {
-    const draft = store.getState()
+    const { draft, snapping } = store.getState()
     if (!draft) return
 
-    const placement = evaluatePlacement(draft, point)
+    const placement = evaluatePlacement(draft, point, snapping)
     const valid = placement.result.status === 'clear'
     const error = valid ? draft.commit(placement.candidate) : null
-    store.setState(valid && error === null ? null : { ...draft, placement, error }, true)
+    store.setState({
+      draft: valid && error === null ? null : { ...draft, rawPoint: point, placement, error },
+    })
   }
 
   return {
@@ -169,6 +273,7 @@ export function useNodePlacement(
     replacedNodeId,
     preview,
     feedback,
+    snapping: snapping && { ...snapping, cycleSnappingMode, cycleGridStep },
     startPlacement,
     updatePoint,
     confirmPlacement,
