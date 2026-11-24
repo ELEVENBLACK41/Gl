@@ -1,5 +1,5 @@
 /* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
-// 协调器
+// 摆放协调器
 
 import type { SceneDocument } from '@gl/core/schema'
 import type { PlanPoint } from '@gl/viewer-web'

@@ -1,4 +1,5 @@
 /* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+// NodeActionMenu：在选中构件上方呈现的工具按钮
 
 import { Button } from '@gl/ui-web/components/button'
 import type { ReactNode } from 'react'

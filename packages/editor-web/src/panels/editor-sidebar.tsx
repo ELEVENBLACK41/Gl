@@ -1,5 +1,5 @@
 /* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
-
+// 编辑器的侧边栏
 "use client";
 
 import { HammerIcon, PanelLeftIcon, XIcon } from "@gl/ui-web";
