@@ -1,23 +1,29 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
 import { BuildingNodeSchema, LevelNodeSchema, SiteNodeSchema } from '@gl/architecture/schema'
-import { createSceneStore } from '@gl/core'
+import {
+  checkFloorPlacement,
+  createSceneStore,
+  type FloorPlacementResult,
+  type NodeRegistry,
+} from '@gl/core'
 import type { SceneDocument } from '@gl/core/schema'
 import {
   EditorViewports,
+  type FloorMoveTarget,
+  getFloorMoveTarget,
   NodeActionMenu,
   NodePlacementPreview,
   type PlacementNode,
+  resolveFloorMove,
   SiteBoundaryEditor,
   SitePlanView,
   useNodePlacement,
   useNodeSelection,
   useSiteBoundaryDrag,
 } from '@gl/editor-web'
-import { type BoxNode, BoxNodeSchema } from '@gl/nodes/box'
-import { BoxRenderer } from '@gl/nodes/box/render'
 import { MoveIcon } from '@gl/ui-web'
 import { type PlanPoint, type PlanReference, SceneRenderer, Viewer } from '@gl/viewer-web'
 import { useState, useSyncExternalStore } from 'react'
@@ -38,7 +44,9 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
  * 将 boundary 和拖动草稿同时交给二维、三维视口，onCommit 校对正式点列后提交确认坐标
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
  * levelNodes 是按同一楼层参考绘制并拾取的构件节点
+ * registry 提供构件声明的空间编辑能力
  * activeLevelId 提供待放置构件的父级，onPlaceNode 与 onMoveNode 提交已确认的候选
+ * validatePlacement 检查当前候选在楼层内是否有空间冲突
  * 2D 3D的内容交给EditorViewports，plan里面SitePlanView的是2D内容，
  * scene里面是3D内容，Viewer是3D的画布，里面有SiteDisplay和SiteBoundaryEditor
  */
@@ -48,29 +56,36 @@ function EditableSite({
   referenceOrigin,
   referenceRotation,
   levelNodes,
+  registry,
   activeLevelId,
   onPlaceNode,
   onMoveNode,
+  validatePlacement,
 }: {
   boundary: readonly PlanPoint[] | undefined
   onCommit: (points: readonly PlanPoint[], previousBoundary: readonly PlanPoint[]) => boolean
   referenceOrigin: [number, number, number]
   referenceRotation: number
   levelNodes: readonly SceneDocument['nodes'][string][]
+  registry: NodeRegistry
   activeLevelId: string
   onPlaceNode: (node: PlacementNode) => string | null
-  onMoveNode: (source: BoxNode, position: PlacementNode['position']) => string | null
+  onMoveNode: (source: FloorMoveTarget, position: PlacementNode['position']) => string | null
+  validatePlacement: (node: PlacementNode, movingNodeId?: string) => FloorPlacementResult
 }) {
-  const placement = useNodePlacement(onPlaceNode)
+  const placement = useNodePlacement(onPlaceNode, validatePlacement)
   const drag = useSiteBoundaryDrag(boundary, isSiteBoundaryValid, onCommit, !placement.active)
   const palette = useSitePalette()
   const selectionEnabled = !placement.active && drag.draft === null
   const { hoveredNodeId, selectedNodeId, setHoveredNodeId, setSelectedNodeId } =
     useNodeSelection(selectionEnabled)
   const moveTarget = selectionEnabled
-    ? levelNodes.find(
-        /* 当前宿主为活动楼层选中的 Box 提供平面移动 */
-        (node) => node.id === selectedNodeId && node.type === BoxNodeSchema.shape.type.value,
+    ? getFloorMoveTarget(
+        levelNodes.find(
+          /* 找到有已注册模型的选中构件，供默认移动流程显示预览 */
+          (node) => node.id === selectedNodeId && sceneRenderers.has(node.type),
+        ),
+        registry,
       )
     : undefined
 
@@ -89,15 +104,10 @@ function EditableSite({
   /* 用选中构件建立移动草稿，确认时只把候选位置交给宿主 */
   function startSelectedMove() {
     if (!moveTarget) return
-    const node = BoxNodeSchema.parse(moveTarget)
     placement.startPlacement(
-      node,
-      <>
-        {/* 以原构件参数绘制半透明移动预览 */}
-        <BoxRenderer node={node} preview />
-      </>,
+      moveTarget.node,
       /* 将 candidate 的坐标应用到开始操作时选中的构件 */
-      (candidate) => onMoveNode(node, candidate.position),
+      (candidate) => onMoveNode(moveTarget, candidate.position),
     )
   }
 
@@ -203,7 +213,13 @@ function EditableSite({
                   }}
                 />
                 {/* 预览在同一楼层参考下单独订阅落点 */}
-                <NodePlacementPreview source={placement.preview} />
+                <NodePlacementPreview
+                  source={placement.preview}
+                  renderers={sceneRenderers}
+                  feedbackColors={
+                    palette ? { valid: palette.selectionColor, invalid: palette.invalidColor } : undefined
+                  }
+                />
               </group>
             </Viewer>
           </>
@@ -215,9 +231,12 @@ function EditableSite({
 
 /* 用 initialDocument 初始化独立会话，以首层坐标为参考从正前方查看场地 */
 export function EditorSession({ initialDocument }: { initialDocument: SceneDocument }) {
-  const [sceneStore] = useState(
+  const [{ sceneStore, registry }] = useState(
     /* 仅在会话挂载时创建 Store 和节点注册表 */
-    () => createSceneStore(initialDocument, createEditorSceneRegistry()),
+    () => {
+      const registry = createEditorSceneRegistry()
+      return { sceneStore: createSceneStore(initialDocument, registry), registry }
+    },
   )
   const { nodes } = useSyncExternalStore(
     sceneStore.subscribe,
@@ -258,33 +277,28 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     return matches && sceneStore.updateNode(site.id, { boundary: points })
   }
 
+  /* 从最新正式快照检查候选 node，移动时忽略 movingNodeId */
+  function validatePlacement(node: PlacementNode, movingNodeId?: string) {
+    return checkFloorPlacement(node, sceneStore.getState(), registry, movingNodeId)
+  }
+
   /* 新建 node 并把场景校验回执转成工具可显示的反馈 */
   function commitNewNode(node: PlacementNode) {
     const result = sceneStore.addNode(node)
     return result.success ? null : (result.error.issues[0]?.message ?? '无法放置构件')
   }
 
-  /* 确认 source 的楼层与形状仍和预览一致，再向正式 Store 提交 position */
-  function commitBoxMove(source: BoxNode, position: PlacementNode['position']) {
-    const current = BoxNodeSchema.safeParse(sceneStore.getState().nodes[source.id])
-    if (!current.success) return '构件已不可用，请按 Esc 取消'
-    const latest = current.data
-    if (
-      latest.parentId !== source.parentId ||
-      latest.rotation !== source.rotation ||
-      latest.size.some(
-        /* 尺寸变化后需要用最新形状重新生成移动预览 */
-        (length, axis) => length !== source.size[axis],
-      ) ||
-      latest.position.some(
-        /* 坐标变化后由用户重新开始本次移动 */
-        (value, axis) => value !== source.position[axis],
-      )
-    ) {
-      return '构件已变化，请按 Esc 后重新移动'
-    }
-    if (position[0] === latest.position[0] && position[2] === latest.position[2]) return null
-    return sceneStore.updateNode(source.id, { position })
+  /* 核对 source 后将确认的楼层平移交给正式 Store 一次发布 */
+  function commitNodeMove(source: FloorMoveTarget, position: PlacementNode['position']) {
+    const result = resolveFloorMove(
+      source,
+      sceneStore.getState().nodes[source.node.id],
+      position,
+      registry,
+    )
+    if (result.status === 'rejected') return result.reason
+    if (result.status === 'unchanged') return null
+    return sceneStore.updateNode(source.node.id, { position: result.position })
       ? null
       : '未能完成移动，请调整落点或按 Esc 取消'
   }
@@ -300,8 +314,10 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
         referenceRotation={building.rotation}
         activeLevelId={activeLevel.id}
         onPlaceNode={commitNewNode}
-        onMoveNode={commitBoxMove}
+        onMoveNode={commitNodeMove}
+        validatePlacement={validatePlacement}
         levelNodes={levelNodes}
+        registry={registry}
       />
     </div>
   )

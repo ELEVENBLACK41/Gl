@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-03；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 
 import { LevelNodeSchema } from "@gl/architecture/schema";
 import type { NodeDefinition } from "@gl/core";
@@ -8,6 +8,16 @@ import { type BoxNode, BoxNodeSchema } from "./schema.js";
 export const boxDefinition = {
   type: BoxNodeSchema.shape.type.value,
   schema: BoxNodeSchema,
+  movable: "floor",
+  /* 将 node 的楼层、底面中心、尺寸和朝向交给公共落地查询 */
+  getFloorPlacementVolume(node) {
+    return {
+      levelId: node.parentId,
+      position: node.position,
+      size: node.size,
+      rotation: node.rotation,
+    };
+  },
   /* 检查 document 中 node 的楼层归属，通过 context 报告父节点类型错误 */
   validateRelations(node, document, context) {
     const expectedType = LevelNodeSchema.shape.type.value;

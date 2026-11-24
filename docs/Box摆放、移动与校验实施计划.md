@@ -1,4 +1,4 @@
-<!-- 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye -->
 
 # Box 编辑基础实施计划
 
@@ -44,9 +44,10 @@
 | `packages/viewer-web/src/canvas/`、`renderers/` | 提供楼层局部落点、对象到节点 ID 的映射、对象包围范围与屏幕投影。轮廓、线和手柄接收视口输入和显示参数，场地与构件复用短点击和投影计算 |
 | `packages/editor-web/src/tools/` | 当前工具的输入归属、候选、确认和取消。复用 `useNodePlacement` 承接新建、移动和复制落点。编辑会话从同一份候选派生预览与反馈 |
 | `packages/editor-web/src/selection/`、`panels/` | 根据命中维护会话中的悬停和选中，按当前可用动作显示一处浮动操作条。视口中的共用反馈区呈现当前工具提示或失败原因 |
-| `packages/nodes/src/box/` | Box 的创建、显示、尺寸语义和空间规则。预览复用已有几何和锚点。后续自由 Mesh 的权威数据和拓扑规则归支持该能力的构件目录 |
+| `packages/nodes/src/box/` | Box 的创建、显示、尺寸语义和落地占用体。预览复用已有几何和锚点。后续自由 Mesh 的权威数据和拓扑规则归支持该能力的构件目录 |
 | `apps/web/src/components/editor-session.tsx`、`apps/web/src/lib/` | 宿主组装工具、楼层参考、渲染与领域贡献，并把提交交给当前 Store。应用专用高亮和状态色从根样式 token 读取后传入视口 |
 | `packages/core/src/store/` | 管理正式文档与历史。现有 `addNode` 和 `updateNode` 通过 `validateSceneDocument` 校验候选文档，成功后发布一次不可变快照 |
+| `packages/core/src/placement/` | 通过 `NodeDefinition` 读取构件提供的楼层局部占用体，共用同层碰撞查询 |
 
 构件的创建和校验入口由 Web 宿主注入，`editor-web` 依赖公开的通用接口。新增文件按独立职责确定，优先在现有工具、视口、注册和构件目录中落地。只有跨包调用才加导出。[GL 文件架构约定](./文件架构约定.md) · [ADR 0003](./decisions/0003-campus-editor-architecture.md)
 
@@ -70,9 +71,9 @@
 
 ### 第四轮接入的空间规则
 
-- 比较当前候选与同一 `Level` 下的 Box。移动时按原节点 ID 排除自身。用 Box 底面中心和尺寸算楼层局部的 XZ 占地与 Y 高度区间。三个轴都有超过接触容差的重叠才拦截，默认朝向的 Box 贴面、贴边或贴角均通过。接触容差用一个米制值，首版取 `1e-6 m` 吸收坐标计算的浮点误差
+- 查询读取通过 `NodeDefinition.getFloorPlacementVolume` 提供的占用体，比较候选与同楼层的参与节点。移动时按原节点 ID 排除自身。公共算法用底面中心和尺寸算楼层局部的 XZ 占地与 Y 高度区间。三个轴都有超过接触容差的重叠才拦截，默认朝向的 Box 贴面、贴边或贴角均通过。接触容差取 `1e-6 m` 吸收坐标计算的浮点误差
 - `BoxNodeSchema.rotation` 表达绕 Y 轴的旋转。默认朝向用轴对齐区间精准判定，已有旋转数据则用四个底角算楼层局部包围盒。只要任一参与判定的 Box 使用了这个保守近似，冲突提示写「包围盒重叠」
-- 同一规则用于预览和确认。确认使用最新快照，在调用 Store 前同步重算。返回第一个冲突即可给出提示并阻止提交。以后有楼层可摆放轮廓和对应业务规则时，用同一个校验入口检查占地范围。当前 `Site.boundary` 表达场地外环，本轮空间规则检查同层 Box 的重叠
+- 同一规则用于预览和确认。确认使用最新快照，在调用 Store 前同步重算。返回第一个冲突即可给出提示并阻止提交。以后有楼层可摆放轮廓和对应业务规则时，用同一个校验入口检查占地范围。当前 `Site.boundary` 表达场地外环，Box 是首个接入公共占用体契约的正式构件
 - 空间规则约束本次新增或移动的候选。过去用侧栏重复点出的重叠 Box 仍能载入和修整，移动到合法位置即可提交。文档关系继续走现有的 `validateSceneDocument`，楼层归属由已注册的 Box 定义校验。[Box 归属约束](../packages/nodes/src/box/definition.ts) · [文档校验](../packages/core/src/validation/scene-document.ts) · [实施规划 M3 与 M4](./Pascal类3D编辑器-从零到完整项目实施规划.md)
 
 ## 实施轮次与验收
@@ -108,9 +109,9 @@
 
 ### 第三轮 · 浮动操作条与移动已有 Box
 
-从选中 ID 和节点当前可用的动作生成操作条，首个动作为「移动」。由 `viewer-web` 提供三维对象的投影锚点，`editor-web` 在视口叠层放置操作条。使用 `ui-web` 的通用按钮，图标按钮有可读名称。点击后进入第一轮的摆放协调器，候选预览接管原位置显示，确认时向 `updateNode` 提交位置
+从选中 ID 与 `NodeDefinition.movable` 生成操作条，首个动作为「移动」。声明 `movable: "floor"` 并提供楼层占用体的构件共用默认工具。由 `viewer-web` 提供三维对象的投影锚点，`editor-web` 在视口叠层放置操作条。使用 `ui-web` 的通用按钮，图标按钮有可读名称。点击后进入第一轮的摆放协调器，从同一渲染映射取得半透明模型，候选预览接管原位置显示，确认时向 `updateNode` 提交位置
 
-主要落点是 `packages/editor-web/src/tools/use-node-placement.ts`、`packages/editor-web/src/panels/` 和 `apps/web/src/components/editor-session.tsx`。视口投影复用上一轮的对象映射，按操作条锚点实际需要补充公开入口。工具通过第一轮的视口输入取得落点，宿主按原 Box 的底面高度给出移动参考面
+主要落点是 `packages/editor-web/src/tools/`、`packages/editor-web/src/panels/` 和 `apps/web/src/components/editor-session.tsx`。默认工具按原构件的楼层局部 Y 高度取得落点，确认只更新 XZ。宿主按最新快照检查碰撞，公用的移动策略再核对源节点的楼层、位置和占用体。[默认楼层移动](../packages/editor-web/src/tools/floor-node-move.ts)
 
 - [ ] 操作条跟随对象，在相机转动和侧栏展开后仍与对象对齐。点击操作条只启动移动，下一次画布短点击才确认；工具运行时隐藏操作条
 - [ ] 选择一个 Box，移动到另一位置并确认，节点数量和 ID 一致，只有位置变化
@@ -119,7 +120,7 @@
 
 ### 第四轮 · 同层 Box 空间校验
 
-新增 `packages/nodes/src/box/placement.ts` 提供纯数据判定，经同目录 `index.ts` 的公开入口由宿主加载。修改 `apps/web/src/components/editor-session.tsx` 和 `packages/editor-web/src/tools/use-node-placement.ts`，将规则接入共用的新建和移动流程
+通过 `@gl/core` 的 `checkFloorPlacement` 提供纯数据判定，Box 在节点定义里声明占用体。宿主将同一个节点注册表交给场景 Store 和碰撞查询，新建和移动沿用共用的摆放协调器。[公共查询](../packages/core/src/placement/check-floor-placement.ts) · [Box 节点定义](../packages/nodes/src/box/definition.ts)
 
 - [ ] 两个同层 Box 重叠时拦截，贴边、贴角和分离时可提交。用具有不同尺寸的 Box 验证底面与高度区间
 - [ ] 非零朝向的 Box 按保守包围盒判定。代理相交时显示「包围盒重叠」，含实体分离但代理相交的样本

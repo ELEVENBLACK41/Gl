@@ -1,14 +1,57 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 
+import { PlacementVolumeFeedback, type SceneNodeRenderer } from '@gl/viewer-web'
+import { useMemo } from 'react'
 import { useStore } from 'zustand'
 import type { PlacementPreviewSource } from './use-node-placement'
 
-/* 从 source 读取候选落点，仅移动预览组，复用启动时提供的构件内容 */
-export function NodePlacementPreview({ source }: { source: PlacementPreviewSource }) {
+/*
+ * 从 source 读取候选，通过 renderers 取得构件预览，在同一楼层显示模型与占用体
+ * feedbackColors 由宿主提供，分别表示合法和阻止状态
+ */
+export function NodePlacementPreview({
+  source,
+  renderers,
+  feedbackColors,
+}: {
+  source: PlacementPreviewSource
+  renderers: ReadonlyMap<string, SceneNodeRenderer>
+  feedbackColors?: { valid: string; invalid: string }
+}) {
   const draft = useStore(source)
-  if (!draft?.point) return null
-  const [x, z] = draft.point
-  const [startX, , startZ] = draft.node.position
+  const node = draft?.node
+  const preview = useMemo(
+    /* 按 node 的类型取已注册的模型，指针移动时沿用初始模型 */
+    () => {
+      if (!node) return null
+      const Renderer = renderers.get(node.type)
+      if (!Renderer) return null
 
-  return <group position={[x - startX, 0, z - startZ]}>{draft.preview}</group>
+      return (
+        <>
+          {/* 用注册的正式模型组件绘制不可拾取的半透明预览 */}
+          <Renderer node={node} preview />
+        </>
+      )
+    },
+    [node, renderers],
+  )
+  if (!draft?.placement) return null
+
+  const { candidate, result } = draft.placement
+  const [x, , z] = candidate.position
+  const [startX, , startZ] = draft.node.position
+  const color =
+    result.status === 'clear' && !draft.error ? feedbackColors?.valid : feedbackColors?.invalid
+
+  return (
+    <>
+      {/* 构件本体的预览模型从初始位置平移到候选位置 */}
+      <group position={[x - startX, 0, z - startZ]}>{preview}</group>
+      {/* 占用体已经位于候选的楼层局部位置，直接交给公共反馈组件 */}
+      {'volume' in result && color && (
+        <PlacementVolumeFeedback volume={result.volume} color={color} />
+      )}
+    </>
+  )
 }

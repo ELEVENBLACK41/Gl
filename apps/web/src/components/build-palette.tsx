@@ -1,11 +1,9 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 
 import { EditorSidebar, type PlacementNode } from '@gl/editor-web'
 import { createBoxNode } from '@gl/nodes/box'
-import { BoxRenderer } from '@gl/nodes/box/render'
 import { BoxIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
-import type { ReactNode } from 'react'
 
 /* levelId 提供摆放父级，active 和 disabled 决定卡片状态，onStart 激活摆放工具 */
 export function BuildPalette({
@@ -17,18 +15,11 @@ export function BuildPalette({
   levelId: string
   active: boolean
   disabled: boolean
-  onStart: (node: PlacementNode, content: ReactNode) => void
+  onStart: (node: PlacementNode) => void
 }) {
-  /* 为当前楼层创建 Box 模板和固定预览，并交给摆放工具 */
+  /* 为当前楼层创建 Box 模板，并交给共用摆放工具 */
   function startBoxPlacement() {
-    const node = createBoxNode({ parentId: levelId })
-    onStart(
-      node,
-      <>
-        {/* Box 构件的固定预览内容 */}
-        <BoxRenderer node={node} preview />
-      </>,
-    )
+    onStart(createBoxNode({ parentId: levelId }))
   }
 
   return (

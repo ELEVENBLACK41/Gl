@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 
 import type { SceneSnapshot } from '@gl/core'
 import { Edges } from '@react-three/drei/core/Edges'
@@ -9,8 +9,12 @@ import { ObjectOverlay } from '../canvas/viewport-overlay'
 
 type SceneNode = SceneSnapshot['nodes'][string]
 
-/* 宿主按类型提供显示组件，node 来自正式快照，outline 由构件挂在用于描边的网格下 */
-export type SceneNodeRenderer = ComponentType<{ node: SceneNode; outline?: ReactNode }>
+/* node 提供构件数据，outline 用于描边，preview 表示半透明且不参与拾取的预览模型 */
+export type SceneNodeRenderer = ComponentType<{
+  node: SceneNode
+  outline?: ReactNode
+  preview?: boolean
+}>
 
 interface SceneSelection {
   hoveredNodeId: string | null

@@ -11,9 +11,9 @@
   --editor-site-selection: #03ce9f;
   --editor-site-invalid: #ad423e;
   /* 构建的hover颜色 */
-  --editor-node-hover: #4b91df;
+  --editor-node-hover: #e0ff6f;
   /* 构建的点击颜色 */
-  --editor-node-selection: #2469b7;
+  --editor-node-selection: #ffb937;
 }
 
 .dark {
