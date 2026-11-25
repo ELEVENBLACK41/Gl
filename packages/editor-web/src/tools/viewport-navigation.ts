@@ -10,8 +10,8 @@ const poseTolerance = 1e-6
 
 /* 用 boundary 生成场地中心和初始取景跨度，坐标单位为米 */
 function frameBoundary(boundary: readonly PlanPoint[] | undefined) {
-  const first = boundary?.[0]
-  if (!boundary || !first) return { center: [0, 0] as PlanPoint, span: 14 }
+  if (!boundary?.length) return { center: [0, 0] as PlanPoint, span: 14 }
+  const first = boundary[0]!
 
   let [minX, minZ] = first
   let [maxX, maxZ] = first

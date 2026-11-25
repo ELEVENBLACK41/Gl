@@ -155,8 +155,8 @@ export function useSiteBoundaryDrag(
     setHoveredEdge(null)
     if (!point) return
     const initial = active.initialDraft
-    const original = initial.points[initial.index]
-    if (point[0] === original?.[0] && point[1] === original[1]) return
+    const original = initial.points[initial.index]!
+    if (point[0] === original[0] && point[1] === original[1]) return
     const candidate = moveCorner(initial.points, initial.index, point)
     if (
       isBoundaryValid(candidate) &&
@@ -218,11 +218,10 @@ export type SiteBoundaryDrag = ReturnType<typeof useSiteBoundaryDrag>
 
 /* 从 points 派生闭合边序、端点、中点与米制长度 */
 function getBoundaryMeasurements(points: readonly PlanPoint[]) {
-  return points.flatMap(
+  return points.map(
     /* 将当前的 [x, z] 与下一顶点组成一条边 */
     (start, index) => {
-      const end = points[(index + 1) % points.length]
-      if (!end) return []
+      const end = points[(index + 1) % points.length]!
       const [x, z] = start
       const [nextX, nextZ] = end
       const center: PlanPoint = [(x + nextX) / 2, (z + nextZ) / 2]

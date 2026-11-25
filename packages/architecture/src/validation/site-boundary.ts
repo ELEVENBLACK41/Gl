@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 // 本文件为初始的节点校验规则，供宿主在创建新场景或修改场地轮廓时使用
 
 type SitePoint = readonly [x: number, z: number];
@@ -37,8 +37,8 @@ function segmentsIntersect(a: SitePoint, b: SitePoint, c: SitePoint, d: SitePoin
 /* 检查有序闭合的 boundary，允许凹形和同向共线边，拒绝退化与不合法相交 */
 export function isValidSiteBoundary(boundary: SiteBoundary) {
   const length = boundary.length;
-  const first = boundary[0];
-  if (length < 3 || !first) return false;
+  if (length < 3) return false;
+  const first = boundary[0]!;
 
   let twiceArea = 0;
   for (const [index, start] of boundary.entries()) {
