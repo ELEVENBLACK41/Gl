@@ -24,6 +24,7 @@ import {
   getFloorMoveTarget,
   NodeActionMenu,
   NodePlacementPreview,
+  PlanNodePlacementPreview,
   type PlacementNode,
   resolveFloorMove,
   SiteBoundaryEditor,
@@ -33,11 +34,24 @@ import {
   useSiteBoundaryDrag,
 } from '@gl/editor-web'
 import { MoveIcon } from '@gl/ui-web'
-import { type PlanPoint, type PlanReference, SceneRenderer, Viewer } from '@gl/viewer-web'
-import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  type PlanPoint,
+  type PlanReference,
+  PlanSceneRenderer,
+  SceneRenderer,
+  Viewer,
+} from '@gl/viewer-web'
+import {
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
-import { sceneRenderers } from '@/lib/scene-renderers'
+import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
 import { BuildPalette } from './build-palette'
 import { SiteDisplay } from './site-display'
 
@@ -153,33 +167,63 @@ function EditableSite({
     },
     [buildingId, navigation],
   )
+  const [layoutRevision, setLayoutRevision] = useState(0)
   const placement = useNodePlacement(onPlaceNode, validatePlacement, registry)
-  const drag = useSiteBoundaryDrag(boundary, isSiteBoundaryValid, onCommit, !placement.active)
+  const drag = useSiteBoundaryDrag(
+    boundary,
+    isSiteBoundaryValid,
+    onCommit,
+    !placement.active,
+    /* 场地选边或手柄接管后，退出共用构件单选 */
+    () => setSelectedNodeId(null),
+  )
   const palette = useSitePalette()
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
   const selectionEnabled = !placement.active && drag.draft === null
-  const { hoveredNodeId, selectedNodeId, setHoveredNodeId, setSelectedNodeId } =
+  const { hoveredNodeId, selectedNodeId, setHoveredNodeId, clearHoveredNodeId, setSelectedNodeId } =
     useNodeSelection(selectionEnabled)
   const moveTarget = selectionEnabled
     ? getFloorMoveTarget(
         levelNodes.find(
-          /* 找到有已注册模型的选中构件，供默认移动流程显示预览 */
-          (node) => node.id === selectedNodeId && sceneRenderers.has(node.type),
+          /* 找到选中构件，移动能力由注册表统一判断 */
+          (node) => node.id === selectedNodeId,
         ),
         registry,
       )
     : undefined
 
-  /* 三维视口的空白短点击清除构件选择和两侧共享的场地选边 */
+  const moveInPlan = moveTarget ? planRenderers.has(moveTarget.node.type) : false
+  const moveInScene = moveTarget ? sceneRenderers.has(moveTarget.node.type) : false
+  const placementInPlan = placement.activeType !== null && planRenderers.has(placement.activeType)
+  const placementInScene = placement.activeType !== null && sceneRenderers.has(placement.activeType)
+
+  /* 空白短点击清除构件选择和两侧共享的场地选边 */
   function clearSelection() {
-    drag.selectEdge(null)
-    setSelectedNodeId(null)
+    selectLevelNode(null)
   }
 
-  /* 布局变化后等待三维视口重新提供悬停命中和摆放落点 */
+  /* 选中 nodeId 对应的构件，清除场地选边 */
+  function selectLevelNode(nodeId: string | null) {
+    drag.selectEdge(null)
+    setSelectedNodeId(nodeId)
+  }
+
+  /* 将平面图命中的 nodeId 写入共用悬停状态 */
+  function hoverFromPlan(nodeId: string | null) {
+    setHoveredNodeId('2d', nodeId)
+  }
+
+  /* 将三维命中的 nodeId 写入共用悬停状态 */
+  function hoverFromScene(nodeId: string | null) {
+    setHoveredNodeId('3d', nodeId)
+  }
+
+  /* 布局变化后等待当前视口重新提供悬停命中和摆放落点 */
   function clearViewportInput() {
-    setHoveredNodeId(null)
-    placement.updatePoint(null)
+    clearHoveredNodeId()
+    placement.clearPoint()
+    /* 用 revision 通知两个视口丢弃换位前尚未完成的手势 */
+    setLayoutRevision((revision) => revision + 1)
   }
 
   const resetLevelInteraction = useEffectEvent(
@@ -187,7 +231,7 @@ function EditableSite({
     () => {
       placement.cancelPlacement()
       drag.resetBoundaryInteraction()
-      setHoveredNodeId(null)
+      clearHoveredNodeId()
       setSelectedNodeId(null)
     },
   )
@@ -207,24 +251,25 @@ function EditableSite({
     )
   }
 
-  const selectedOverlay = moveTarget ? (
+  const moveActions = moveTarget
+    ? [
+        {
+          id: 'move',
+          label: '移动',
+          icon: (
+            <>
+              {/* 四向箭头标识移动动作 */}
+              <MoveIcon aria-hidden="true" />
+            </>
+          ),
+          run: startSelectedMove,
+        },
+      ]
+    : undefined
+  const selectedOverlay = moveActions ? (
     <>
-      {/* 按选中构件当前可用的动作组装浮动操作条 */}
-      <NodeActionMenu
-        actions={[
-          {
-            id: 'move',
-            label: '移动',
-            icon: (
-              <>
-                {/* 四向箭头标识移动动作 */}
-                <MoveIcon aria-hidden="true" />
-              </>
-            ),
-            run: startSelectedMove,
-          },
-        ]}
-      />
+      {/* 三维锚点上的共用构件操作条 */}
+      <NodeActionMenu actions={moveActions} />
     </>
   ) : undefined
 
@@ -233,9 +278,8 @@ function EditableSite({
     selectedNodeId: selectionEnabled ? selectedNodeId : null,
     hoverColor: palette?.nodeHoverColor,
     selectionColor: palette?.nodeSelectionColor,
-    onHover: selectionEnabled ? setHoveredNodeId : undefined,
-    onSelect: selectionEnabled ? setSelectedNodeId : undefined,
-    overlay: selectedOverlay,
+    onHover: selectionEnabled ? hoverFromScene : undefined,
+    onSelect: selectionEnabled ? selectLevelNode : undefined,
   }
 
   return (
@@ -252,6 +296,9 @@ function EditableSite({
         isEditing={drag.draft !== null}
         feedback={placement.feedback}
         snapping={placement.snapping}
+        selectionActions={{
+          scene: !moveInPlan && moveInScene ? selectedOverlay : undefined,
+        }}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
         onLayoutChange={clearViewportInput}
         plan={
@@ -259,89 +306,164 @@ function EditableSite({
             {/* 场地平面图，共享选边和角点草稿 */}
             <SitePlanView
               scopeId={activeLevelId}
+              layoutRevision={layoutRevision}
               boundary={boundary}
               reference={reference}
               navigation={navigation.plan}
               drag={drag}
+              nodeSelection={
+                selectionEnabled ? { onHover: hoverFromPlan, onSelect: selectLevelNode } : undefined
+              }
+              selectionActions={
+                moveInPlan && moveTarget && moveActions
+                  ? {
+                      nodeId: moveTarget.node.id,
+                      content: (
+                        <>
+                          {/* 平面视口按选中轮廓定位同一组构件操作 */}
+                          <NodeActionMenu actions={moveActions} inline />
+                        </>
+                      ),
+                    }
+                  : undefined
+              }
+              planPointer={
+                placementInPlan && placement.activeNodeId !== null
+                  ? {
+                      nodeId: placement.activeNodeId,
+                      /* point 已换算到楼层局部平面，交给同一个摆放会话 */
+                      onMove: (point) => placement.updatePoint(point, '2d'),
+                      /* 用 point 的最终点击位置重新计算并确认候选 */
+                      onClick: (point) => placement.confirmPlacement(point, '2d'),
+                    }
+                  : undefined
+              }
+              renderFloor={
+                /* 两个平面层都使用活动楼层的局部坐标 */
+                ({ pixelsPerMeter, heading }) => (
+                  <>
+                    {/* 根据宿主注册绘制平面构件，沿用共享选择状态 */}
+                    <PlanSceneRenderer
+                      nodes={levelNodes}
+                      renderers={planRenderers}
+                      hoveredNodeId={hoveredNodeId}
+                      selectedNodeId={levelSelection.selectedNodeId}
+                      hiddenNodeId={placement.replacedNodeId}
+                    />
+                    {/* 从同一草稿读取平面候选以及吸附测量 */}
+                    <PlanNodePlacementPreview
+                      source={placement.preview}
+                      renderers={planRenderers}
+                      pixelsPerMeter={pixelsPerMeter}
+                      heading={heading}
+                    />
+                  </>
+                )
+              }
             />
           </>
         }
         scene={
-          <>
-            {/* 三维画布，使用楼层参考定位相机与网格 */}
-            <Viewer
-              referenceOrigin={referenceOrigin}
-              referenceRotation={referenceRotation}
-              cameraOffset={[0, 20, 14]}
-              groundColor={belowSite ? undefined : palette?.groundColor}
-              gridStep={placement.snapping?.mode === 'grid' ? placement.snapping.step : undefined}
-              navigation={navigation.scene}
-              navigationBlocked={drag.draft !== null}
-              onPointerMissed={selectionEnabled ? clearSelection : undefined}
-              planPointer={
-                placement.active
-                  ? {
-                      reference: {
-                        origin: [
-                          referenceOrigin[0],
-                          referenceOrigin[1] + placement.referenceHeight,
-                          referenceOrigin[2],
-                        ],
-                        rotation: referenceRotation,
-                      },
-                      onMove: placement.updatePoint,
-                      onClick: placement.confirmPlacement,
-                    }
-                  : undefined
-              }
-            >
-              {boundary && palette && (
-                <>
-                  {/* 默认的场地区域 */}
-                  <SiteDisplay
-                    boundary={drag.draft?.valid ? drag.draft.points : boundary}
-                    reference={siteReference}
-                    palette={palette}
-                    showFill={!belowSite}
-                  />
-                  {/* 场地边界的三维拾取、端点和中点手柄 */}
-                  <SiteBoundaryEditor
-                    reference={siteReference}
-                    selectionColor={palette.selectionColor}
-                    invalidColor={palette.invalidColor}
-                    drag={drag}
-                  />
-                </>
-              )}
-              {/* 楼层按各自标高绘制，下层模型只作空间参照 */}
-              {levelLayers.map(
-                /* 按楼层 ID 保留构件实例，只为活动层接入命中和移动预览 */
-                (layer) => (
-                  <group key={layer.id} position={layer.origin} rotation={[0, referenceRotation, 0]}>
-                    {/* 使用同一套注册的三维构件显示 */}
-                    <SceneRenderer
-                      nodes={layer.nodes}
-                      renderers={sceneRenderers}
-                      hiddenNodeId={layer.id === activeLevelId ? placement.replacedNodeId : undefined}
-                      selection={layer.id === activeLevelId ? levelSelection : undefined}
+          /* split 为真时选中操作归分屏布局，单三维视图使用模型锚点 */
+          (split) => (
+            <>
+              {/* 三维画布，使用楼层参考定位相机与网格 */}
+              <Viewer
+                referenceOrigin={referenceOrigin}
+                referenceRotation={referenceRotation}
+                cameraOffset={[0, 20, 14]}
+                groundColor={belowSite ? undefined : palette?.groundColor}
+                gridStep={placement.snapping?.mode === 'grid' ? placement.snapping.step : undefined}
+                navigation={navigation.scene}
+                navigationBlocked={drag.draft !== null}
+                scopeId={activeLevelId}
+                layoutRevision={layoutRevision}
+                onPointerMissed={selectionEnabled ? clearSelection : undefined}
+                planPointer={
+                  placementInScene
+                    ? {
+                        reference: {
+                          origin: [
+                            referenceOrigin[0],
+                            referenceOrigin[1] + placement.referenceHeight,
+                            referenceOrigin[2],
+                          ],
+                          rotation: referenceRotation,
+                        },
+                        nodeId: placement.activeNodeId ?? undefined,
+                        /* point 来自三维参考面，交给同一个摆放会话 */
+                        onMove: (point) => placement.updatePoint(point, '3d'),
+                        /* 用 point 的最终点击位置重新计算并确认候选 */
+                        onClick: (point) => placement.confirmPlacement(point, '3d'),
+                      }
+                    : undefined
+                }
+              >
+                {boundary && palette && (
+                  <>
+                    {/* 默认的场地区域 */}
+                    <SiteDisplay
+                      boundary={drag.draft?.valid ? drag.draft.points : boundary}
+                      reference={siteReference}
+                      palette={palette}
+                      showFill={!belowSite}
                     />
-                  </group>
-                ),
-              )}
-              {/* 共享摆放预览使用楼层参考绘制构件和对齐距离 */}
-              <NodePlacementPreview
-                source={placement.preview}
-                reference={{ origin: referenceOrigin, rotation: referenceRotation }}
-                renderers={sceneRenderers}
-                feedbackColors={
-                  palette ? { valid: palette.selectionColor, invalid: palette.invalidColor } : undefined
-                }
-                alignmentColors={
-                  palette ? { line: palette.alignmentLineColor, marker: palette.selectionColor } : undefined
-                }
-              />
-            </Viewer>
-          </>
+                    {/* 场地边界的三维拾取、端点和中点手柄 */}
+                    <SiteBoundaryEditor
+                      reference={siteReference}
+                      selectionColor={palette.selectionColor}
+                      invalidColor={palette.invalidColor}
+                      drag={drag}
+                    />
+                  </>
+                )}
+                {/* 楼层按各自标高绘制，下层模型只作空间参照 */}
+                {levelLayers.map(
+                  /* 按楼层 ID 保留构件实例，只为活动层接入命中和移动预览 */
+                  (layer) => (
+                    <group
+                      key={layer.id}
+                      position={layer.origin}
+                      rotation={[0, referenceRotation, 0]}
+                    >
+                      {/* 使用同一套注册的三维构件显示 */}
+                      <SceneRenderer
+                        nodes={layer.nodes}
+                        renderers={sceneRenderers}
+                        hiddenNodeId={
+                          layer.id === activeLevelId ? placement.replacedNodeId : undefined
+                        }
+                        selection={
+                          layer.id === activeLevelId
+                            ? {
+                                ...levelSelection,
+                                overlay: !split && moveInScene ? selectedOverlay : undefined,
+                              }
+                            : undefined
+                        }
+                      />
+                    </group>
+                  ),
+                )}
+                {/* 共享摆放预览使用楼层参考绘制构件和对齐距离 */}
+                <NodePlacementPreview
+                  source={placement.preview}
+                  reference={{ origin: referenceOrigin, rotation: referenceRotation }}
+                  renderers={sceneRenderers}
+                  feedbackColors={
+                    palette
+                      ? { valid: palette.selectionColor, invalid: palette.invalidColor }
+                      : undefined
+                  }
+                  alignmentColors={
+                    palette
+                      ? { line: palette.alignmentLineColor, marker: palette.selectionColor }
+                      : undefined
+                  }
+                />
+              </Viewer>
+            </>
+          )
         }
       />
     </>
@@ -462,9 +584,15 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     movingNodeId?: string,
     alignmentMode?: FloorAlignmentMode,
   ) {
-    const result = checkFloorPlacement(node, sceneStore.getState(), registry, movingNodeId, alignmentMode)
+    const result = checkFloorPlacement(
+      node,
+      sceneStore.getState(),
+      registry,
+      movingNodeId,
+      alignmentMode,
+    )
     return 'volume' in result && result.volume.levelId !== activeLevelForCommit.current
-      ? { status: 'invalid', reason: '构件所属楼层已切换' } as const
+      ? ({ status: 'invalid', reason: '构件所属楼层已切换' } as const)
       : result
   }
 

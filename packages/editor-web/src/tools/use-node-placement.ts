@@ -32,6 +32,7 @@ const nextGridStep = { 0.5: 0.25, 0.25: 0.1, 0.1: 0.05, 0.05: 0.5 } as const
 const nextSnappingMode = { grid: 'lines', lines: 'off', off: 'grid' } as const
 
 export type PlacementSnappingMode = keyof typeof nextSnappingMode
+type PlacementView = '2d' | '3d'
 
 interface PlacementSnapping {
   mode: PlacementSnappingMode
@@ -49,6 +50,7 @@ interface PlacementDraft {
   commit: PlacementCommit
   snapProfile: NodeDefinition['snapProfile']
   rawPoint: PlanPoint | null
+  pointView: PlacementView | null
   placement: EvaluatedPlacement | null
   error: string | null
 }
@@ -76,7 +78,7 @@ function getPlacementFeedback(draft: PlacementDraft | null) {
   const result = draft.placement?.result
   switch (result?.status) {
     case undefined:
-      return '在 3D 视口选择落点，Esc 取消'
+      return '在视口选择落点，Esc 取消'
     case 'clear':
       return draft.intent === 'move' ? '左键确认移动，Esc 取消' : '左键放置，Esc 取消'
     case 'unsupported':
@@ -109,6 +111,16 @@ export function useNodePlacement(
     store,
     /* 侧栏和工具互斥由草稿意图派生 */
     ({ draft }) => draft?.intent ?? null,
+  )
+  const activeType = useStore(
+    store,
+    /* 视口按摆放构件的类型检查自己是否能显示候选 */
+    ({ draft }) => draft?.node.type ?? null,
+  )
+  const activeNodeId = useStore(
+    store,
+    /* 用当前候选的 ID 识别捕获期间切换的输入任务 */
+    ({ draft }) => draft?.node.id ?? null,
   )
   const referenceHeight = useStore(
     store,
@@ -206,6 +218,7 @@ export function useNodePlacement(
         commit: moveCommit ?? onCommit,
         snapProfile: registry.get(node.type)?.snapProfile,
         rawPoint: null,
+        pointView: null,
         placement: null,
         error: null,
       },
@@ -243,10 +256,10 @@ export function useNodePlacement(
     }
   }
 
-  /* 更新当前 point，离开参考面时传 null 清除预览 */
-  function updatePoint(point: PlanPoint | null) {
+  /* 用 view 的 point 更新预览，各视口只清除自己提供的落点 */
+  function updatePoint(point: PlanPoint | null, view: PlacementView) {
     const { draft, snapping } = store.getState()
-    if (!draft || (!point && !draft.placement)) return
+    if (!draft || (!point && draft.pointView !== view)) return
 
     const placement = point ? evaluatePlacement(draft, point, snapping) : null
     const previous = draft.placement
@@ -255,7 +268,15 @@ export function useNodePlacement(
       placement?.candidate.position[2] === previous?.candidate.position[2]
     const error =
       samePoint && placement?.result.status === previous?.result.status ? draft.error : null
-    store.setState({ draft: { ...draft, rawPoint: point, placement, error } })
+    store.setState({
+      draft: { ...draft, rawPoint: point, pointView: point ? view : null, placement, error },
+    })
+  }
+
+  /* 布局切换时清除当前来源的落点，保留已启用的工具和吸附设置 */
+  function clearPoint() {
+    const view = store.getState().draft?.pointView
+    if (view) updatePoint(null, view)
   }
 
   /* 应用 snapping，并从 draft 的原始落点刷新当前预览 */
@@ -279,8 +300,8 @@ export function useNodePlacement(
     updateSnapping(draft, { ...snapping, step: nextGridStep[snapping.step] })
   }
 
-  /* 用短点击当时的 point 提交，失败后可继续调整落点 */
-  function confirmPlacement(point: PlanPoint) {
+  /* 用 view 短点击当时的 point 提交，失败后保留这次候选以继续调整 */
+  function confirmPlacement(point: PlanPoint, view: PlacementView) {
     const { draft, snapping } = store.getState()
     if (!draft) return
 
@@ -288,13 +309,18 @@ export function useNodePlacement(
     const valid = placement.result.status === 'clear'
     const error = valid ? draft.commit(placement.candidate) : null
     store.setState({
-      draft: valid && error === null ? null : { ...draft, rawPoint: point, placement, error },
+      draft:
+        valid && error === null
+          ? null
+          : { ...draft, rawPoint: point, pointView: view, placement, error },
     })
   }
 
   return {
     active,
     intent,
+    activeType,
+    activeNodeId,
     referenceHeight,
     replacedNodeId,
     preview,
@@ -303,6 +329,7 @@ export function useNodePlacement(
     startPlacement,
     cancelPlacement,
     updatePoint,
+    clearPoint,
     confirmPlacement,
   }
 }

@@ -12,7 +12,7 @@ interface PlanPointerDragOptions {
   projectPointer: (event: PointerPosition) => PlanPoint | null
   onStart?: (cancel: () => void) => boolean | void
   onMove: (point: PlanPoint) => void
-  onEnd: (point: PlanPoint | null) => void
+  onEnd: (point: PlanPoint | null, pointer: PointerPosition | null) => void
   pauseControls?: () => (() => void) | undefined
 }
 
@@ -32,7 +32,7 @@ export function usePlanPointerDrag(scopeId?: string | null) {
   /*
    * 在 handle 捕获 event 对应的指针，point 是拖动起点，projectPointer 提供平面坐标
    * minMovePixels 区分短按与拖动，达到后持续更新候选直到释放
-   * onStart 可拒绝本次手势或保存取消回调，onMove 和 onEnd 接收预览及释放坐标
+   * onStart 可拒绝手势或保存取消回调，onMove 接收预览，onEnd 接收最终落点与释放指针
    * pauseControls 可暂停当前视口的导航并返回恢复方法
    */
   function startPlanDrag(
@@ -94,14 +94,14 @@ export function usePlanPointerDrag(scopeId?: string | null) {
       event.stopPropagation()
       const candidate = candidateAt(event)
       release()
-      onEnd(candidate)
+      onEnd(candidate, event)
     }
 
     /* 取消手势，通知编辑层清除草稿 */
     function cancel() {
       if (cancelDrag.current !== cancel) return
       release()
-      onEnd(null)
+      onEnd(null, null)
     }
 
     /* 仅在本手势的指针 event 被系统取消或丢失捕获时清理 */

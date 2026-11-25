@@ -12,6 +12,7 @@ import {
   worldToPlan,
 } from '@gl/viewer-web'
 import {
+  type ReactNode,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useEffectEvent,
@@ -40,6 +41,12 @@ interface PlanFrame {
   z: number
   width: number
   height: number
+}
+
+interface PlanPointer {
+  nodeId: string
+  onMove: (point: PlanPoint | null) => void
+  onClick: (point: PlanPoint) => void
 }
 
 /* 固定 content 的逆变换，供一次手势把屏幕位置换算回场地坐标 */
@@ -85,15 +92,50 @@ function getSiteEdgeIndex(target: EventTarget | null) {
   return edge === null ? null : Number(edge)
 }
 
+/* 从 target 的外层平面构件组读取对应文档节点 ID */
+function getPlanNodeId(target: EventTarget | null) {
+  return target instanceof SVGElement
+    ? (target.closest('[data-plan-node-id]')?.getAttribute('data-plan-node-id') ?? null)
+    : null
+}
+
+/* 用 node 的屏幕边界将 menu 居中放在 viewport 内的构件上方，空间不足时交给默认停靠位置 */
+function getPlanActionPosition(node: DOMRect, menu: DOMRect, viewport: DOMRect) {
+  const inset = 8
+  const top = node.top - viewport.top - menu.height - 12
+  if (
+    !menu.width ||
+    (!node.width && !node.height) ||
+    node.right < viewport.left ||
+    node.left > viewport.right ||
+    node.top >= viewport.bottom ||
+    top < inset ||
+    menu.width + inset * 2 > viewport.width
+  ) {
+    return
+  }
+
+  const centered = node.left + (node.width - menu.width) / 2 - viewport.left
+  const left = Math.max(inset, Math.min(centered, viewport.width - menu.width - inset))
+  return { left, top }
+}
+
 /*
  * 用 boundary 显示米制平面，drag 提供双视口共用的选择、草稿和提交手势
  * scopeId 标识工作范围，reference 将 navigation 的局部取景转换到场地坐标
+ * layoutRevision、planPointer 的变化会取消旧短按，renderFloor 和 nodeSelection 提供构件显示及命中
+ * selectionActions 让操作内容跟踪对应构件的平面轮廓
  */
 export function SitePlanView({
   scopeId,
+  layoutRevision,
   boundary,
   reference,
   navigation,
+  renderFloor,
+  nodeSelection,
+  selectionActions,
+  planPointer,
   drag: {
     draft,
     edges,
@@ -108,13 +150,22 @@ export function SitePlanView({
   },
 }: {
   scopeId?: string | null
+  layoutRevision?: number
   boundary: readonly PlanPoint[] | undefined
   reference: PlanReference
   navigation: PlanNavigation
+  renderFloor?: (view: { pixelsPerMeter: number; heading: number }) => ReactNode
+  nodeSelection?: {
+    onHover: (nodeId: string | null) => void
+    onSelect: (nodeId: string | null) => void
+  }
+  selectionActions?: { nodeId: string; content: ReactNode }
+  planPointer?: PlanPointer
   drag: SiteBoundaryDrag
 }) {
   const svgRef = useRef<SVGSVGElement>(null)
   const contentRef = useRef<SVGGElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
   const gridId = useId()
   const pose = useSyncExternalStore(navigation.subscribe, navigation.getPose, navigation.getPose)
   const [focusX, , focusZ] = planToWorld(reference, pose.center)
@@ -143,6 +194,29 @@ export function SitePlanView({
   const handleRadius = 6 / pixelsPerMeter
   const color =
     draft && !draft.valid ? 'var(--editor-site-invalid)' : 'var(--editor-site-selection)'
+
+  useLayoutEffect(
+    /* 在引起屏幕边界变化的更新后重算锚点，保留原来的操作元素和焦点 */
+    () => {
+      const menu = actionsRef.current
+      const viewport = svgRef.current?.parentElement
+      if (!menu || !viewport || !selectionActions) return
+      const node = contentRef.current?.querySelector(
+        `[data-plan-node-id="${CSS.escape(selectionActions.nodeId)}"]`,
+      )
+      const anchor =
+        node &&
+        getPlanActionPosition(
+          node.getBoundingClientRect(),
+          menu.getBoundingClientRect(),
+          viewport.getBoundingClientRect(),
+        )
+      menu.style.left = anchor ? `${anchor.left}px` : ''
+      menu.style.top = anchor ? `${anchor.top}px` : ''
+      menu.style.bottom = anchor ? 'auto' : ''
+    },
+    [selectionActions, renderFloor, pose, size, layoutRevision],
+  )
 
   const zoomPlan = useEffectEvent(
     /* 将 event 的指针转换成楼层局部锚点，缩放时保持它的屏幕位置 */
@@ -193,6 +267,11 @@ export function SitePlanView({
         },
       ),
     [navigation],
+  )
+  useLayoutEffect(
+    /* 工具接管或结束时，已捕获的短按不能留给新的操作 */
+    () => cancelExternalPan(),
+    [layoutRevision, planPointer?.nodeId],
   )
 
   const resizePlan = useEffectEvent(
@@ -253,23 +332,43 @@ export function SitePlanView({
     navigation.publish({ ...current, heading: current.heading + angle })
   }
 
-  /* 用 event 的 SVG 命中同步当前悬停边，线段和手柄使用同一边序号 */
+  /* 用 event 更新活动工具的楼层落点，空闲时同步构件和边界命中 */
   function updateHover(event: ReactPointerEvent<SVGSVGElement>) {
-    if (isEditing || panning.current || event.buttons || event.pointerType === 'touch') return
-    setEdgeHover('2d', getSiteEdgeIndex(event.target))
+    if (
+      !event.isPrimary ||
+      isEditing ||
+      panning.current ||
+      event.buttons ||
+      event.pointerType === 'touch'
+    ) {
+      return
+    }
+    if (planPointer && contentRef.current) {
+      const point = getPlanProjection(contentRef.current)?.(event)
+      planPointer.onMove(point ? worldToPlan(reference, { x: point[0], z: point[1] }) : null)
+      return
+    }
+
+    const nodeId = getPlanNodeId(event.target)
+    nodeSelection?.onHover(nodeId)
+    setEdgeHover('2d', nodeId ? null : getSiteEdgeIndex(event.target))
   }
 
-  /* 离开平面视口时清除它的悬停 */
+  /* 离开平面视口时清除本侧的候选与悬停 */
   function clearHover() {
+    planPointer?.onMove(null)
+    nodeSelection?.onHover(null)
     setEdgeHover('2d', null)
   }
 
-  /* 用 event 的按下位置区分短点击和画布平移 */
+  /* 用 event 区分短点击与画布平移，短点击优先交给活动工具 */
   function startPan(event: ReactPointerEvent<SVGSVGElement>) {
     const content = contentRef.current
     if (isEditing || !content) return
+    const svg = event.currentTarget
     const project = getPlanProjection(content)
     if (!project) return
+    const nodeId = getPlanNodeId(event.target)
     const edgeIndex = getSiteEdgeIndex(event.target)
     let didPan = false
 
@@ -297,8 +396,8 @@ export function SitePlanView({
         },
       onMove: moveCenter,
       onEnd:
-        /* 释放位置 center 用于结束平移，短点击则选择按下的边 */
-        (center) => {
+        /* center 结束平移，pointer 提供短点击的最终坐标 */
+        (center, pointer) => {
           const canRestore = panning.current !== null
           panning.current = null
           if (!center) {
@@ -306,7 +405,25 @@ export function SitePlanView({
             return
           }
           moveCenter(center)
-          if (!didPan) selectEdge(edgeIndex)
+          if (didPan || !pointer) return
+
+          const bounds = svg.getBoundingClientRect()
+          const { clientX, clientY } = pointer
+          if (
+            clientX < bounds.left ||
+            clientX >= bounds.right ||
+            clientY < bounds.top ||
+            clientY >= bounds.bottom
+          ) {
+            return
+          }
+          if (planPointer) {
+            const [x, z] = project(pointer)
+            planPointer.onClick(worldToPlan(reference, { x, z }))
+            return
+          }
+          if (nodeSelection && (nodeId || edgeIndex === null)) nodeSelection.onSelect(nodeId)
+          else selectEdge(edgeIndex)
         },
     })
     if (accepted) event.preventDefault()
@@ -345,12 +462,13 @@ export function SitePlanView({
         ref={svgRef}
         role="group"
         aria-label="场地平面图"
-        className="block size-full touch-none cursor-grab active:cursor-grabbing"
+        className={`block size-full touch-none ${planPointer ? 'cursor-crosshair' : 'cursor-grab'} active:cursor-grabbing`}
         preserveAspectRatio="none"
         viewBox={`${frame.x} ${frame.z} ${frame.width} ${frame.height}`}
         onPointerDown={startPan}
         onPointerMove={updateHover}
         onPointerLeave={clearHover}
+        onPointerCancel={clearHover}
       >
         <defs>
           <pattern id={gridId} width={gridStep} height={gridStep} patternUnits="userSpaceOnUse">
@@ -427,6 +545,14 @@ export function SitePlanView({
               />
             ),
           )}
+          {/* 将活动楼层的局部构件坐标放到场地平面，保持与三维参考一致 */}
+          {renderFloor && (
+            <g
+              transform={`translate(${reference.origin[0]} ${reference.origin[2]}) rotate(${(-reference.rotation * 180) / Math.PI})`}
+            >
+              {renderFloor({ pixelsPerMeter, heading: camera.heading - reference.rotation })}
+            </g>
+          )}
           {/* 圆点区分端点和加点，独立的 SVG 命中区域负责拖动 */}
           {handles.map(
             /* 以手柄 kind 和 index 保持插点前后的捕获对象 */
@@ -490,6 +616,12 @@ export function SitePlanView({
           )}
         </g>
       </svg>
+      {/* 构件操作是平面轮廓上方的 HTML 浮层，默认样式提供出屏时的停靠位置 */}
+      {selectionActions && (
+        <div ref={actionsRef} className="absolute bottom-8 left-2 z-20 w-max">
+          {selectionActions.content}
+        </div>
+      )}
       {edges.map(
         /* 在 center 显示对应边的长度 */
         ({ center, length, index }) =>

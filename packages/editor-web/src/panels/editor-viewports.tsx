@@ -4,7 +4,11 @@
 'use client'
 
 import { Button } from '@gl/ui-web/components/button'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@gl/ui-web/components/collapsible'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@gl/ui-web/components/collapsible'
 import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
 import type { PlacementSnappingMode } from '../tools/use-node-placement'
 
@@ -66,7 +70,9 @@ function FloorPicker({ groups, activeLevelId, onSelect }: FloorSelection) {
         <CollapsibleTrigger asChild>
           {/* 显示活动楼层，没有楼层时禁用 */}
           <Button ref={trigger} type="button" size="sm" variant="outline" disabled={!active}>
-            {active ? `${groups.length > 1 ? activeGroup?.label : '楼层'} · ${active.label}` : '暂无楼层'}
+            {active
+              ? `${groups.length > 1 ? activeGroup?.label : '楼层'} · ${active.label}`
+              : '暂无楼层'}
           </Button>
         </CollapsibleTrigger>
         {/* 楼层列表按楼栋分组，单栋时省略组标题 */}
@@ -115,6 +121,7 @@ function FloorPicker({ groups, activeLevelId, onSelect }: FloorSelection) {
  * isEditing 表示场地手势进行中，此时保留当前视口布局
  * feedback 展示当前工具的提示，onLayoutChange 通知工具清除旧布局上的落点
  * snapping 提供活动摆放工具的吸附状态和切换操作
+ * selectionActions 为分屏中只支持三维显示的构件提供固定操作入口
  * floorSelection 将单个共享楼层控件放在主视口左上
  */
 export function EditorViewports({
@@ -123,13 +130,15 @@ export function EditorViewports({
   isEditing,
   feedback,
   snapping,
+  selectionActions,
   floorSelection,
   onLayoutChange,
 }: {
   plan: ReactNode
-  scene: ReactNode
+  scene: ReactNode | ((split: boolean) => ReactNode)
   isEditing: boolean
   feedback?: string | null
+  selectionActions?: { scene?: ReactNode }
   snapping?: {
     mode: PlacementSnappingMode
     step: number
@@ -142,8 +151,9 @@ export function EditorViewports({
   const [singleView, setSingleView] = useState<ViewMode>('3d')
   const [firstView, setFirstView] = useState<ViewMode>('2d')
   const [split, setSplit] = useState(false)
-  const views = { '2d': plan, '3d': scene }
+  const views = { '2d': plan, '3d': typeof scene === 'function' ? scene(split) : scene }
   const primaryView = split ? firstView : singleView
+  const layoutActions = split ? selectionActions?.scene : undefined
 
   /* 切换分屏，单视图保留上次选择的模式 */
   function toggleSplit() {
@@ -185,6 +195,8 @@ export function EditorViewports({
       </Button>
       {/* 两个视口共用一个活动楼层选择器 */}
       {floorSelection && <FloorPicker {...floorSelection} />}
+      {/* 分屏共用常驻的选中操作入口，避免目标投影出屏时失去操作 */}
+      {/* {layoutActions && <div className="absolute bottom-8 left-2 z-20">{layoutActions}</div>} */}
       <p
         role="status"
         className="pointer-events-none absolute bottom-3 left-1/2 z-20 w-max max-w-[90%] -translate-x-1/2 wrap-anywhere rounded-md border border-border bg-background px-3 py-1.5 text-center text-xs text-foreground shadow-sm empty:sr-only"
@@ -230,7 +242,7 @@ export function EditorViewports({
                 ),
               )}
             </div>
-            {mode === '3d' && snapping && (
+            {mode === (split ? '3d' : singleView) && snapping && (
               <div
                 role="group"
                 aria-label="摆放吸附"

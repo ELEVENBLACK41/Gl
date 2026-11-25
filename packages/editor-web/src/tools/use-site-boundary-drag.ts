@@ -40,13 +40,14 @@ function moveCorner(boundary: readonly PlanPoint[], index: number, point: PlanPo
 /*
  * 从 boundary 创建两侧共用的拖动草稿，isBoundaryValid 校验候选点列
  * onCommit 将确认的轮廓和手势开始时的正式点列交给宿主，返回是否提交成功
- * enabled 指定场地编辑是否可以接收输入
+ * enabled 指定场地编辑是否可以接收输入，onSelectBoundary 通知宿主退出构件选择
  */
 export function useSiteBoundaryDrag(
   boundary: readonly PlanPoint[] | undefined,
   isBoundaryValid: (points: readonly PlanPoint[]) => boolean,
   onCommit: (points: readonly PlanPoint[], previousBoundary: readonly PlanPoint[]) => boolean,
   enabled = true,
+  onSelectBoundary?: () => void,
 ) {
   const [draft, setDraft] = useState<BoundaryDraft | null>(null)
   const [selectedEdge, setSelectedEdge] = useState<number | null>(null)
@@ -54,10 +55,16 @@ export function useSiteBoundaryDrag(
   const gesture = useRef<BoundaryGesture | null>(null)
   const edges = getBoundaryMeasurements(draft?.points ?? boundary ?? [])
 
+  /* 记录边界 index，显式选边和手柄接管共用选择互斥规则 */
+  function updateSelectedEdge(index: number | null) {
+    if (index !== null) onSelectBoundary?.()
+    setSelectedEdge(index)
+  }
+
   /* 以 index 同步两侧的选中边，传 null 时清选 */
   function selectEdge(index: number | null) {
     if (!enabled || gesture.current || (index !== null && !boundary?.[index])) return
-    setSelectedEdge(index)
+    updateSelectedEdge(index)
     if (index === null) setHoveredEdge(null)
   }
 
@@ -90,7 +97,7 @@ export function useSiteBoundaryDrag(
     cancelPointerDrag: () => void,
   ) {
     gesture.current = { boundary: previousBoundary, initialDraft, cancelPointerDrag }
-    setSelectedEdge(initialDraft.edgeIndex)
+    updateSelectedEdge(initialDraft.edgeIndex)
     setDraft(initialDraft)
     return true
   }

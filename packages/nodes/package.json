@@ -15,6 +15,10 @@
     "./box/render": {
       "types": "./dist/box/render.d.ts",
       "default": "./dist/box/render.js"
+    },
+    "./box/plan": {
+      "types": "./dist/box/plan.d.ts",
+      "default": "./dist/box/plan.js"
     }
   },
   "scripts": {

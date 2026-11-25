@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 import type { PointerEvent } from 'react'
 
@@ -59,8 +59,15 @@ export function trackShortClicks(onPointerExit: () => void) {
     return accepted
   }
 
+  /* 工具或工作范围改变时丢弃上一范围尚未完成的点击 */
+  function reset() {
+    press = null
+    released = false
+  }
+
   return {
     acceptClick,
+    reset,
     handlers: {
       onPointerDownCapture: start,
       onPointerMoveCapture: move,

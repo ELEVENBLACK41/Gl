@@ -20,8 +20,13 @@ interface ViewerProps {
   gridStep?: number
   navigation?: PlanNavigation
   navigationBlocked?: boolean
+  scopeId?: string | null
+  layoutRevision?: number
   onPointerMissed?: (event: MouseEvent) => void
-  planPointer?: NonNullable<ScenePointerOptions['planPointer']> & { reference?: PlanReference }
+  planPointer?: NonNullable<ScenePointerOptions['planPointer']> & {
+    reference?: PlanReference
+    nodeId?: string
+  }
   children?: ReactNode
 }
 
@@ -34,7 +39,10 @@ function ReferenceOrbitControls({
   referenceRotation,
   navigation,
   navigationBlocked = false,
-}: Pick<ViewerProps, 'referenceOrigin' | 'referenceRotation' | 'navigation' | 'navigationBlocked'>) {
+}: Pick<
+  ViewerProps,
+  'referenceOrigin' | 'referenceRotation' | 'navigation' | 'navigationBlocked'
+>) {
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null)
   const [initialTarget] = useState(referenceOrigin)
   const previousOrigin = useRef(referenceOrigin)
@@ -99,6 +107,7 @@ function ReferenceOrbitControls({
  * groundColor 控制场景基准面颜色，children 由宿主提供场景内容
  * gridStep 指定楼层参考面上的可见网格间距
  * navigation 可接入取景同步，navigationBlocked 在手柄使用投影时暂停导航
+ * scopeId 与 layoutRevision 标识拾取范围，变化时结束旧输入
  * onPointerMissed 由宿主处理未命中场景对象的点击
  * planPointer 接收参考面落点和主键短点击，可独立指定工具参考面
  */
@@ -110,6 +119,8 @@ export function Viewer({
   gridStep = 1,
   navigation,
   navigationBlocked,
+  scopeId,
+  layoutRevision,
   onPointerMissed,
   planPointer,
   children,
@@ -144,7 +155,8 @@ export function Viewer({
         () => optionsRef.current.planPointer?.onMove(null),
       )
       return {
-        ...shortClicks.handlers,
+        handlers: shortClicks.handlers,
+        reset: shortClicks.reset,
         /* store 持有当前画布的相机和拾取状态 */
         events(store: RootStore) {
           return createScenePointerEvents(
@@ -157,6 +169,12 @@ export function Viewer({
       }
     },
   )
+  const placementActive = planPointer !== undefined
+  useLayoutEffect(
+    /* 按下时的工具与工作范围失效后，松手不能确认新工具 */
+    () => sceneInput.reset(),
+    [sceneInput, scopeId, layoutRevision, placementActive, planPointer?.nodeId, navigationBlocked],
+  )
 
   /* 使用 Canvas 的初始 size 放宽窄屏取景，保持 camera 的观察方向 */
   function frameInitialView({ camera, size }: RootState) {
@@ -168,7 +186,8 @@ export function Viewer({
   return (
     /* R3F 画布持有相机、渲染循环与拾取状态 */
     <Canvas
-      {...sceneInput}
+      {...sceneInput.handlers}
+      events={sceneInput.events}
       frameloop="demand"
       dpr={[1, 2]}
       camera={cameraOptions}

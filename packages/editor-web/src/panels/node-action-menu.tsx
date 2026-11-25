@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 // NodeActionMenu：在选中构件上方呈现的工具按钮
 
 import { Button } from '@gl/ui-web/components/button'
@@ -11,13 +11,21 @@ interface NodeAction {
   run: () => void
 }
 
-/* 在选中构件上方呈现宿主提供的 actions，每个动作负责启动自己的工具 */
-export function NodeActionMenu({ actions }: { actions: readonly NodeAction[] }) {
+/* 显示宿主提供的 actions，inline 表示由外层视口计算整个菜单的位置 */
+export function NodeActionMenu({
+  actions,
+  inline = false,
+}: {
+  actions: readonly NodeAction[]
+  inline?: boolean
+}) {
   return (
     <div
       role="group"
       aria-label="构件操作"
-      className="relative -top-2 flex -translate-y-1/2 items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 text-popover-foreground shadow-md"
+      className={`relative flex items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 text-popover-foreground shadow-md ${
+        inline ? '' : '-top-2 -translate-y-1/2'
+      }`}
     >
       {actions.map(
         /* 根据动作 id 保持对应按钮的身份和可读名称 */
