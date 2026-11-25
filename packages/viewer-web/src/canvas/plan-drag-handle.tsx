@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
@@ -18,7 +18,7 @@ interface PlanDragHandleProps {
   markerRadiusPixels?: number
   minMovePixels?: number
   onHoverChange?: (hovered: boolean) => void
-  onStart: () => boolean | void
+  onStart: (cancel: () => void) => boolean | void
   onMove: (point: PlanPoint) => void
   onEnd: (point: PlanPoint | null) => void
 }
@@ -28,7 +28,7 @@ interface PlanDragHandleProps {
  * disabled 用于让出输入，命中区域使用独立 Mesh
  * markerRadiusPixels 调整可见半径，minMovePixels 指定开始拖动所需的像素位移
  * onHoverChange 将手柄的悬停状态交给宿主
- * onStart 和 onMove 提供预览事件，onEnd 提供释放坐标，取消时传 null
+ * onStart 提供取消回调，onMove 更新预览，onEnd 提供释放坐标，取消时传 null
  */
 export function PlanDragHandle({
   point,

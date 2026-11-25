@@ -1,13 +1,14 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
 import { OrbitControls } from '@react-three/drei/core/OrbitControls'
-import { Canvas, type RootState, type RootStore } from '@react-three/fiber'
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { Canvas, type RootState, type RootStore, useThree } from '@react-three/fiber'
+import { type ComponentRef, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { trackShortClicks } from '../interaction/short-click'
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
+import { type PlanNavigation, useOrbitNavigation } from './use-orbit-navigation'
 
 const gridSize = 20
 
@@ -17,15 +18,87 @@ interface ViewerProps {
   cameraOffset?: [number, number, number]
   groundColor?: string
   gridStep?: number
+  navigation?: PlanNavigation
+  navigationBlocked?: boolean
   onPointerMissed?: (event: MouseEvent) => void
   planPointer?: NonNullable<ScenePointerOptions['planPointer']> & { reference?: PlanReference }
   children?: ReactNode
 }
 
 /*
+ * referenceOrigin 与 referenceRotation 定位观察基准
+ * navigation 提供共享取景，navigationBlocked 在编辑手势期间暂停导航
+ */
+function ReferenceOrbitControls({
+  referenceOrigin,
+  referenceRotation,
+  navigation,
+  navigationBlocked = false,
+}: Pick<ViewerProps, 'referenceOrigin' | 'referenceRotation' | 'navigation' | 'navigationBlocked'>) {
+  const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null)
+  const [initialTarget] = useState(referenceOrigin)
+  const previousOrigin = useRef(referenceOrigin)
+  const invalidate = useThree(
+    /* 平移后只请求当前画布重新绘制 */
+    (state) => state.invalidate,
+  )
+  const { beginNavigation, endNavigation, publishNavigation } = useOrbitNavigation(
+    controlsRef,
+    { origin: referenceOrigin, rotation: referenceRotation },
+    navigation,
+    navigationBlocked,
+  )
+
+  useLayoutEffect(
+    /* 将前后参考原点的位移应用到现有控件，避免切层时重置导航 */
+    () => {
+      const controls = controlsRef.current
+      if (!controls || navigation) return
+      const [oldX, oldY, oldZ] = previousOrigin.current
+      const [x, y, z] = referenceOrigin
+      const dx = x - oldX
+      const dy = y - oldY
+      const dz = z - oldZ
+      if (dx === 0 && dy === 0 && dz === 0) return
+
+      previousOrigin.current = referenceOrigin
+      const { position } = controls.object
+      const { target } = controls
+      position.set(position.x + dx, position.y + dy, position.z + dz)
+      target.set(target.x + dx, target.y + dy, target.z + dz)
+      controls.update()
+      invalidate()
+    },
+    [referenceOrigin, invalidate, navigation],
+  )
+
+  return (
+    <>
+      {/* 三维相机的轨道控制器以楼层为初始观察基准 */}
+      <OrbitControls
+        ref={controlsRef}
+        makeDefault
+        target={initialTarget}
+        enabled={!navigationBlocked}
+        enableDamping={!navigation}
+        screenSpacePanning={!navigation}
+        enablePan={true}
+        minDistance={2}
+        maxDistance={50}
+        onStart={navigation ? beginNavigation : undefined}
+        onEnd={navigation ? endNavigation : undefined}
+        onChange={navigation ? publishNavigation : undefined}
+        // maxPolarAngle={Math.PI / 2 - 0.05}
+      />
+    </>
+  )
+}
+
+/*
  * 以 referenceOrigin 和 referenceRotation 定位网格，cameraOffset 指定初始相机相对参考点的偏移
  * groundColor 控制场景基准面颜色，children 由宿主提供场景内容
  * gridStep 指定楼层参考面上的可见网格间距
+ * navigation 可接入取景同步，navigationBlocked 在手柄使用投影时暂停导航
  * onPointerMissed 由宿主处理未命中场景对象的点击
  * planPointer 接收参考面落点和主键短点击，可独立指定工具参考面
  */
@@ -35,12 +108,21 @@ export function Viewer({
   cameraOffset,
   groundColor,
   gridStep = 1,
+  navigation,
+  navigationBlocked,
   onPointerMissed,
   planPointer,
   children,
 }: ViewerProps) {
   const [x, y, z] = referenceOrigin
   const [dx, dy, dz] = cameraOffset ?? [4, 3, 5]
+  const [cameraOptions] = useState(
+    /* Canvas 只用首次参考原点初始化相机，切层的位移交给现有轨道控制器 */
+    () => {
+      const position: [number, number, number] = [x + dx, y + dy, z + dz]
+      return { position, fov: 45, near: 0.1, far: 100 }
+    },
+  )
   const pointerOptions: ScenePointerOptions = {
     reference: planPointer?.reference ?? { origin: referenceOrigin, rotation: referenceRotation },
     planPointer,
@@ -84,17 +166,13 @@ export function Viewer({
   }
 
   return (
+    /* R3F 画布持有相机、渲染循环与拾取状态 */
     <Canvas
       {...sceneInput}
       frameloop="demand"
       dpr={[1, 2]}
-      camera={{
-        position: [x + dx, y + dy, z + dz],
-        fov: 45,
-        near: 0.1,
-        far: 100,
-      }}
-      onCreated={cameraOffset ? frameInitialView : undefined}
+      camera={cameraOptions}
+      onCreated={cameraOffset && !navigation ? frameInitialView : undefined}
       fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
     >
       <color attach="background" args={['#edf1f4']} />
@@ -117,14 +195,12 @@ export function Viewer({
       />
       {children}
 
-      {/* 以参考面为观察中心，限制距离和俯仰角 */}
-      <OrbitControls
-        makeDefault
-        target={referenceOrigin}
-        enablePan={true}
-        minDistance={2}
-        maxDistance={50}
-        // maxPolarAngle={Math.PI / 2 - 0.05}
+      {/* 将三维观察基准随楼层参考面平移 */}
+      <ReferenceOrbitControls
+        referenceOrigin={referenceOrigin}
+        referenceRotation={referenceRotation}
+        navigation={navigation}
+        navigationBlocked={navigationBlocked}
       />
     </Canvas>
   )

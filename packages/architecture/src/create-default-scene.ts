@@ -12,7 +12,7 @@ import {
 } from "./schema/index.js";
 
 /*
- * 组装包含默认场地轮廓、一栋楼和一个首层的新建场景
+ * 组装包含默认场地轮廓、一栋楼和两层的新建场景
  * registry 由宿主提供，用于完整文档校验
  */
 export function createDefaultScene(registry: NodeRegistry) {
@@ -44,6 +44,13 @@ export function createDefaultScene(registry: NodeRegistry) {
     elevation: 0,
   };
 
+  /* 上层与首层同属默认楼栋，初始标高相差 3 米 */
+  const upperLevel: LevelNode = {
+    ...level,
+    id: `level_${globalThis.crypto.randomUUID()}`,
+    elevation: 4,
+  };
+
   const document: SceneDocument = {
     schemaVersion: 1,
     units: "meters",
@@ -51,6 +58,7 @@ export function createDefaultScene(registry: NodeRegistry) {
       [site.id]: site,
       [building.id]: building,
       [level.id]: level,
+      [upperLevel.id]: upperLevel,
     },
     rootNodeIds: [site.id],
   };

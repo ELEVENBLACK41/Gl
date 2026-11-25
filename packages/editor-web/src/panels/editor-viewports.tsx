@@ -1,10 +1,11 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 // 双视口编辑器，支持 2D 平面和 3D 场景的组合布局
 
 'use client'
 
 import { Button } from '@gl/ui-web/components/button'
-import { type ReactNode, useState } from 'react'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@gl/ui-web/components/collapsible'
+import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
 import type { PlacementSnappingMode } from '../tools/use-node-placement'
 
 const viewModes = ['3d', '2d'] as const
@@ -15,11 +16,106 @@ const snappingLabels: Record<PlacementSnappingMode, string> = {
   off: '关闭吸附',
 }
 
+interface FloorSelection {
+  groups: readonly {
+    id: string
+    label: string
+    levels: readonly { id: string; label: string }[]
+  }[]
+  activeLevelId: string | null
+  onSelect: (levelId: string) => void
+}
+
+/* 展示 groups 中的楼层，activeLevelId 标出当前项，onSelect 将楼层 ID 交回编辑会话 */
+function FloorPicker({ groups, activeLevelId, onSelect }: FloorSelection) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const activeGroup = groups.find(
+    /* 按会话的楼层 ID 定位其所属分组 */
+    ({ levels }) => levels.some(({ id }) => id === activeLevelId),
+  )
+  const active = activeGroup?.levels.find(
+    /* 用当前楼层的显示标签作为触发器文字 */
+    ({ id }) => id === activeLevelId,
+  )
+
+  /* 关闭列表，把焦点交回楼层按钮 */
+  function closePicker() {
+    setOpen(false)
+    trigger.current?.focus()
+  }
+
+  /* event 为列表内的 Esc 时收起选择器，阻止它同时操作画布工具 */
+  function handlePickerKeyDown(event: KeyboardEvent) {
+    if (!open || event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    closePicker()
+  }
+
+  return (
+    <>
+      {/* 楼层选择器使用共用的 Radix 折叠底座 */}
+      <Collapsible
+        open={open}
+        onOpenChange={setOpen}
+        onKeyDown={handlePickerKeyDown}
+        className="absolute top-2 left-2 z-20"
+      >
+        {/* 将展开状态和键盘入口交给楼层按钮 */}
+        <CollapsibleTrigger asChild>
+          {/* 显示活动楼层，没有楼层时禁用 */}
+          <Button ref={trigger} type="button" size="sm" variant="outline" disabled={!active}>
+            {active ? `${groups.length > 1 ? activeGroup?.label : '楼层'} · ${active.label}` : '暂无楼层'}
+          </Button>
+        </CollapsibleTrigger>
+        {/* 楼层列表按楼栋分组，单栋时省略组标题 */}
+        <CollapsibleContent className="absolute top-full left-0 mt-1 max-h-[min(18rem,50dvh)] min-w-36 overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md">
+          {groups.map(
+            /* 保留楼栋稳定 ID，列表位置可以随场景变化 */
+            ({ id, label, levels }) => (
+              <div key={id} role="group" aria-label={label}>
+                {groups.length > 1 && (
+                  <p className="px-2 py-1 text-xs text-muted-foreground">{label}</p>
+                )}
+                {levels.map(
+                  /* 按楼层 ID 选中真实节点并收起列表 */
+                  (level) => (
+                    /* 楼层行使用当前状态的共用按钮 */
+                    <Button
+                      key={level.id}
+                      type="button"
+                      variant={level.id === activeLevelId ? 'secondary' : 'ghost'}
+                      size="sm"
+                      aria-current={level.id === activeLevelId ? 'true' : undefined}
+                      className="w-full justify-start"
+                      onClick={
+                        /* 切换到 level 对应的编辑范围 */
+                        () => {
+                          onSelect(level.id)
+                          closePicker()
+                        }
+                      }
+                    >
+                      {level.label}
+                    </Button>
+                  ),
+                )}
+              </div>
+            ),
+          )}
+        </CollapsibleContent>
+      </Collapsible>
+    </>
+  )
+}
+
 /*
  * 排列 plan 和 scene 两个视口并管理显示模式
  * isEditing 表示场地手势进行中，此时保留当前视口布局
  * feedback 展示当前工具的提示，onLayoutChange 通知工具清除旧布局上的落点
  * snapping 提供活动摆放工具的吸附状态和切换操作
+ * floorSelection 将单个共享楼层控件放在主视口左上
  */
 export function EditorViewports({
   plan,
@@ -27,6 +123,7 @@ export function EditorViewports({
   isEditing,
   feedback,
   snapping,
+  floorSelection,
   onLayoutChange,
 }: {
   plan: ReactNode
@@ -39,12 +136,14 @@ export function EditorViewports({
     cycleSnappingMode: () => void
     cycleGridStep: () => void
   } | null
+  floorSelection?: FloorSelection
   onLayoutChange?: () => void
 }) {
   const [singleView, setSingleView] = useState<ViewMode>('3d')
   const [firstView, setFirstView] = useState<ViewMode>('2d')
   const [split, setSplit] = useState(false)
   const views = { '2d': plan, '3d': scene }
+  const primaryView = split ? firstView : singleView
 
   /* 切换分屏，单视图保留上次选择的模式 */
   function toggleSplit() {
@@ -72,6 +171,7 @@ export function EditorViewports({
         split ? 'grid-rows-2 md:grid-cols-2 md:grid-rows-1' : 'grid-rows-1'
       }`}
     >
+      {/* 分屏与单视图共用的分屏切换按钮 */}
       <Button
         type="button"
         variant={split ? 'secondary' : 'outline'}
@@ -83,6 +183,8 @@ export function EditorViewports({
       >
         Split
       </Button>
+      {/* 两个视口共用一个活动楼层选择器 */}
+      {floorSelection && <FloorPicker {...floorSelection} />}
       <p
         role="status"
         className="pointer-events-none absolute bottom-3 left-1/2 z-20 w-max max-w-[90%] -translate-x-1/2 wrap-anywhere rounded-md border border-border bg-background px-3 py-1.5 text-center text-xs text-foreground shadow-sm empty:sr-only"
@@ -103,11 +205,14 @@ export function EditorViewports({
             <div
               role="group"
               aria-label="视图类型"
-              className="absolute top-2 left-2 z-10 flex rounded-md border border-border bg-background p-0.5 shadow-sm"
+              className={`absolute left-2 z-10 flex rounded-md border border-border bg-background p-0.5 shadow-sm ${
+                floorSelection && mode === primaryView ? 'top-12' : 'top-2'
+              }`}
             >
               {viewModes.map(
                 /* next 对应按钮选择的视图模式 */
                 (next) => (
+                  /* 共用按钮切换当前视口类型 */
                   <Button
                     key={next}
                     type="button"
@@ -129,7 +234,9 @@ export function EditorViewports({
               <div
                 role="group"
                 aria-label="摆放吸附"
-                className="absolute top-12 left-2 z-10 flex items-center gap-1"
+                className={`absolute left-2 z-10 flex items-center gap-1 ${
+                  floorSelection && mode === primaryView ? 'top-[5.5rem]' : 'top-12'
+                }`}
               >
                 {/* 切换当前摆放工具的吸附模式 */}
                 <Button

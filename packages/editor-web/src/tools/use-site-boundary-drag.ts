@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 import type { PlanPoint } from '@gl/viewer-web'
 import { useRef, useState } from 'react'
@@ -20,6 +20,7 @@ export interface BoundaryDraft {
 interface BoundaryGesture {
   boundary: readonly PlanPoint[]
   initialDraft: BoundaryDraft
+  cancelPointerDrag: () => void
 }
 
 export interface BoundaryHandle {
@@ -82,36 +83,48 @@ export function useSiteBoundaryDrag(
     return hoveredEdge?.view === view ? hoveredEdge.index : selectedEdge
   }
 
-  /* 保存正式点列 previousBoundary 与 initialDraft，直到本次手势结束 */
-  function beginGesture(previousBoundary: readonly PlanPoint[], initialDraft: BoundaryDraft) {
-    gesture.current = { boundary: previousBoundary, initialDraft }
+  /* 保存 previousBoundary、initialDraft 和释放捕获的 cancelPointerDrag，直到手势结束 */
+  function beginGesture(
+    previousBoundary: readonly PlanPoint[],
+    initialDraft: BoundaryDraft,
+    cancelPointerDrag: () => void,
+  ) {
+    gesture.current = { boundary: previousBoundary, initialDraft, cancelPointerDrag }
     setSelectedEdge(initialDraft.edgeIndex)
     setDraft(initialDraft)
     return true
   }
 
-  /* 为 view 中的第 index 个角点锁定同一个场地手势 */
-  function startCorner(view: BoundaryView, index: number) {
+  /* 为 view 中第 index 个角点锁定手势，cancelPointerDrag 释放该视口的捕获 */
+  function startCorner(view: BoundaryView, index: number, cancelPointerDrag: () => void) {
     const edgeIndex = getActiveEdge(view)
     if (gesture.current || !boundary?.[index] || edgeIndex === null) return false
     if (index !== edgeIndex && index !== (edgeIndex + 1) % boundary.length) return false
-    return beginGesture(boundary, {
-      view,
-      kind: 'corner',
-      index,
-      edgeIndex,
-      points: boundary,
-      valid: true,
-    })
+    return beginGesture(
+      boundary,
+      { view, kind: 'corner', index, edgeIndex, points: boundary, valid: true },
+      cancelPointerDrag,
+    )
   }
 
-  /* 在 view 命中的 edgeIndex 后插入草稿中点，闭合边的中点追加到末尾 */
-  function startMidpoint(view: BoundaryView, edgeIndex: number) {
+  /* 在 view 命中的 edgeIndex 后插入中点，cancelPointerDrag 释放该视口的捕获 */
+  function startMidpoint(view: BoundaryView, edgeIndex: number, cancelPointerDrag: () => void) {
     const edge = edges[edgeIndex]
     if (gesture.current || !boundary || !edge || edgeIndex !== getActiveEdge(view)) return false
     const index = edgeIndex + 1
     const points = [...boundary.slice(0, index), edge.center, ...boundary.slice(index)]
-    return beginGesture(boundary, { view, kind: 'midpoint', index, edgeIndex, points, valid: true })
+    return beginGesture(
+      boundary,
+      { view, kind: 'midpoint', index, edgeIndex, points, valid: true },
+      cancelPointerDrag,
+    )
+  }
+
+  /* 结束当前场地手势并清空两侧的场地选边与悬停 */
+  function resetBoundaryInteraction() {
+    gesture.current?.cancelPointerDrag()
+    setSelectedEdge(null)
+    setHoveredEdge(null)
   }
 
   /* 用 point 更新当前角点并发布给两侧预览，新插入的顶点走同一条路径 */
@@ -190,6 +203,7 @@ export function useSiteBoundaryDrag(
     startMidpoint,
     updateCorner,
     finishDrag,
+    resetBoundaryInteraction,
   }
 }
 

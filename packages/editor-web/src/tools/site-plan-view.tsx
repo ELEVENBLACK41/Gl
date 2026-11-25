@@ -1,9 +1,26 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
-import { type PlanPoint, usePlanPointerDrag } from '@gl/viewer-web'
-import { type PointerEvent as ReactPointerEvent, useEffect, useId, useRef, useState } from 'react'
+import { Button } from '@gl/ui-web/components/button'
+import {
+  type PlanNavigation,
+  type PlanPoint,
+  type PlanReference,
+  planToWorld,
+  usePlanPointerDrag,
+  worldToPlan,
+} from '@gl/viewer-web'
+import {
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import {
   type BoundaryHandle,
   SITE_MIDPOINT_DRAG_PIXELS,
@@ -14,6 +31,7 @@ type PointerPosition = Pick<PointerEvent, 'clientX' | 'clientY'>
 
 interface PlanCamera {
   center: PlanPoint
+  heading: number
   span: number
 }
 
@@ -24,29 +42,9 @@ interface PlanFrame {
   height: number
 }
 
-/* 根据初始 boundary 计算平面取景中心与留白，坐标单位为米 */
-function frameBoundary(boundary: readonly PlanPoint[] | undefined): PlanCamera {
-  const first = boundary?.[0]
-  if (!boundary || !first) return { center: [0, 0], span: 14 }
-
-  let [minX, minZ] = first
-  let [maxX, maxZ] = first
-  for (const [x, z] of boundary) {
-    minX = Math.min(minX, x)
-    minZ = Math.min(minZ, z)
-    maxX = Math.max(maxX, x)
-    maxZ = Math.max(maxZ, z)
-  }
-
-  return {
-    center: [(minX + maxX) / 2, (minZ + maxZ) / 2],
-    span: Math.max(maxX - minX, maxZ - minZ) + 4,
-  }
-}
-
-/* 固定 svg 当前的投影矩阵，供一次手势将屏幕坐标转换为米 */
-function getPlanProjection(svg: SVGSVGElement) {
-  const matrix = svg.getScreenCTM()?.inverse()
+/* 固定 content 的逆变换，供一次手势把屏幕位置换算回场地坐标 */
+function getPlanProjection(content: SVGGraphicsElement) {
+  const matrix = content.getScreenCTM()?.inverse()
   if (!matrix) return null
 
   /* 将 event 的屏幕坐标转换为平面点，SVG 的 Y 对应场地 Z */
@@ -56,11 +54,18 @@ function getPlanProjection(svg: SVGSVGElement) {
   }
 }
 
-/* 将米制 point 换算为 frame 内的浮层位置 */
-function getOverlayPosition([x, z]: PlanPoint, frame: PlanFrame) {
+/* 将世界坐标转到 camera 旋转后的 frame，浮层锚点随图形移动且文字保持正向 */
+function getOverlayPosition([x, z]: PlanPoint, frame: PlanFrame, camera: PlanCamera) {
+  const [centerX, centerZ] = camera.center
+  const dx = x - centerX
+  const dz = z - centerZ
+  const cos = Math.cos(camera.heading)
+  const sin = Math.sin(camera.heading)
+  const rotatedX = centerX + dx * cos - dz * sin
+  const rotatedZ = centerZ + dx * sin + dz * cos
   return {
-    left: `${((x - frame.x) / frame.width) * 100}%`,
-    top: `${((z - frame.z) / frame.height) * 100}%`,
+    left: `${((rotatedX - frame.x) / frame.width) * 100}%`,
+    top: `${((rotatedZ - frame.z) / frame.height) * 100}%`,
   }
 }
 
@@ -80,9 +85,15 @@ function getSiteEdgeIndex(target: EventTarget | null) {
   return edge === null ? null : Number(edge)
 }
 
-/* 用 boundary 显示米制平面，drag 提供两侧共用的选择、草稿和提交手势 */
+/*
+ * 用 boundary 显示米制平面，drag 提供双视口共用的选择、草稿和提交手势
+ * scopeId 标识工作范围，reference 将 navigation 的局部取景转换到场地坐标
+ */
 export function SitePlanView({
+  scopeId,
   boundary,
+  reference,
+  navigation,
   drag: {
     draft,
     edges,
@@ -93,21 +104,28 @@ export function SitePlanView({
     startMidpoint,
     updateCorner,
     finishDrag,
+    resetBoundaryInteraction,
   },
 }: {
+  scopeId?: string | null
   boundary: readonly PlanPoint[] | undefined
+  reference: PlanReference
+  navigation: PlanNavigation
   drag: SiteBoundaryDrag
 }) {
   const svgRef = useRef<SVGSVGElement>(null)
+  const contentRef = useRef<SVGGElement>(null)
   const gridId = useId()
-  const [camera, setCamera] = useState(
-    /* 取景只根据初始场地生成，编辑轮廓时保持当前视角 */
-    () => frameBoundary(boundary),
-  )
-  const maxSpan = useRef(camera.span * 10)
+  const pose = useSyncExternalStore(navigation.subscribe, navigation.getPose, navigation.getPose)
+  const [focusX, , focusZ] = planToWorld(reference, pose.center)
+  const camera: PlanCamera = {
+    center: [focusX, focusZ],
+    heading: pose.heading + reference.rotation,
+    span: pose.span,
+  }
   const [size, setSize] = useState({ width: 1, height: 1 })
-  const panning = useRef(false)
-  const startPlanDrag = usePlanPointerDrag()
+  const panning = useRef<(() => void) | null>(null)
+  const startPlanDrag = usePlanPointerDrag(scopeId)
   const isEditing = draft !== null
   const pixelsPerMeter = Math.min(size.width, size.height) / camera.span
   const width = size.width / pixelsPerMeter
@@ -119,11 +137,73 @@ export function SitePlanView({
     height,
   }
   const gridStep = pixelsPerMeter < 8 ? 5 : 1
+  const gridSpan = Math.hypot(width, height)
   const filledPoints = draft?.valid ? draft.points : boundary
   const { highlightedEdges, handles } = getViewState('2d')
   const handleRadius = 6 / pixelsPerMeter
   const color =
     draft && !draft.valid ? 'var(--editor-site-invalid)' : 'var(--editor-site-selection)'
+
+  const zoomPlan = useEffectEvent(
+    /* 将 event 的指针转换成楼层局部锚点，缩放时保持它的屏幕位置 */
+    (event: WheelEvent) => {
+      const content = contentRef.current
+      if (isEditing || panning.current || !event.deltaY || !content) return
+      const project = getPlanProjection(content)
+      if (!project) return
+
+      const [x, z] = project(event)
+      const [anchorX, anchorZ] = worldToPlan(reference, { x, z })
+      const current = navigation.getPose()
+      const delta = event.deltaY * (event.deltaMode === 0 ? 1 : 16)
+      const span = Math.min(
+        navigation.maxSpan,
+        Math.max(navigation.minSpan, current.span * Math.exp(delta * 0.002)),
+      )
+      const ratio = span / current.span
+      navigation.publish({
+        ...current,
+        center: [
+          anchorX + (current.center[0] - anchorX) * ratio,
+          anchorZ + (current.center[1] - anchorZ) * ratio,
+        ],
+        span,
+      })
+    },
+  )
+
+  /* 取消已经失去输入归属的平移，保留当前会话取景 */
+  function cancelPanWithoutRestore() {
+    const cancel = panning.current
+    panning.current = null
+    cancel?.()
+  }
+
+  const cancelExternalPan = useEffectEvent(
+    /* 外部取景生效后结束旧手势，避免其继续使用旧逆变换 */
+    () => cancelPanWithoutRestore(),
+  )
+  useLayoutEffect(
+    /* 接管平面取景的外部输入必须先释放平面平移的捕获 */
+    () =>
+      navigation.subscribe(
+        /* 本地平移也会更新取景，但继续沿用当前捕获 */
+        (fromPeer) => {
+          if (fromPeer) cancelExternalPan()
+        },
+      ),
+    [navigation],
+  )
+
+  const resizePlan = useEffectEvent(
+    /* rect 是视口新尺寸，隐藏或改变投影前释放仍使用旧逆变换的捕获 */
+    (rect: DOMRectReadOnly | undefined) => {
+      if (!rect || (rect.width === size.width && rect.height === size.height)) return
+      cancelPanWithoutRestore()
+      if (draft?.view === '2d') resetBoundaryInteraction()
+      if (rect.width && rect.height) setSize({ width: rect.width, height: rect.height })
+    },
+  )
 
   useEffect(
     /* 跟踪视口的实际尺寸，隐藏时保留上一次有效尺寸 */
@@ -131,13 +211,8 @@ export function SitePlanView({
       const viewport = svgRef.current?.parentElement
       if (!viewport) return
       const observer = new ResizeObserver(
-        /* 按 entry 的可见尺寸重新计算米制范围 */
-        ([entry]) => {
-          const rect = entry?.contentRect
-          if (rect?.width && rect.height) {
-            setSize({ width: rect.width, height: rect.height })
-          }
-        },
+        /* 将 entry 的可见尺寸交给平面投影更新 */
+        ([entry]) => resizePlan(entry?.contentRect),
       )
       observer.observe(viewport)
 
@@ -150,33 +225,14 @@ export function SitePlanView({
   useEffect(
     /* 在平面视口内处理滚轮缩放，角点拖动时固定取景范围 */
     () => {
-      const svg = svgRef.current
-      const viewport = svg?.parentElement
-      if (!svg || !viewport) return
+      const viewport = svgRef.current?.parentElement
+      if (!viewport) return
       const controller = new AbortController()
 
       /* 将 event 的指针位置作为缩放锚点 */
       function zoom(event: WheelEvent) {
         event.preventDefault()
-        if (isEditing || panning.current || !event.deltaY || !svg) return
-        const project = getPlanProjection(svg)
-        if (!project) return
-        const [x, z] = project(event)
-        const delta = event.deltaY * (event.deltaMode === 0 ? 1 : 16)
-        setCamera(
-          /* 根据 current 的比例缩放并保持锚点的屏幕位置 */
-          (current) => {
-            const span = Math.min(
-              maxSpan.current,
-              Math.max(2, current.span * Math.exp(delta * 0.002)),
-            )
-            const ratio = span / current.span
-            return {
-              center: [x + (current.center[0] - x) * ratio, z + (current.center[1] - z) * ratio],
-              span,
-            }
-          },
-        )
+        zoomPlan(event)
       }
 
       viewport.addEventListener('wheel', zoom, {
@@ -187,8 +243,15 @@ export function SitePlanView({
       /* 清理当前视口的滚轮监听 */
       return () => controller.abort()
     },
-    [isEditing],
+    [],
   )
+
+  /* 将平面朝向绕取景中心旋转 angle 弧度，并通知三维相机 */
+  function rotatePlan(angle: number) {
+    if (panning.current) return
+    const current = navigation.getPose()
+    navigation.publish({ ...current, heading: current.heading + angle })
+  }
 
   /* 用 event 的 SVG 命中同步当前悬停边，线段和手柄使用同一边序号 */
   function updateHover(event: ReactPointerEvent<SVGSVGElement>) {
@@ -203,19 +266,20 @@ export function SitePlanView({
 
   /* 用 event 的按下位置区分短点击和画布平移 */
   function startPan(event: ReactPointerEvent<SVGSVGElement>) {
-    if (isEditing) return
-    const project = getPlanProjection(event.currentTarget)
+    const content = contentRef.current
+    if (isEditing || !content) return
+    const project = getPlanProjection(content)
     if (!project) return
     const edgeIndex = getSiteEdgeIndex(event.target)
     let didPan = false
 
     /* center 达到像素阈值后才更新取景中心 */
-    function moveCenter(center: PlanPoint) {
-      const moved = Math.hypot(center[0] - camera.center[0], center[1] - camera.center[1])
+    function moveCenter([x, z]: PlanPoint) {
+      const moved = Math.hypot(x - camera.center[0], z - camera.center[1])
       if (!didPan && moved * pixelsPerMeter <= 4) return
       if (!didPan) clearHover()
       didPan = true
-      setCamera({ ...camera, center })
+      navigation.publish({ ...pose, center: worldToPlan(reference, { x, z }) })
     }
 
     const accepted = startPlanDrag(event, event.currentTarget, {
@@ -227,17 +291,18 @@ export function SitePlanView({
           return [-x, -z]
         },
       onStart:
-        /* 平移期间暂停滚轮，保持抓取位置稳定 */
-        () => {
-          panning.current = true
+        /* 保存取消回调，让其他输入接管时可以释放当前捕获 */
+        (cancel) => {
+          panning.current = cancel
         },
       onMove: moveCenter,
       onEnd:
         /* 释放位置 center 用于结束平移，短点击则选择按下的边 */
         (center) => {
-          panning.current = false
+          const canRestore = panning.current !== null
+          panning.current = null
           if (!center) {
-            if (didPan) setCamera(camera)
+            if (didPan && canRestore) navigation.publish(pose)
             return
           }
           moveCenter(center)
@@ -253,9 +318,9 @@ export function SitePlanView({
     { point, kind, index }: BoundaryHandle,
   ) {
     event.stopPropagation()
-    const svg = svgRef.current
-    if (!svg) return
-    const projectPointer = getPlanProjection(svg)
+    const content = contentRef.current
+    if (!content) return
+    const projectPointer = getPlanProjection(content)
     if (!projectPointer) return
 
     const accepted = startPlanDrag(event, event.currentTarget, {
@@ -263,8 +328,11 @@ export function SitePlanView({
       minMovePixels: kind === 'midpoint' ? SITE_MIDPOINT_DRAG_PIXELS : undefined,
       projectPointer,
       onStart:
-        /* 由二维视口开始当前手柄对应的手势 */
-        () => (kind === 'midpoint' ? startMidpoint('2d', index) : startCorner('2d', index)),
+        /* 在二维开始手柄拖动，cancel 释放该视口的指针捕获 */
+        (cancel) =>
+          kind === 'midpoint'
+            ? startMidpoint('2d', index, cancel)
+            : startCorner('2d', index, cancel),
       onMove: updateCorner,
       onEnd: finishDrag,
     })
@@ -293,122 +361,134 @@ export function SitePlanView({
             />
           </pattern>
         </defs>
-        <rect x={frame.x} y={frame.z} width={width} height={height} fill={`url(#${gridId})`} />
-        {filledPoints && (
-          <polygon
-            points={polygonPoints(filledPoints)}
-            className="fill-primary/10 stroke-muted-foreground"
-            strokeDasharray="6 4"
-            strokeWidth={1.5}
-            vectorEffect="non-scaling-stroke"
+        <g
+          ref={contentRef}
+          transform={`rotate(${(camera.heading * 180) / Math.PI} ${focusX} ${focusZ})`}
+        >
+          {/* 网格覆盖旋转后的可见范围，并跟随场地坐标轴 */}
+          <rect
+            x={focusX - gridSpan / 2}
+            y={focusZ - gridSpan / 2}
+            width={gridSpan}
+            height={gridSpan}
+            fill={`url(#${gridId})`}
           />
-        )}
-        {draft && !draft.valid && (
-          <polygon
-            points={polygonPoints(draft.points)}
-            className="fill-none"
-            stroke="var(--editor-site-invalid)"
-            strokeWidth={2}
-            vectorEffect="non-scaling-stroke"
-          />
-        )}
-        {/* 二维悬停、选中和拖动中分割边的高亮描边 */}
-        {edges.map(
-          /* 从共享视图状态读取 index 对应的高亮 */
-          ({ index, start, end }) =>
-            highlightedEdges.includes(index) && (
+          {filledPoints && (
+            <polygon
+              points={polygonPoints(filledPoints)}
+              className="fill-primary/10 stroke-muted-foreground"
+              strokeDasharray="6 4"
+              strokeWidth={1.5}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {draft && !draft.valid && (
+            <polygon
+              points={polygonPoints(draft.points)}
+              className="fill-none"
+              stroke="var(--editor-site-invalid)"
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {/* 二维悬停、选中和拖动中分割边的高亮描边 */}
+          {edges.map(
+            /* 从共享视图状态读取 index 对应的高亮 */
+            ({ index, start, end }) =>
+              highlightedEdges.includes(index) && (
+                <line
+                  key={index}
+                  x1={start[0]}
+                  y1={start[1]}
+                  x2={end[0]}
+                  y2={end[1]}
+                  stroke={color}
+                  strokeWidth={3}
+                  vectorEffect="non-scaling-stroke"
+                  pointerEvents="none"
+                />
+              ),
+          )}
+          {/* SVG 线段负责选边命中，透明笔触提供固定像素容差 */}
+          {edges.map(
+            /* 保留 index，交给平面图的短点击处理 */
+            ({ index, start, end }) => (
               <line
                 key={index}
+                data-site-edge={index}
                 x1={start[0]}
                 y1={start[1]}
                 x2={end[0]}
                 y2={end[1]}
-                stroke={color}
-                strokeWidth={3}
+                className="cursor-pointer stroke-transparent"
+                strokeWidth={12}
                 vectorEffect="non-scaling-stroke"
-                pointerEvents="none"
+                pointerEvents={draft ? 'none' : 'stroke'}
               />
             ),
-        )}
-        {/* SVG 线段负责选边命中，透明笔触提供固定像素容差 */}
-        {edges.map(
-          /* 保留 index，交给平面图的短点击处理 */
-          ({ index, start, end }) => (
-            <line
-              key={index}
-              data-site-edge={index}
-              x1={start[0]}
-              y1={start[1]}
-              x2={end[0]}
-              y2={end[1]}
-              className="cursor-pointer stroke-transparent"
-              strokeWidth={12}
-              vectorEffect="non-scaling-stroke"
-              pointerEvents={draft ? 'none' : 'stroke'}
-            />
-          ),
-        )}
-        {/* 圆点区分端点和加点，独立的 SVG 命中区域负责拖动 */}
-        {handles.map(
-          /* 以手柄 kind 和 index 保持插点前后的捕获对象 */
-          (handle) => {
-            const { kind, index, edgeIndex, point } = handle
-            const disabled = draft !== null && draft.view !== '2d'
-            const isAddHandle = kind === 'midpoint' && !draft
-            const radius = isAddHandle ? handleRadius * 0.8 : handleRadius
-            const arm = radius / 2
-            const label =
-              kind === 'midpoint'
-                ? `拖动场地边 ${edgeIndex + 1} 的中点添加角点`
-                : `拖动场地角点 ${index + 1}`
-            return (
-              <g key={`${kind}-${index}`}>
-                <circle
-                  cx={point[0]}
-                  cy={point[1]}
-                  r={radius * 1.65}
-                  fill={color}
-                  fillOpacity={0.18}
-                  pointerEvents="none"
-                />
-                <circle
-                  cx={point[0]}
-                  cy={point[1]}
-                  r={radius}
-                  fill={isAddHandle ? 'var(--background)' : color}
-                  stroke={isAddHandle ? color : 'var(--background)'}
-                  strokeWidth={2}
-                  vectorEffect="non-scaling-stroke"
-                  pointerEvents="none"
-                />
-                {isAddHandle && (
-                  <path
-                    d={`M ${point[0] - arm} ${point[1]} h ${2 * arm} M ${point[0]} ${point[1] - arm} v ${2 * arm}`}
-                    stroke={color}
-                    strokeWidth={1.5}
+          )}
+          {/* 圆点区分端点和加点，独立的 SVG 命中区域负责拖动 */}
+          {handles.map(
+            /* 以手柄 kind 和 index 保持插点前后的捕获对象 */
+            (handle) => {
+              const { kind, index, edgeIndex, point } = handle
+              const disabled = draft !== null && draft.view !== '2d'
+              const isAddHandle = kind === 'midpoint' && !draft
+              const radius = isAddHandle ? handleRadius * 0.8 : handleRadius
+              const arm = radius / 2
+              const label =
+                kind === 'midpoint'
+                  ? `拖动场地边 ${edgeIndex + 1} 的中点添加角点`
+                  : `拖动场地角点 ${index + 1}`
+              return (
+                <g key={`${kind}-${index}`}>
+                  <circle
+                    cx={point[0]}
+                    cy={point[1]}
+                    r={radius * 1.65}
+                    fill={color}
+                    fillOpacity={0.18}
+                    pointerEvents="none"
+                  />
+                  <circle
+                    cx={point[0]}
+                    cy={point[1]}
+                    r={radius}
+                    fill={isAddHandle ? 'var(--background)' : color}
+                    stroke={isAddHandle ? color : 'var(--background)'}
+                    strokeWidth={2}
                     vectorEffect="non-scaling-stroke"
                     pointerEvents="none"
                   />
-                )}
-                <circle
-                  cx={point[0]}
-                  cy={point[1]}
-                  r={handleRadius * 2}
-                  className="cursor-grab fill-transparent active:cursor-grabbing"
-                  pointerEvents={disabled ? 'none' : 'all'}
-                  data-site-edge={edgeIndex}
-                  aria-label={label}
-                  onPointerDown={
-                    /* 将 event 交给当前 handle 的捕获手势 */
-                    (event) => startPointDrag(event, handle)
-                  }
-                >
-                  <title>{label}</title>
-                </circle>
-              </g>
-            )
-          },
-        )}
+                  {isAddHandle && (
+                    <path
+                      d={`M ${point[0] - arm} ${point[1]} h ${2 * arm} M ${point[0]} ${point[1] - arm} v ${2 * arm}`}
+                      stroke={color}
+                      strokeWidth={1.5}
+                      vectorEffect="non-scaling-stroke"
+                      pointerEvents="none"
+                    />
+                  )}
+                  <circle
+                    cx={point[0]}
+                    cy={point[1]}
+                    r={handleRadius * 2}
+                    className="cursor-grab fill-transparent active:cursor-grabbing"
+                    pointerEvents={disabled ? 'none' : 'all'}
+                    data-site-edge={edgeIndex}
+                    aria-label={label}
+                    onPointerDown={
+                      /* 将 event 交给当前 handle 的捕获手势 */
+                      (event) => startPointDrag(event, handle)
+                    }
+                  >
+                    <title>{label}</title>
+                  </circle>
+                </g>
+              )
+            },
+          )}
+        </g>
       </svg>
       {edges.map(
         /* 在 center 显示对应边的长度 */
@@ -417,7 +497,7 @@ export function SitePlanView({
             <span
               key={`edge-${index}`}
               className="pointer-events-none absolute -mt-5 -translate-x-1/2 -translate-y-1/2 rounded bg-background px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-foreground shadow-sm select-none"
-              style={getOverlayPosition(center, frame)}
+              style={getOverlayPosition(center, frame, camera)}
             >
               {length.toFixed(2)} m
             </span>

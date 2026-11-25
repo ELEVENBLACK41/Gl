@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 import {
   PlanDragHandle,
@@ -88,8 +88,11 @@ export function SiteBoundaryEditor({
                   (hovered) => setEdgeHover('3d', edgeIndex, hovered)
             }
             onStart={
-              /* 由三维视口开始当前手柄对应的手势 */
-              () => (kind === 'midpoint' ? startMidpoint('3d', index) : startCorner('3d', index))
+              /* 在三维开始手柄拖动，cancel 释放该视口的指针捕获 */
+              (cancel) =>
+                kind === 'midpoint'
+                  ? startMidpoint('3d', index, cancel)
+                  : startCorner('3d', index, cancel)
             }
             onMove={updateCorner}
             onEnd={finishDrag}

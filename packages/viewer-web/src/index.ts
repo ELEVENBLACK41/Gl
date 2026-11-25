@@ -1,9 +1,10 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 export { PlanDragHandle } from './canvas/plan-drag-handle'
 export { PlanEdgeOverlay } from './canvas/plan-edge-overlay'
 export { PlanOverlay } from './canvas/plan-overlay'
-export { type PlanPoint, type PlanReference } from './canvas/plan-reference'
+export { type PlanPoint, type PlanReference, planToWorld, worldToPlan } from './canvas/plan-reference'
+export { type PlanNavigation, type PlanNavigationPose } from './canvas/use-orbit-navigation'
 export { Viewer } from './canvas/viewer'
 export { usePlanPointerDrag } from './interaction/use-plan-pointer-drag'
 export { PlacementAlignmentGuides } from './renderers/placement-alignment-guides'

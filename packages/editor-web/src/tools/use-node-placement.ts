@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 // 摆放协调器
 
 import {
@@ -152,7 +152,7 @@ export function useNodePlacement(
       function handleKeyDown(event: KeyboardEvent) {
         if (event.key === 'Escape') {
           event.preventDefault()
-          store.setState({ draft: null })
+          cancelPlacement()
           pendingTap = null
           return
         }
@@ -210,6 +210,11 @@ export function useNodePlacement(
         error: null,
       },
     })
+  }
+
+  /* 清除新建或移动草稿及其反馈，保留会话的吸附设置 */
+  function cancelPlacement() {
+    if (store.getState().draft) store.setState({ draft: null })
   }
 
   /* 用 snapping 解析本次 point 后校验候选，移动时排除 draft 的原节点 */
@@ -296,6 +301,7 @@ export function useNodePlacement(
     feedback,
     snapping: snapping && { ...snapping, cycleSnappingMode, cycleGridStep },
     startPlacement,
+    cancelPlacement,
     updatePoint,
     confirmPlacement,
   }

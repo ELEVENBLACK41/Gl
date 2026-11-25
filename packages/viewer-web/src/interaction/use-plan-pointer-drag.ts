@@ -1,6 +1,6 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import type { PlanPoint } from '../canvas/plan-reference'
 
 type PointerPosition = Pick<PointerEvent, 'clientX' | 'clientY'>
@@ -10,29 +10,29 @@ interface PlanPointerDragOptions {
   point: PlanPoint
   minMovePixels?: number
   projectPointer: (event: PointerPosition) => PlanPoint | null
-  onStart?: () => boolean | void
+  onStart?: (cancel: () => void) => boolean | void
   onMove: (point: PlanPoint) => void
   onEnd: (point: PlanPoint | null) => void
   pauseControls?: () => (() => void) | undefined
 }
 
-/* 为一个视口复用指针捕获、抓取偏移和取消流程 */
-export function usePlanPointerDrag() {
+/* 为视口复用指针捕获与取消，scopeId 改变时释放上一编辑范围的捕获 */
+export function usePlanPointerDrag(scopeId?: string | null) {
   const cancelDrag = useRef<(() => void) | null>(null)
 
-  useEffect(
-    /* 卸载时取消当前手势并释放指针 */
+  useLayoutEffect(
+    /* 卸载或离开当前范围时取消手势并释放指针 */
     () => {
       /* 清理尚未结束的拖动 */
       return () => cancelDrag.current?.()
     },
-    [],
+    [scopeId],
   )
 
   /*
    * 在 handle 捕获 event 对应的指针，point 是拖动起点，projectPointer 提供平面坐标
    * minMovePixels 区分短按与拖动，达到后持续更新候选直到释放
-   * onStart 可拒绝本次手势，onMove 和 onEnd 接收预览及释放坐标
+   * onStart 可拒绝本次手势或保存取消回调，onMove 和 onEnd 接收预览及释放坐标
    * pauseControls 可暂停当前视口的导航并返回恢复方法
    */
   function startPlanDrag(
@@ -50,16 +50,14 @@ export function usePlanPointerDrag() {
   ) {
     if (event.button !== 0 || !event.isPrimary || cancelDrag.current) return false
     const start = projectPointer(event)
-    if (!start || onStart?.() === false) return false
+    if (!start) return false
     const [startX, startZ] = start
 
     const pointerId = event.pointerId
     const startClientX = event.clientX
     const startClientY = event.clientY
     let movedEnough = minMovePixels === 0
-    handle.setPointerCapture(pointerId)
-
-    const resumeControls = pauseControls?.()
+    let resumeControls: (() => void) | undefined
     const listeners = new AbortController()
     const { signal } = listeners
 
@@ -101,6 +99,7 @@ export function usePlanPointerDrag() {
 
     /* 取消手势，通知编辑层清除草稿 */
     function cancel() {
+      if (cancelDrag.current !== cancel) return
       release()
       onEnd(null)
     }
@@ -117,6 +116,9 @@ export function usePlanPointerDrag() {
       cancel()
     }
 
+    if (onStart?.(cancel) === false) return false
+    handle.setPointerCapture(pointerId)
+    resumeControls = pauseControls?.()
     cancelDrag.current = cancel
     handle.addEventListener('pointermove', move, { signal })
     handle.addEventListener('pointerup', finish, { signal })

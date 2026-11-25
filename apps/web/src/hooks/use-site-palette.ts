@@ -1,10 +1,11 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
 import { useEffect, useState } from 'react'
 
 interface SitePalette {
+  groundColor: string
   fillColor: string
   edgeColor: string
   selectionColor: string
@@ -27,6 +28,7 @@ export function useSitePalette() {
       function updatePalette() {
         const styles = getComputedStyle(root)
         setPalette({
+          groundColor: styles.getPropertyValue('--editor-ground').trim(),
           fillColor: styles.getPropertyValue('--editor-site-fill').trim(),
           edgeColor: styles.getPropertyValue('--editor-site-edge').trim(),
           selectionColor: styles.getPropertyValue('--editor-site-selection').trim(),
