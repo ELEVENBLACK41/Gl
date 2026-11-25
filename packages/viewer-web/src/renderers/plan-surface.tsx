@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 // 此文件为拖动场地角点的编辑工具，提供轮廓预览、边长标注和合法性校验
 import { useMemo } from 'react'
 import { Shape, Vector2 } from 'three'
@@ -51,7 +51,7 @@ export function PlanSurface({ points, reference, fillColor, edgeColor }: PlanSur
         <bufferGeometry>
           <bufferAttribute attach="attributes-position" args={[positions, 3]} />
         </bufferGeometry>
-        <lineBasicMaterial color={edgeColor} />
+        <lineBasicMaterial color={edgeColor} depthWrite={false} />
       </lineLoop>
     </group>
   )

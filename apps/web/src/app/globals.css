@@ -12,7 +12,10 @@
   --editor-site-edge: #587064;
   --editor-site-selection: #03ce9f;
   --editor-site-invalid: #ad423e;
+  /* 选中轮廓被遮挡时使用独立色相 */
+  --editor-node-selection-hidden: #63dcec;
   /* 构建的hover颜色 */
+  --editor-node-hover-hidden: #719d2a;
   --editor-node-hover: #e0ff6f;
   /* 构建的点击颜色 */
   --editor-node-selection: #ffb937;
@@ -28,6 +31,8 @@
   --editor-site-edge: #8baa9b;
   --editor-site-selection: #81d2ba;
   --editor-site-invalid: #f08982;
+  --editor-node-selection-hidden: #ffb45e;
+  --editor-node-hover-hidden: #4679a8;
   --editor-node-hover: #7bb8fa;
   --editor-node-selection: #bcdcff;
   --editor-alignment-line: #a2aaff;

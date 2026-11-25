@@ -277,6 +277,8 @@ function EditableSite({
     hoveredNodeId,
     selectedNodeId: selectionEnabled ? selectedNodeId : null,
     hoverColor: palette?.nodeHoverColor,
+    hiddenHoverColor: palette?.hiddenHoverColor,
+    hiddenSelectionColor: palette?.hiddenSelectionColor,
     selectionColor: palette?.nodeSelectionColor,
     onHover: selectionEnabled ? hoverFromScene : undefined,
     onSelect: selectionEnabled ? selectLevelNode : undefined,

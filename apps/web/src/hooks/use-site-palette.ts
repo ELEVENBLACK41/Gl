@@ -11,6 +11,8 @@ interface SitePalette {
   edgeColor: string
   selectionColor: string
   invalidColor: string
+  hiddenHoverColor: string
+  hiddenSelectionColor: string
   nodeHoverColor: string
   nodeSelectionColor: string
   alignmentLineColor: string
@@ -35,6 +37,11 @@ export function useSitePalette() {
           edgeColor: styles.getPropertyValue('--editor-site-edge').trim(),
           selectionColor: styles.getPropertyValue('--editor-site-selection').trim(),
           invalidColor: styles.getPropertyValue('--editor-site-invalid').trim(),
+          hiddenHoverColor: styles.getPropertyValue('--editor-node-hover-hidden').trim(),
+          /* 旧主题缺少遮挡色时，沿用主题里的场地选中色以区分前后轮廓 */
+          hiddenSelectionColor:
+            styles.getPropertyValue('--editor-node-selection-hidden').trim() ||
+            styles.getPropertyValue('--editor-site-selection').trim(),
           nodeHoverColor: styles.getPropertyValue('--editor-node-hover').trim(),
           nodeSelectionColor: styles.getPropertyValue('--editor-node-selection').trim(),
           alignmentLineColor: styles.getPropertyValue('--editor-alignment-line').trim(),

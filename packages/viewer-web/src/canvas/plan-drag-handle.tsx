@@ -121,7 +121,7 @@ export function PlanDragHandle({
       {/* 三维场地角点的可见手柄 */}
       <mesh ref={marker} scale={0.1}>
         <sphereGeometry args={[1, 16, 12]} />
-        <meshBasicMaterial color={color} />
+        <meshBasicMaterial color={color} depthWrite={false} />
       </mesh>
       {/* 独立的角点拾取区域，留出比显示手柄更宽的命中范围 */}
       <mesh

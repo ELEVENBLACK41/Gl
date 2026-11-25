@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 import { type ThreeEvent, useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
@@ -73,7 +73,7 @@ export function PlanEdgeOverlay({
       {highlightColor && (
         <mesh ref={stroke} scale={[length, 0.005, 0.05]}>
           <boxGeometry />
-          <meshBasicMaterial color={highlightColor} />
+          <meshBasicMaterial color={highlightColor} depthWrite={false} />
         </mesh>
       )}
       {/* 沿整条边布置透明的命中区域 */}
