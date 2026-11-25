@@ -1,7 +1,7 @@
 /* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 import type { FloorAlignmentGuide } from '@gl/core'
-import type { PlanNodeRenderer } from '@gl/viewer-web'
+import { PlanNodeGeometry, type PlanNodeRenderer } from '@gl/viewer-web'
 import { useStore } from 'zustand'
 import type { PlacementPreviewSource } from './use-node-placement'
 
@@ -78,8 +78,8 @@ export function PlanNodePlacementPreview({
   if (!draft?.placement) return null
 
   const { candidate, result } = draft.placement
-  const Renderer = renderers.get(candidate.type)
-  if (!Renderer) return null
+  const renderer = renderers.get(candidate.type)
+  if (!renderer) return null
 
   const valid = result.status === 'clear' && !draft.error
   return (
@@ -90,7 +90,7 @@ export function PlanNodePlacementPreview({
         strokeWidth={2}
       >
         {/* 复用正式平面轮廓绘制当前候选，整层辅助图形退出拾取 */}
-        <Renderer node={candidate} />
+        <PlanNodeGeometry node={candidate} renderer={renderer} />
       </g>
       {'alignment' in result &&
         result.alignment?.guides.map(

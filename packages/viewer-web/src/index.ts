@@ -3,12 +3,21 @@
 export { PlanDragHandle } from './canvas/plan-drag-handle'
 export { PlanEdgeOverlay } from './canvas/plan-edge-overlay'
 export { PlanOverlay } from './canvas/plan-overlay'
-export { type PlanPoint, type PlanReference, planToWorld, worldToPlan } from './canvas/plan-reference'
+export {
+  type PlanPoint,
+  type PlanReference,
+  planToWorld,
+  worldToPlan,
+} from './canvas/plan-reference'
 export { type PlanNavigation, type PlanNavigationPose } from './canvas/use-orbit-navigation'
 export { Viewer } from './canvas/viewer'
 export { usePlanPointerDrag } from './interaction/use-plan-pointer-drag'
 export { PlacementAlignmentGuides } from './renderers/placement-alignment-guides'
 export { PlacementVolumeFeedback } from './renderers/placement-volume-feedback'
-export { type PlanNodeRenderer, PlanSceneRenderer } from './renderers/plan-scene-renderer'
+export {
+  PlanNodeGeometry,
+  type PlanNodeRenderer,
+  PlanSceneRenderer,
+} from './renderers/plan-scene-renderer'
 export { PlanSurface } from './renderers/plan-surface'
 export { type SceneNodeRenderer, SceneRenderer } from './renderers/scene-renderer'

@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 import type { z } from "zod";
 import type { BaseNode, SceneDocument } from "../schema/index.js";
@@ -12,6 +12,21 @@ export interface FloorPlacementVolume {
   /* 当长方体本身就是实际形状的近似时标记 */
   readonly approximate?: boolean;
 }
+
+/* 楼层局部 XZ 米制顶点，轮廓以点序闭合，首点只记录一次 */
+export type FloorPlanPoint = readonly [x: number, z: number];
+export type FloorPlanRing = readonly FloorPlanPoint[];
+
+/* outer 与每个 holes 环各有至少三个顶点，内孔归属于当前外环 */
+export interface FloorPlanPolygon {
+  readonly outer: FloorPlanRing;
+  readonly holes?: readonly FloorPlanRing[];
+}
+
+/* 由 node 派生零个或多个平面多边形，供俯视、测量和出图复用 */
+export type FloorPlanGeometryBuilder = (
+  node: Readonly<BaseNode>,
+) => readonly FloorPlanPolygon[];
 
 /* 纯数据节点定义；N 由领域节点类型指定，不包含渲染和编辑界面依赖 */
 export interface NodeDefinition<N extends BaseNode = BaseNode> {

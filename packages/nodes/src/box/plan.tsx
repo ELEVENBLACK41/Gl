@@ -3,31 +3,30 @@
  * Box 单独构建得2D俯视效果  
  * 
  */
-import type { BaseNode } from '@gl/core/schema'
-import { memo } from 'react'
+import type { FloorPlanGeometryBuilder, FloorPlanRing } from '@gl/core'
 import { BoxNodeSchema } from './schema.js'
 
-export const BoxPlanRenderer = memo(
-  /* 用 node 的局部底面中心、尺寸与朝向绘制真实俯视轮廓 */
-  function BoxPlanRenderer({ node }: { node: Readonly<BaseNode> }) {
-    const {
-      position: [x, , z],
-      size: [width, , depth],
-      rotation,
-      color,
-    } = BoxNodeSchema.parse(node)
+/* 由 node 的底面中心、宽深与绕 Y 朝向生成楼层局部的四个角点 */
+export const buildBoxPlanGeometry: FloorPlanGeometryBuilder = (node) => {
+  const {
+    position: [x, , z],
+    size: [width, , depth],
+    rotation,
+  } = BoxNodeSchema.parse(node)
+  const halfWidth = width / 2
+  const halfDepth = depth / 2
+  const corners: FloorPlanRing = [
+    [-halfWidth, -halfDepth],
+    [halfWidth, -halfDepth],
+    [halfWidth, halfDepth],
+    [-halfWidth, halfDepth],
+  ]
+  const cos = Math.cos(rotation)
+  const sin = Math.sin(rotation)
 
-    return (
-      <rect
-        x={x - width / 2}
-        y={z - depth / 2}
-        width={width}
-        height={depth}
-        transform={`rotate(${(-rotation * 180) / Math.PI} ${x} ${z})`}
-        fill={color}
-        fillOpacity={0.25}
-        vectorEffect="non-scaling-stroke"
-      />
-    )
-  },
-)
+  const outer = corners.map(
+    /* 将底面偏移 dx、dz 按三维绕 Y 的同一方向转到楼层 XZ */
+    ([dx, dz]) => [x + dx * cos + dz * sin, z - dx * sin + dz * cos] as const,
+  )
+  return [{ outer }]
+}
