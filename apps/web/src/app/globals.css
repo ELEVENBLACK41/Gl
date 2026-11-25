@@ -6,6 +6,7 @@
 @source "../../../../packages/viewer-web/src";
 
 :root {
+  --editor-placement-grid: #fff8e9;
   --editor-ground: #e7ece8;
   --editor-site-fill: #afc1b3;
   --editor-site-edge: #587064;
@@ -22,6 +23,7 @@
 }
 
 .dark {
+  --editor-placement-grid: #f1eee6;
   --editor-site-fill: #38453e;
   --editor-site-edge: #8baa9b;
   --editor-site-selection: #81d2ba;

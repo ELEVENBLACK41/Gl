@@ -187,7 +187,9 @@ export function SitePlanView({
     width,
     height,
   }
-  const gridStep = pixelsPerMeter < 8 ? 5 : 1
+  const floorTransform = `translate(${reference.origin[0]} ${reference.origin[2]}) rotate(${(-reference.rotation * 180) / Math.PI})`
+  /* 每格保持约 24 至 48 像素，相邻档位共用原点并按两倍格距合并 */
+  const gridStep = 2 ** Math.ceil(Math.log2(24 / pixelsPerMeter))
   const gridSpan = Math.hypot(width, height)
   const filledPoints = draft?.valid ? draft.points : boundary
   const { highlightedEdges, handles } = getViewState('2d')
@@ -471,7 +473,13 @@ export function SitePlanView({
         onPointerCancel={clearHover}
       >
         <defs>
-          <pattern id={gridId} width={gridStep} height={gridStep} patternUnits="userSpaceOnUse">
+          <pattern
+            id={gridId}
+            width={gridStep}
+            height={gridStep}
+            patternUnits="userSpaceOnUse"
+            patternTransform={floorTransform}
+          >
             <path
               d={`M ${gridStep} 0 H 0 V ${gridStep}`}
               className="fill-none stroke-border"
@@ -483,12 +491,13 @@ export function SitePlanView({
           ref={contentRef}
           transform={`rotate(${(camera.heading * 180) / Math.PI} ${focusX} ${focusZ})`}
         >
-          {/* 网格覆盖旋转后的可见范围，并跟随场地坐标轴 */}
+          {/* 网格覆盖旋转后的可见范围，并对齐当前楼层的吸附坐标轴 */}
           <rect
             x={focusX - gridSpan / 2}
             y={focusZ - gridSpan / 2}
             width={gridSpan}
             height={gridSpan}
+            pointerEvents="none"
             fill={`url(#${gridId})`}
           />
           {filledPoints && (
@@ -548,7 +557,7 @@ export function SitePlanView({
           {/* 将活动楼层的局部构件坐标放到场地平面，保持与三维参考一致 */}
           {renderFloor && (
             <g
-              transform={`translate(${reference.origin[0]} ${reference.origin[2]}) rotate(${(-reference.rotation * 180) / Math.PI})`}
+              transform={floorTransform}
             >
               {renderFloor({ pixelsPerMeter, heading: camera.heading - reference.rotation })}
             </g>

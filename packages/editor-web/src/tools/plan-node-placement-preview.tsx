@@ -72,26 +72,27 @@ export function PlanNodePlacementPreview({
 }) {
   const draft = useStore(
     source,
-    /* 只让预览层订阅连续落点，正式轮廓保留自己的渲染生命周期 */
-    ({ draft }) => draft,
+    /* 平面预览只订阅构件草稿 */
+    (state) => state.draft,
   )
   if (!draft?.placement) return null
 
   const { candidate, result } = draft.placement
   const renderer = renderers.get(candidate.type)
-  if (!renderer) return null
 
   const valid = result.status === 'clear' && !draft.error
   return (
     <g pointerEvents="none" className="[&_*]:pointer-events-none">
-      <g
-        data-plan-placement-preview={valid ? 'valid' : 'invalid'}
-        stroke={valid ? 'var(--editor-site-selection)' : 'var(--editor-site-invalid)'}
-        strokeWidth={2}
-      >
-        {/* 复用正式平面轮廓绘制当前候选，整层辅助图形退出拾取 */}
-        <PlanNodeGeometry node={candidate} renderer={renderer} />
-      </g>
+      {renderer && (
+        <g
+          data-plan-placement-preview={valid ? 'valid' : 'invalid'}
+          stroke={valid ? 'var(--editor-site-selection)' : 'var(--editor-site-invalid)'}
+          strokeWidth={2}
+        >
+          {/* 复用正式平面轮廓绘制当前候选，整层辅助图形退出拾取 */}
+          <PlanNodeGeometry node={candidate} renderer={renderer} />
+        </g>
+      )}
       {'alignment' in result &&
         result.alignment?.guides.map(
           /* 侧视图与平面图按同一轴标识和端点显示距离 */

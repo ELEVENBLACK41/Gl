@@ -13,6 +13,7 @@ export { type PlanNavigation, type PlanNavigationPose } from './canvas/use-orbit
 export { Viewer } from './canvas/viewer'
 export { usePlanPointerDrag } from './interaction/use-plan-pointer-drag'
 export { PlacementAlignmentGuides } from './renderers/placement-alignment-guides'
+export { PlacementGrid } from './renderers/placement-grid'
 export { PlacementVolumeFeedback } from './renderers/placement-volume-feedback'
 export {
   PlanNodeGeometry,

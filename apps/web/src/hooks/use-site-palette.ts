@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react'
 
 interface SitePalette {
+  gridColor: string
   groundColor: string
   fillColor: string
   edgeColor: string
@@ -28,6 +29,7 @@ export function useSitePalette() {
       function updatePalette() {
         const styles = getComputedStyle(root)
         setPalette({
+          gridColor: styles.getPropertyValue('--editor-placement-grid').trim(),
           groundColor: styles.getPropertyValue('--editor-ground').trim(),
           fillColor: styles.getPropertyValue('--editor-site-fill').trim(),
           edgeColor: styles.getPropertyValue('--editor-site-edge').trim(),

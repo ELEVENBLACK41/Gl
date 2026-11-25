@@ -10,14 +10,11 @@ import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
 import { type PlanNavigation, useOrbitNavigation } from './use-orbit-navigation'
 
-const gridSize = 20
-
 interface ViewerProps {
   referenceOrigin: [number, number, number]
   referenceRotation: number
   cameraOffset?: [number, number, number]
   groundColor?: string
-  gridStep?: number
   navigation?: PlanNavigation
   navigationBlocked?: boolean
   scopeId?: string | null
@@ -103,9 +100,8 @@ function ReferenceOrbitControls({
 }
 
 /*
- * 以 referenceOrigin 和 referenceRotation 定位网格，cameraOffset 指定初始相机相对参考点的偏移
+ * 以 referenceOrigin 和 referenceRotation 定位观察基准，cameraOffset 指定初始相机相对参考点的偏移
  * groundColor 控制场景基准面颜色，children 由宿主提供场景内容
- * gridStep 指定楼层参考面上的可见网格间距
  * navigation 可接入取景同步，navigationBlocked 在手柄使用投影时暂停导航
  * scopeId 与 layoutRevision 标识拾取范围，变化时结束旧输入
  * onPointerMissed 由宿主处理未命中场景对象的点击
@@ -116,7 +112,6 @@ export function Viewer({
   referenceRotation,
   cameraOffset,
   groundColor,
-  gridStep = 1,
   navigation,
   navigationBlocked,
   scopeId,
@@ -206,12 +201,6 @@ export function Viewer({
           <meshBasicMaterial color={groundColor} />
         </mesh>
       )}
-      {/* 按当前楼层参考和步长绘制可见网格 */}
-      <gridHelper
-        position={groundColor ? [x, y + 0.006, z] : referenceOrigin}
-        rotation={[0, referenceRotation, 0]}
-        args={[gridSize, gridSize / gridStep, '#9aaab8', '#cdd6de']}
-      />
       {children}
 
       {/* 将三维观察基准随楼层参考面平移 */}

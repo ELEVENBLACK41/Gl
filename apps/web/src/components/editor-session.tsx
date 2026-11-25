@@ -373,7 +373,6 @@ function EditableSite({
                 referenceRotation={referenceRotation}
                 cameraOffset={[0, 20, 14]}
                 groundColor={belowSite ? undefined : palette?.groundColor}
-                gridStep={placement.snapping?.mode === 'grid' ? placement.snapping.step : undefined}
                 navigation={navigation.scene}
                 navigationBlocked={drag.draft !== null}
                 scopeId={activeLevelId}
@@ -450,6 +449,7 @@ function EditableSite({
                   source={placement.preview}
                   reference={{ origin: referenceOrigin, rotation: referenceRotation }}
                   renderers={sceneRenderers}
+                  gridColor={palette?.gridColor}
                   feedbackColors={
                     palette
                       ? { valid: palette.selectionColor, invalid: palette.invalidColor }
