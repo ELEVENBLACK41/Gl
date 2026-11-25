@@ -1,22 +1,31 @@
 /* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 
-import { PlacementVolumeFeedback, type SceneNodeRenderer } from '@gl/viewer-web'
+import {
+  type PlanReference,
+  PlacementAlignmentGuides,
+  PlacementVolumeFeedback,
+  type SceneNodeRenderer,
+} from '@gl/viewer-web'
 import { useMemo } from 'react'
 import { useStore } from 'zustand'
 import type { PlacementPreviewSource } from './use-node-placement'
 
 /*
  * 从 source 读取候选，通过 renderers 取得构件预览，在同一楼层显示模型与占用体
- * feedbackColors 由宿主提供，分别表示合法和阻止状态
+ * reference 提供楼层参考，feedbackColors 与 alignmentColors 由宿主提供
  */
 export function NodePlacementPreview({
   source,
   renderers,
+  reference,
   feedbackColors,
+  alignmentColors,
 }: {
   source: PlacementPreviewSource
   renderers: ReadonlyMap<string, SceneNodeRenderer>
+  reference: PlanReference
   feedbackColors?: { valid: string; invalid: string }
+  alignmentColors?: { line: string; marker: string }
 }) {
   const draft = useStore(
     source,
@@ -50,11 +59,21 @@ export function NodePlacementPreview({
 
   return (
     <>
-      {/* 构件本体的预览模型从初始位置平移到候选位置 */}
-      <group position={[x - startX, 0, z - startZ]}>{preview}</group>
-      {/* 占用体已经位于候选的楼层局部位置，直接交给公共反馈组件 */}
-      {'volume' in result && color && (
-        <PlacementVolumeFeedback volume={result.volume} color={color} />
+      <group position={reference.origin} rotation={[0, reference.rotation, 0]}>
+        {/* 构件本体的预览模型从初始位置平移到候选位置 */}
+        <group position={[x - startX, 0, z - startZ]}>{preview}</group>
+        {/* 占用体已经位于候选的楼层局部位置，直接交给公共反馈组件 */}
+        {'volume' in result && color && (
+          <PlacementVolumeFeedback volume={result.volume} color={color} />
+        )}
+      </group>
+      {/* 对齐线与标注使用同一楼层参考投到世界坐标 */}
+      {'alignment' in result && result.alignment && alignmentColors && (
+        <PlacementAlignmentGuides
+          guides={result.alignment.guides}
+          reference={reference}
+          colors={alignmentColors}
+        />
       )}
     </>
   )

@@ -2,6 +2,7 @@
 // 摆放协调器
 
 import {
+  type FloorAlignmentMode,
   type FloorPlacementResult,
   type NodeDefinition,
   type NodeRegistry,
@@ -20,13 +21,20 @@ export type PlacementNode = SceneDocument['nodes'][string] & {
 /* 提交 candidate 后返回失败原因，成功时返回 null */
 type PlacementCommit = (candidate: PlacementNode) => string | null
 
-/* 检查 candidate 的落点，movingNodeId 是移动时应排除的原节点 */
-type PlacementValidation = (candidate: PlacementNode, movingNodeId?: string) => FloorPlacementResult
+/* 按 alignmentMode 解析 candidate 的对齐与碰撞，movingNodeId 是移动时排除的原节点 */
+type PlacementValidation = (
+  candidate: PlacementNode,
+  movingNodeId?: string,
+  alignmentMode?: FloorAlignmentMode,
+) => FloorPlacementResult
 
 const nextGridStep = { 0.5: 0.25, 0.25: 0.1, 0.1: 0.05, 0.05: 0.5 } as const
+const nextSnappingMode = { grid: 'lines', lines: 'off', off: 'grid' } as const
+
+export type PlacementSnappingMode = keyof typeof nextSnappingMode
 
 interface PlacementSnapping {
-  mode: 'grid' | 'off'
+  mode: PlacementSnappingMode
   step: keyof typeof nextGridStep
 }
 
@@ -214,7 +222,20 @@ export function useNodePlacement(
       draft.snapProfile && snapping.mode === 'grid' ? snapPointToGrid(point, snapping.step) : point
     const candidate = positionNode(draft.node, resolvedPoint)
     const movingNodeId = draft.intent === 'move' ? draft.node.id : undefined
-    return { candidate, result: validatePlacement(candidate, movingNodeId) }
+    const alignmentMode = draft.snapProfile
+      ? snapping.mode === 'lines'
+        ? 'snap'
+        : 'reference'
+      : undefined
+    const result = validatePlacement(candidate, movingNodeId, alignmentMode)
+    const [dx, dz] = 'alignment' in result ? (result.alignment?.offset ?? [0, 0]) : [0, 0]
+    return {
+      candidate:
+        dx || dz
+          ? positionNode(candidate, [resolvedPoint[0] + dx, resolvedPoint[1] + dz])
+          : candidate,
+      result,
+    }
   }
 
   /* 更新当前 point，离开参考面时传 null 清除预览 */
@@ -239,11 +260,11 @@ export function useNodePlacement(
     store.setState({ snapping, draft: { ...draft, placement, error: null } })
   }
 
-  /* 在当前楼层工具的网格和关闭吸附两种模式之间切换 */
+  /* 在当前楼层工具的网格、对齐线和关闭吸附之间切换 */
   function cycleSnappingMode() {
     const { draft, snapping } = store.getState()
     if (!draft?.snapProfile) return
-    updateSnapping(draft, { ...snapping, mode: snapping.mode === 'grid' ? 'off' : 'grid' })
+    updateSnapping(draft, { ...snapping, mode: nextSnappingMode[snapping.mode] })
   }
 
   /* 在启用网格吸附时轮换步长，预览随新步长刷新 */

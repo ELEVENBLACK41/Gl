@@ -5,9 +5,15 @@
 
 import { Button } from '@gl/ui-web/components/button'
 import { type ReactNode, useState } from 'react'
+import type { PlacementSnappingMode } from '../tools/use-node-placement'
 
 const viewModes = ['3d', '2d'] as const
 type ViewMode = (typeof viewModes)[number]
+const snappingLabels: Record<PlacementSnappingMode, string> = {
+  grid: '网格吸附',
+  lines: '对齐线',
+  off: '关闭吸附',
+}
 
 /*
  * 排列 plan 和 scene 两个视口并管理显示模式
@@ -28,7 +34,7 @@ export function EditorViewports({
   isEditing: boolean
   feedback?: string | null
   snapping?: {
-    mode: 'grid' | 'off'
+    mode: PlacementSnappingMode
     step: number
     cycleSnappingMode: () => void
     cycleGridStep: () => void
@@ -133,7 +139,7 @@ export function EditorViewports({
                   title="切换吸附模式（Shift）"
                   onClick={snapping.cycleSnappingMode}
                 >
-                  {snapping.mode === 'grid' ? '网格吸附' : '关闭吸附'}
+                  {snappingLabels[snapping.mode]}
                 </Button>
                 {snapping.mode === 'grid' && (
                   /* 切换网格步长并显示当前间距 */

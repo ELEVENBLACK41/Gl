@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -11,6 +11,7 @@ interface SitePalette {
   invalidColor: string
   nodeHoverColor: string
   nodeSelectionColor: string
+  alignmentLineColor: string
 }
 
 /* 从根样式读取场地和构件描边的 WebGL 颜色，在主题变化时同步更新 */
@@ -32,6 +33,7 @@ export function useSitePalette() {
           invalidColor: styles.getPropertyValue('--editor-site-invalid').trim(),
           nodeHoverColor: styles.getPropertyValue('--editor-node-hover').trim(),
           nodeSelectionColor: styles.getPropertyValue('--editor-node-selection').trim(),
+          alignmentLineColor: styles.getPropertyValue('--editor-alignment-line').trim(),
         })
       }
 

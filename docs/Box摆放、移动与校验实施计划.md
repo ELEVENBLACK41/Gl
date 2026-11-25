@@ -143,15 +143,21 @@
 
 #### 摆放与移动的吸附模式
 
-首轮已接入网格和关闭吸附。摆放和移动默认使用 `0.5 m` 网格，视口控件与轻按 Shift 共用模式切换，轻按 Ctrl 或点步长按钮轮换网格间距。工具会话记录当前设置，切换后用同一个原始落点重算预览。对齐线与距离标注在下一轮接入。[共享摆放协调器](../packages/editor-web/src/tools/use-node-placement.ts) · [网格计算](../packages/core/src/placement/snap-point-to-grid.ts)
+摆放和移动默认使用 `0.5 m` 网格，视口控件与轻按 Shift 共用模式切换，轻按 Ctrl 或点步长按钮轮换网格间距。工具会话记录当前设置，切换后用同一个原始落点重算预览。[共享摆放协调器](../packages/editor-web/src/tools/use-node-placement.ts) · [网格计算](../packages/core/src/placement/snap-point-to-grid.ts)
 
 Pascal 的 Block 声明结构类吸附，整体摆放与移动使用默认开启网格的 `polygon` 上下文。GL 的 Box 用这组模式做首版，后续家具可按 Pascal 的 `item` 上下文默认使用对齐线。宿主注入构件的吸附能力和参考面，编辑会话按操作上下文保存模式，新建和移动由同一协调器读取。Viewer 根据传入的楼层参考、格距与辅助线数据绘制。[Pascal Block 定义](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/definition.ts#L66-L78) · [默认模式](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/lib/snapping-mode.ts#L80-L94) · [交互上下文与快捷键](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/interaction-scope.md#L128-L152)
 
 - **网格**是默认模式。以活动楼层局部原点和 XZ 轴为基准，将 Box 的底面中心对齐到最近的格点。步长默认 `0.5 m`，轻按 Ctrl 按 `0.5 m → 0.25 m → 0.1 m → 0.05 m` 循环。例如半米网格下 `[1.26, -0.74]` 落到 `[1.5, -0.5]`。[Pascal 步长设置](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/store/use-editor.tsx#L620-L645)
 - **对齐线**使用同楼层构件的 XZ 占地包围盒角点，移动时排除自身。每轴筛选偏差在 `0.08 m` 内的角点对，优先选另一轴间距最小的一对，同距再比较吸附轴偏差。候选沿匹配轴贴齐，虚线连接匹配角点并标注间距。超出阈值时该轴跟随指针。以后由墙、楼板等提供各自的对齐锚点。[Pascal 占地角点](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/services/alignment-anchors.ts#L114-L127) · [匹配与距离](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/services/alignment.ts#L165-L250) · [摆放的对齐阈值](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/shared/floor-placement.ts#L13)
 - **关闭吸附**时直接使用楼层投影落点。网格和关闭吸附模式下，匹配到的对齐线也可作为测量参考。视口显示当前模式和网格步长，点击模式控件或轻按 Shift 按「网格 → 对齐线 → 关闭吸附」循环。退出工具时清理辅助线。[Pascal 模式分派](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/lib/snapping-mode.ts#L27-L48) · [辅助线的显示条件](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/store/use-editor.tsx#L1742-L1754)
+
+**三维距离辅助线。** 在活动楼层上用蓝紫色虚线连接候选占用体与参考构件的角点，两端用绿色圆点标出，线中点显示米制距离，保留两位小数。对齐线模式显示吸附后的角点距离，网格与关闭吸附模式显示实际预览位置上的参考距离。每轴最多一条，重合端点省略距离标签。碰撞时保留有效测量线，松手确认、Esc、移出 3D 视口或切到单 2D 时随草稿清理。参考图的 `80"` 是英寸，GL 随当前文档使用米制
+
+**实现落点。** `core` 的公共查询从同一份快照派生同层占用体，复用包围盒做对齐和碰撞。所有坐标使用 GL 的楼层局部 XZ，Viewer 使用同一楼层参考将虚线和圆点变换到世界坐标，距离标签沿用现有视口浮层。新增构件通过注册定义提供占用体即可参与，工具和视口沿用同一条链路。[对齐匹配](../packages/core/src/placement/floor-alignment.ts) · [三维辅助线](../packages/viewer-web/src/renderers/placement-alignment-guides.tsx) · [Pascal 三维辅助线](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/components/editor/alignment-3d-guide-layer.tsx#L12-L28)
+
 - [ ] 在新建和移动中切换三种模式。用平移并旋转过的楼栋确认格线、草稿和正式位置一致，用不同尺寸的 Box 验证按角点对齐及单轴吸附，关闭吸附时按指针落点摆放
 - [ ] 三种模式都用本次点击和最新场景计算确认候选，再执行同层空间校验。测试原始落点合法、吸附后重叠时显示红色和原因并阻止确认。切换模式和 Esc 取消产生零次发布
+- [x] 测量同层构件的角点间距，验证虚线、圆点和标签随预览移动，碰撞时保持可读，确认和取消后清空
 
 ### 后续专项 · 自由 Mesh 编辑
 

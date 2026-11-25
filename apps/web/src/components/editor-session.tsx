@@ -6,6 +6,7 @@ import { BuildingNodeSchema, LevelNodeSchema, SiteNodeSchema } from '@gl/archite
 import {
   checkFloorPlacement,
   createSceneStore,
+  type FloorAlignmentMode,
   type FloorPlacementResult,
   type NodeRegistry,
 } from '@gl/core'
@@ -71,7 +72,11 @@ function EditableSite({
   activeLevelId: string
   onPlaceNode: (node: PlacementNode) => string | null
   onMoveNode: (source: FloorMoveTarget, position: PlacementNode['position']) => string | null
-  validatePlacement: (node: PlacementNode, movingNodeId?: string) => FloorPlacementResult
+  validatePlacement: (
+    node: PlacementNode,
+    movingNodeId?: string,
+    alignmentMode?: FloorAlignmentMode,
+  ) => FloorPlacementResult
 }) {
   const placement = useNodePlacement(onPlaceNode, validatePlacement, registry)
   const drag = useSiteBoundaryDrag(boundary, isSiteBoundaryValid, onCommit, !placement.active)
@@ -214,15 +219,19 @@ function EditableSite({
                     overlay: selectedOverlay,
                   }}
                 />
-                {/* 预览在同一楼层参考下单独订阅落点 */}
-                <NodePlacementPreview
-                  source={placement.preview}
-                  renderers={sceneRenderers}
-                  feedbackColors={
-                    palette ? { valid: palette.selectionColor, invalid: palette.invalidColor } : undefined
-                  }
-                />
               </group>
+              {/* 共享摆放预览使用楼层参考绘制构件和对齐距离 */}
+              <NodePlacementPreview
+                source={placement.preview}
+                reference={{ origin: referenceOrigin, rotation: referenceRotation }}
+                renderers={sceneRenderers}
+                feedbackColors={
+                  palette ? { valid: palette.selectionColor, invalid: palette.invalidColor } : undefined
+                }
+                alignmentColors={
+                  palette ? { line: palette.alignmentLineColor, marker: palette.selectionColor } : undefined
+                }
+              />
             </Viewer>
           </>
         }
@@ -279,9 +288,13 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     return matches && sceneStore.updateNode(site.id, { boundary: points })
   }
 
-  /* 从最新正式快照检查候选 node，移动时忽略 movingNodeId */
-  function validatePlacement(node: PlacementNode, movingNodeId?: string) {
-    return checkFloorPlacement(node, sceneStore.getState(), registry, movingNodeId)
+  /* 从最新快照计算 node 的 alignmentMode 对齐反馈，移动时忽略 movingNodeId */
+  function validatePlacement(
+    node: PlacementNode,
+    movingNodeId?: string,
+    alignmentMode?: FloorAlignmentMode,
+  ) {
+    return checkFloorPlacement(node, sceneStore.getState(), registry, movingNodeId, alignmentMode)
   }
 
   /* 新建 node 并把场景校验回执转成工具可显示的反馈 */
