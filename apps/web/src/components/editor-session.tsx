@@ -235,11 +235,9 @@ function EditableSite({
       setSelectedNodeId(null)
     },
   )
-  useLayoutEffect(
+  useLayoutEffect(() => resetLevelInteraction(),
     /* 活动楼层变化后在下一次输入前清理旧范围，显示布局继续保留 */
-    () => resetLevelInteraction(),
-    [activeLevelId],
-  )
+    [activeLevelId])
 
   /* 用选中构件建立移动草稿，确认时只把候选位置交给宿主 */
   function startSelectedMove() {
@@ -305,7 +303,7 @@ function EditableSite({
         onLayoutChange={clearViewportInput}
         plan={
           <>
-            {/* 场地平面图，共享选边和角点草稿 */}
+            {/* 场地平面图 二维画布 ，共享选边和角点草稿 */}
             <SitePlanView
               scopeId={activeLevelId}
               layoutRevision={layoutRevision}
@@ -402,7 +400,7 @@ function EditableSite({
               >
                 {boundary && palette && (
                   <>
-                    {/* 默认的场地区域 */}
+                    {/* 默认的绿色场地编辑区域 */}
                     <SiteDisplay
                       boundary={drag.draft?.valid ? drag.draft.points : boundary}
                       reference={siteReference}
