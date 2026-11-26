@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-26；Edit By 性感蟑螂-Sliye */
 
 import type { BaseNode } from '@gl/core/schema'
 import type {} from '@react-three/fiber'
@@ -27,6 +27,7 @@ export function BoxRenderer({
     /* 处于所属楼层局部坐标中的长方体网格 */
     <mesh
       name={id}
+      castShadow={!preview}  //阴影
       position={[x, y + size[1] / 2, z]}
       rotation={[0, rotation, 0]}
       raycast={preview ? skipRaycast : undefined}

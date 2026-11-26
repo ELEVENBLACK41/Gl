@@ -1,10 +1,11 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-26；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
 import { OrbitControls } from '@react-three/drei/core/OrbitControls'
-import { Canvas, type RootState, type RootStore, useThree } from '@react-three/fiber'
+import { Canvas, type RootState, type RootStore, useFrame, useThree } from '@react-three/fiber'
 import { type ComponentRef, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { Box3, type DirectionalLight, Mesh, Vector3 } from 'three'
 import { trackShortClicks } from '../interaction/short-click'
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
@@ -25,6 +26,63 @@ interface ViewerProps {
     nodeId?: string
   }
   children?: ReactNode
+}
+
+/* 用正式构件和地面投影的世界范围定位方向光，取景变化时仍保留边缘投影 */
+function ViewportLight() {
+  const lightRef = useRef<DirectionalLight>(null)
+  const [scratch] = useState(
+    /* 逐帧复用范围计算所需的临时对象 */
+    () => ({ bounds: new Box3(), meshBounds: new Box3(), point: new Vector3() }),
+  )
+  const { bounds, meshBounds, point } = scratch
+  useFrame(
+    /* scene 提供当前可见的投影构件，只在按需绘制时更新范围 */
+    ({ scene }) => {
+      const light = lightRef.current
+      if (!light) return
+      bounds.makeEmpty()
+      scene.traverseVisible(
+        /* object 的局部几何包围盒经楼栋和楼层变换后参与投影 */
+        (object) => {
+          if (!object.castShadow || !(object instanceof Mesh)) return
+          const geometry = object.geometry
+          if (!geometry.boundingBox) geometry.computeBoundingBox()
+          object.updateWorldMatrix(true, false)
+          bounds.union(meshBounds.copy(geometry.boundingBox).applyMatrix4(object.matrixWorld))
+        },
+      )
+      if (bounds.isEmpty()) return
+
+      /* 沿固定光线 [4, 8, 5] 的反方向，将最高点的投影延伸至地表 */
+      const groundY = Math.min(0, bounds.min.y)
+      const height = bounds.max.y - groundY
+      bounds.expandByPoint(
+        point.set(bounds.min.x - height / 2, groundY, bounds.min.z - (height * 5) / 8),
+      )
+      const radius = Math.max(2, bounds.getSize(point).length() / 2 + 1)
+      bounds.getCenter(light.target.position)
+      light.target.updateMatrixWorld()
+      light.position.set(4, 8, 5).setLength(radius * 2).add(light.target.position)
+      const camera = light.shadow.camera
+      if (camera.right === radius) return
+      camera.left = camera.bottom = -radius
+      camera.right = camera.top = radius
+      camera.far = radius * 4
+      camera.updateProjectionMatrix()
+    },
+  )
+
+  return (
+    /* 有限范围的正交阴影贴图覆盖当前编辑区域 */
+    <directionalLight
+      ref={lightRef}
+      position={[32, 64, 40]}
+      intensity={2}
+      castShadow
+      shadow-mapSize={[2048, 2048]}
+    />
+  )
 }
 
 /*
@@ -184,6 +242,7 @@ export function Viewer({
       {...sceneInput.handlers}
       events={sceneInput.events}
       frameloop="demand"
+      shadows="percentage" //开启阴影贴图
       dpr={[1, 2]}
       camera={cameraOptions}
       onCreated={cameraOffset && !navigation ? frameInitialView : undefined}
@@ -193,12 +252,14 @@ export function Viewer({
       {/* 构件材质的基础环境光 */}
       <ambientLight intensity={0.7} />
       {/* 用侧上方的光线区分构件的各个表面 */}
-      <directionalLight position={[4, 8, 5]} intensity={2} />
+      <ViewportLight />
+      {/* <directionalLight position={[4, 8, 5]} intensity={2} /> */}
       {groundColor && (
-        <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh receiveShadow position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           {/* 默认场景地面 */}
           <planeGeometry args={[1000, 1000]} />
-          <meshBasicMaterial color={groundColor} />
+          {/* 默认地面接收场地外侧的构件投影 */}
+          <meshLambertMaterial color={groundColor} />
         </mesh>
       )}
       {children}

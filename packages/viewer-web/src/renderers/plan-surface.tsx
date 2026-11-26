@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-26；Edit By 性感蟑螂-Sliye */
 // 此文件为拖动场地角点的编辑工具，提供轮廓预览、边长标注和合法性校验
 import { useMemo } from 'react'
 import { Shape, Vector2 } from 'three'
@@ -42,9 +42,11 @@ export function PlanSurface({ points, reference, fillColor, edgeColor }: PlanSur
       rotation={reference ? [0, reference.rotation, 0] : undefined}
     >
       {fillColor && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]}>
+        // receiveShadow 让地面投影落在场地内侧
+        <mesh receiveShadow rotation={[-Math.PI / 2, 0, 0]}>
           <shapeGeometry args={[shape]} />
-          <meshBasicMaterial color={fillColor} />
+          {/* 场地填面承接正式构件的投影 */}
+          <meshLambertMaterial color={fillColor} />
         </mesh>
       )}
       <lineLoop>
