@@ -8,9 +8,11 @@ import { createEditorSceneRegistry } from "@/lib/scene-registry";
 
 /* 在请求时生成并校验默认场景，将文档交给客户端编辑会话 */
 async function DefaultSceneViewer() {
+
   await connection();
 
   const scene = createDefaultScene(createEditorSceneRegistry());
+  // console.log("DefaultSceneViewer scene:", scene);
   if (!scene.success) {
     throw new Error("无法创建默认场景", { cause: scene.error });
   }

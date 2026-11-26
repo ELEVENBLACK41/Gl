@@ -24,8 +24,8 @@ import {
   getFloorMoveTarget,
   NodeActionMenu,
   NodePlacementPreview,
-  PlanNodePlacementPreview,
   type PlacementNode,
+  PlanNodePlacementPreview,
   resolveFloorMove,
   SiteBoundaryEditor,
   SitePlanView,
@@ -487,11 +487,9 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     sceneStore.getInitialState,
   )
 
-  const levelGroups = useMemo(
-    /* 从已校验的正式节点生成选择项，切层无需重新构建列表 */
-    () => getLevelGroups(nodes),
-    [nodes],
-  )
+  /* 从已校验的正式节点生成选择项，切层无需重新构建列表 */
+  const levelGroups = useMemo(() => getLevelGroups(nodes), [nodes])
+ 
   const defaultLevel = levelGroups[0]?.levels.reduce(
     /* 在首栋有楼层的楼栋中选择最接近零标高的楼层 */
     (nearest, level) => (Math.abs(level.elevation) < Math.abs(nearest.elevation) ? level : nearest),

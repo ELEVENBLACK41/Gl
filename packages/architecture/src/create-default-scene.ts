@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
 
 import { type NodeRegistry, validateSceneDocument } from "@gl/core";
 import type { SceneDocument } from "@gl/core/schema";
@@ -44,7 +44,7 @@ export function createDefaultScene(registry: NodeRegistry) {
     elevation: 0,
   };
 
-  /* 上层与首层同属默认楼栋，初始标高相差 3 米 */
+  /* 上层与首层同属默认楼栋，初始标高相差 4 米 */
   const upperLevel: LevelNode = {
     ...level,
     id: `level_${globalThis.crypto.randomUUID()}`,

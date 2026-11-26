@@ -15,5 +15,6 @@ export function createEditorSceneRegistry() {
   registry.register(buildingDefinition);
   registry.register(levelDefinition);
   registry.register(boxDefinition);
+  // console.log("createEditorSceneRegistry registry12321321:", registry);
   return registry;
 }
