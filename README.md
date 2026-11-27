@@ -1,8 +1,10 @@
+<!-- 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye -->
+
 # GL Space Editor
 
 3D 空间编辑器的基础工程。使用 pnpm workspace + Turborepo，按规划文档和 [Pascal Editor](https://github.com/pascalorg/editor#repository-architecture) 的模块职责划分目录。
 
-当前只有框架模板、工程配置、依赖和目录占位，没有编辑器或业务功能。
+当前可在 `/editor` 编辑场地边界，在 2D 和 3D 中摆放、选中和移动 Box。分项实现、待验收项以及下一轮直墙计划见[文档索引](./docs/README.md)
 
 当前阶段冻结 Nest 业务开发，优先完成浏览器中的场景编辑、撤销重做、本地保存与预览。保留 API 和服务端基础设施目录，默认开发启动不运行它们；启用云端业务前再评估后端需求。
 
@@ -19,7 +21,7 @@ pnpm install
 pnpm dev
 ```
 
-Web：<http://localhost:3000>，保留 Next.js 默认欢迎页。
+Web：<http://localhost:3000>，首页提供编辑器入口，编辑路由为 `/editor`
 
 API：手动运行 `pnpm dev:api` 后使用 <http://localhost:3001>，保留 NestJS 默认 Hello World。
 
@@ -34,8 +36,9 @@ apps/
   web/                 Next.js + React，页面与应用集成
   api/                 NestJS，业务 API 的宿主
 packages/
-  core/                场景 Schema、数据模型、命令、历史和序列化
-  nodes/               墙、门、窗、楼板、家具与楼层的构件能力
+  core/                场景 Schema、注册、文档校验、Store 和摆放查询
+  architecture/        Site、Building、Level 定义、归属校验及默认场景
+  nodes/               通用构件，目前接入 Box
   viewer-web/          R3F 画布、渲染、几何、资源和展示动画
   editor-web/          工具、选择、吸附、面板、快捷键和编辑状态
   ui-web/              Tailwind CSS + shadcn/ui 的公共配置
@@ -46,10 +49,12 @@ tooling/
 infra/
   compose.yaml         可选的本地 PostgreSQL
 docs/
+  README.md            文档索引与专项进度
   decisions/           工程决策记录
+  plans/               专项实施计划
 ```
 
-业务子目录通过 `.gitkeep` 保留。共享包中的 `index.ts` 是空导出入口。
+共享包的公开入口以各包的 `package.json` 为准
 
 ## 已配置的技术
 
@@ -118,12 +123,12 @@ S3 SDK 和环境变量模板已准备，具体存储服务、客户端和上传�
 
 - `core` 保持与 React、DOM、Three.js、GSAP 和 Nest 解耦；使用 Zustand 时从 `zustand/vanilla` 引用。
 - `viewer-web` 能独立使用；`editor-web` 组合查看器和工具界面。
-- `nodes` 不反向引用查看器和编辑器。
+- 宿主加载具体构件并注册显示贡献，框架按公开契约分派。依赖方向见 [ADR 0003](./docs/decisions/0003-campus-editor-architecture.md)
 - `ui-web` 不依赖场景与编辑器包，保持通用组件职责。
 - Web 通过 HTTP 调用 API，不导入 `apps/api` 或 `server-infra`。
 - Node 共享包输出到 `dist`；Web 共享包直接暴露源码，由 Next.js 编译。
 - Nest 默认监听自己的源码；修改服务端共享包后，需重启 API 进程以加载新的输出。
 
-Redis、消息队列、Worker、Kafka、React Native、Expo 和 contracts 包未纳入当前工程。认证、场景数据、Command、历史、资源处理和业务接口均未实现。
+Redis、消息队列、Worker、Kafka、React Native、Expo 和 contracts 包未纳入当前工程。场景文档已在浏览器会话内使用。通用操作历史、文件保存和云端业务仍待实现
 
 当前工程范围见 [初始化决策](./docs/decisions/0001-scaffold.md)，当前阶段的后端策略见 [冻结 Nest 业务开发](./docs/decisions/0002-defer-nest.md)。
