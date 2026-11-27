@@ -2,7 +2,7 @@
 /** 这个是天气组件面板，调整光照 时间 云 天气得 */
 'use client'
 
-import { CloudIcon, CloudSunIcon, CloudyIcon, SunIcon, XIcon } from '@gl/ui-web'
+import { CloudIcon, CloudSunIcon, CloudyIcon, SunIcon, SunriseIcon, SunsetIcon, XIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
 import {
   Collapsible,
@@ -148,34 +148,37 @@ export function EnvironmentPanel({
               <SunTimeArc {...daylight.arc} time={daylight.time} onChange={scrubTime} />
             )}
             <div className={daylight.arc ? 'grid grid-cols-5 gap-1' : 'grid grid-cols-3 gap-1'}>
-              {(daylight.arc
-                ? [
-                    formatTime(daylight.arc.sunrise),
-                    ...daylight.times,
-                    formatTime(daylight.arc.sunset),
-                  ]
-                : daylight.times
-              ).map(
-                /* 每个 time 都按面板标注的场地时区解释 */
-                (time, index) => (
+              {[
+                ...(daylight.arc ? [{ time: formatTime(daylight.arc.sunrise), name: '日出', Icon: SunriseIcon }] : []),
+                ...daylight.times.map(
+                  /* 根据宿主提供的当地时刻标注时段 */
+                  (time) => ({
+                    time,
+                    name: time === '12:00' ? '正午' : time < '12:00' ? '上午' : '下午',
+                    Icon: SunIcon,
+                  }),
+                ),
+                ...(daylight.arc ? [{ time: formatTime(daylight.arc.sunset), name: '日落', Icon: SunsetIcon }] : []),
+              ].map(
+                /* 每个按钮展示对应的图标、时段名称和当地时间 */
+                ({ time, name, Icon }, index) => (
                   /* 切换预览时刻，保留当前云量 */
                   <Button
                     key={`${index}-${time}`}
                     type="button"
                     size="sm"
-                    className="h-auto min-w-0 flex-col gap-0.5 px-0 py-1.5 tabular-nums"
+                    variant="outline"
                     aria-pressed={time === daylight.time}
-                    variant={time === daylight.time ? 'secondary' : 'outline'}
+                    className="h-auto min-w-0 flex-col gap-1 rounded-xl px-0 py-2 text-[10px] aria-pressed:border-[var(--editor-sky-accent)] aria-pressed:bg-[var(--editor-sky-selected)]"
                     onClick={
                       /* 将当前按钮的时刻交回编辑会话 */
                       () => selectTime(time)
                     }
                   >
-                    {daylight.arc && index === 0 && <span className="text-[10px]">日出</span>}
-                    {daylight.arc && index === daylight.times.length + 1 && (
-                      <span className="text-[10px]">日落</span>
-                    )}
-                    <span>{time}</span>
+                    {/* 时段图标，名称由下方文字提供 */}
+                    <Icon aria-hidden="true" className="text-[var(--editor-sky-accent)]" />
+                    <span>{name}</span>
+                    <span className="tabular-nums text-muted-foreground">{time}</span>
                   </Button>
                 ),
               )}
