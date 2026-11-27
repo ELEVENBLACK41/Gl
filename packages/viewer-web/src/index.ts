@@ -20,6 +20,5 @@ export {
   type PlanNodeRenderer,
   PlanSceneRenderer,
 } from './renderers/plan-scene-renderer'
-export { RainLayer } from './renderers/rain-layer'
 export { PlanSurface } from './renderers/plan-surface'
 export { type SceneNodeRenderer, SceneRenderer } from './renderers/scene-renderer'

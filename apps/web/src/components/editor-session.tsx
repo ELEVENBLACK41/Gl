@@ -40,7 +40,6 @@ import {
   type PlanPoint,
   type PlanReference,
   PlanSceneRenderer,
-  RainLayer,
   SceneRenderer,
   Viewer,
 } from '@gl/viewer-web'
@@ -182,7 +181,6 @@ function EditableSite({
     () => setSelectedNodeId(null),
   )
   const palette = useSitePalette()
-  const [rainAmount, setRainAmount] = useState(0)
   const [cloudCover, setCloudCover] = useState<CloudCover>(0)
   const [time, setTime] = useState<string>(daylightPreview.times[1])
   const celestial = useMemo(
@@ -376,7 +374,7 @@ function EditableSite({
         }
         scene={
           /* split 为真时选中操作归分屏布局，单三维视图使用模型锚点 */
-          (split, visible) => (
+          (split) => (
             <>
               {/* 三维画布，使用楼层参考定位相机与网格 */}
               <Viewer
@@ -411,10 +409,6 @@ function EditableSite({
                     : undefined
                 }
               >
-                {/* 只在可见三维视口绘制雨丝 */}
-                {visible && rainAmount > 0 && palette && (
-                  <RainLayer amount={rainAmount} color={palette.night.moonColor} />
-                )}
                 {boundary && palette && (
                   <>
                     {/* 默认的绿色场地编辑区域 */}
@@ -480,7 +474,7 @@ function EditableSite({
                 />
               </Viewer>
               {/* 天空状态条位于三维视口左下角，云量随当前编辑会话保留 */}
-              <EnvironmentPanel rain={{ amount: rainAmount, onChange: setRainAmount }} cloudCover={cloudCover} onCloudCoverChange={setCloudCover}
+              <EnvironmentPanel cloudCover={cloudCover} onCloudCoverChange={setCloudCover}
                 daylight={{ ...daylightPreview, time, onChange: setTime }} />
             </>
           )
