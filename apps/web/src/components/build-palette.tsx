@@ -1,7 +1,7 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 import { EditorSidebar, type PlacementNode } from '@gl/editor-web'
-import { createBoxNode } from '@gl/nodes/box'
+import { createBoxNode } from '@gl/nodes'
 import { BoxIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
 

@@ -5,18 +5,23 @@ import {
   levelDefinition,
   siteDefinition,
   wallDefinition,
-} from "@gl/architecture/definitions";
-import { NodeRegistry } from "@gl/core";
-import { boxDefinition } from "@gl/nodes/box";
+} from '@gl/architecture/definitions'
+import { type NodeDefinition, NodeRegistry } from '@gl/core'
+import { boxDefinition } from '@gl/nodes'
+
+/* 文档注册和平面显示共用宿主启用的构件清单 */
+export const sceneDefinitions: readonly NodeDefinition[] = [
+  siteDefinition,
+  buildingDefinition,
+  levelDefinition,
+  wallDefinition,
+  boxDefinition,
+]
 
 /* 由 Web 宿主统一注册建筑与构件节点，供服务端生成初始文档和客户端创建会话 */
 export function createEditorSceneRegistry() {
-  const registry = new NodeRegistry();
-  registry.register(siteDefinition);
-  registry.register(buildingDefinition);
-  registry.register(levelDefinition);
-  registry.register(wallDefinition);
-  registry.register(boxDefinition);
+  const registry = new NodeRegistry()
+  for (const definition of sceneDefinitions) registry.register(definition)
   // console.log("createEditorSceneRegistry registry12321321:", registry);
-  return registry;
+  return registry
 }

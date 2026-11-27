@@ -1,7 +1,7 @@
 /* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanGeometryBuilder } from '@gl/core'
-import { WallNodeSchema } from '../schema/index.js'
+import { WallNodeSchema } from './schema.js'
 
 /* 将直墙 node 的中心线沿楼层 XZ 平面的法向各偏移半个墙厚，生成平面占地外环 */
 export const buildWallPlanGeometry: FloorPlanGeometryBuilder = (node) => {

@@ -13,6 +13,7 @@ import {
   type WallNode,
   WallNodeSchema,
 } from "../schema/index.js";
+import { buildWallPlanGeometry } from "../wall/plan.js";
 
 /* 检查 document 中 node 的父节点是否符合 expectedType，通过 context 报告归属错误 */
 function validateParentType(
@@ -79,6 +80,7 @@ export const levelDefinition = {
 export const wallDefinition = {
   type: WallNodeSchema.shape.type.value,
   schema: WallNodeSchema,
+  floorplan: buildWallPlanGeometry,
   /* 检查 document 中直墙 node 的楼层归属，通过 context 报告错误 */
   validateRelations(node, document, context) {
     validateParentType(node, document, context, LevelNodeSchema.shape.type.value);

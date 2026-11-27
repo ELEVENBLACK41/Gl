@@ -4,21 +4,13 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./render": {
+      "types": "./dist/render.d.ts",
+      "default": "./dist/render.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./box": {
-      "types": "./dist/box/index.d.ts",
-      "default": "./dist/box/index.js"
-    },
-    "./box/render": {
-      "types": "./dist/box/render.d.ts",
-      "default": "./dist/box/render.js"
-    },
-    "./box/plan": {
-      "types": "./dist/box/plan.d.ts",
-      "default": "./dist/box/plan.js"
     }
   },
   "scripts": {

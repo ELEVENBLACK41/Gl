@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 import type { z } from "zod";
 import type { BaseNode, SceneDocument } from "../schema/index.js";
@@ -32,6 +32,8 @@ export type FloorPlanGeometryBuilder = (
 export interface NodeDefinition<N extends BaseNode = BaseNode> {
   readonly type: N["type"];
   readonly schema: z.ZodType<N>;
+  /* 由构件提供楼层局部平面几何，供正式显示与工具预览共用 */
+  readonly floorplan?: FloorPlanGeometryBuilder;
   /* floor 使用默认楼层平移，修改局部 position 的 XZ 并保留 Y 和父级 */
   readonly movable?: "floor";
   /* structural 在楼层摆放和平移时默认使用网格吸附 */

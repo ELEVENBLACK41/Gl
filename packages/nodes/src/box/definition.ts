@@ -1,13 +1,15 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 import { LevelNodeSchema } from "@gl/architecture/schema";
 import type { NodeDefinition } from "@gl/core";
+import { buildBoxPlanGeometry } from "./plan.js";
 import { type BoxNode, BoxNodeSchema } from "./schema.js";
 
 /* Box 的纯数据定义；由宿主显式注册，渲染和编辑能力使用独立入口提供 */
 export const boxDefinition = {
   type: BoxNodeSchema.shape.type.value,
   schema: BoxNodeSchema,
+  floorplan: buildBoxPlanGeometry,
   movable: "floor",
   snapProfile: "structural",
   /* 将 node 的楼层、底面中心、尺寸和朝向交给公共落地查询 */
