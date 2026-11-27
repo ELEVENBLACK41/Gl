@@ -4,6 +4,10 @@
   "private": true,
   "type": "commonjs",
   "exports": {
+    "./wall/plan": {
+      "types": "./dist/wall/plan.d.ts",
+      "default": "./dist/wall/plan.js"
+    },
     "./create-default-scene": {
       "types": "./dist/create-default-scene.d.ts",
       "default": "./dist/create-default-scene.js"
