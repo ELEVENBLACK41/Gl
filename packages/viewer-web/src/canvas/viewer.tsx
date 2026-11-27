@@ -7,15 +7,20 @@ import { Canvas, type RootState, type RootStore, useFrame, useThree } from '@rea
 import { type ComponentRef, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { Box3, type DirectionalLight, Mesh, Vector3 } from 'three'
 import { trackShortClicks } from '../interaction/short-click'
+import { CloudSky } from '../renderers/cloud-sky'
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
 import { type PlanNavigation, useOrbitNavigation } from './use-orbit-navigation'
+
+/* 天空日轮与世界方向光共用的场地日照方向 */
+const sunDirection = [4, 8, 5] as const
 
 interface ViewerProps {
   referenceOrigin: [number, number, number]
   referenceRotation: number
   cameraOffset?: [number, number, number]
   groundColor?: string
+  sky?: { cover: number }
   navigation?: PlanNavigation
   navigationBlocked?: boolean
   scopeId?: string | null
@@ -28,8 +33,8 @@ interface ViewerProps {
   children?: ReactNode
 }
 
-/* 用正式构件和地面投影的世界范围定位方向光，取景变化时仍保留边缘投影 */
-function ViewportLight() {
+/* 用正式构件和地面投影的世界范围定位方向光，intensity 表示云层衰减后的直射光强度 */
+function ViewportLight({ intensity }: { intensity: number }) {
   const lightRef = useRef<DirectionalLight>(null)
   const [scratch] = useState(
     /* 逐帧复用范围计算所需的临时对象 */
@@ -57,13 +62,14 @@ function ViewportLight() {
       /* 沿固定光线 [4, 8, 5] 的反方向，将最高点的投影延伸至地表 */
       const groundY = Math.min(0, bounds.min.y)
       const height = bounds.max.y - groundY
+      const [dx, dy, dz] = sunDirection
       bounds.expandByPoint(
-        point.set(bounds.min.x - height / 2, groundY, bounds.min.z - (height * 5) / 8),
+        point.set(bounds.min.x - height * dx / dy, groundY, bounds.min.z - height * dz / dy),
       )
       const radius = Math.max(2, bounds.getSize(point).length() / 2 + 1)
       bounds.getCenter(light.target.position)
       light.target.updateMatrixWorld()
-      light.position.set(4, 8, 5).setLength(radius * 2).add(light.target.position)
+      light.position.set(...sunDirection).setLength(radius * 2).add(light.target.position)
       const camera = light.shadow.camera
       if (camera.right === radius) return
       camera.left = camera.bottom = -radius
@@ -77,8 +83,8 @@ function ViewportLight() {
     /* 有限范围的正交阴影贴图覆盖当前编辑区域 */
     <directionalLight
       ref={lightRef}
-      position={[32, 64, 40]}
-      intensity={2}
+      position={sunDirection}
+      intensity={intensity}
       castShadow
       shadow-mapSize={[2048, 2048]}
     />
@@ -160,6 +166,7 @@ function ReferenceOrbitControls({
 /*
  * 以 referenceOrigin 和 referenceRotation 定位观察基准，cameraOffset 指定初始相机相对参考点的偏移
  * groundColor 控制场景基准面颜色，children 由宿主提供场景内容
+ * sky 提供 0 至 1 的云量，驱动天空云层与地面光照
  * navigation 可接入取景同步，navigationBlocked 在手柄使用投影时暂停导航
  * scopeId 与 layoutRevision 标识拾取范围，变化时结束旧输入
  * onPointerMissed 由宿主处理未命中场景对象的点击
@@ -170,6 +177,7 @@ export function Viewer({
   referenceRotation,
   cameraOffset,
   groundColor,
+  sky,
   navigation,
   navigationBlocked,
   scopeId,
@@ -178,6 +186,7 @@ export function Viewer({
   planPointer,
   children,
 }: ViewerProps) {
+  const cover = sky?.cover ?? 0
   const [x, y, z] = referenceOrigin
   const [dx, dy, dz] = cameraOffset ?? [4, 3, 5]
   const [cameraOptions] = useState(
@@ -248,11 +257,12 @@ export function Viewer({
       onCreated={cameraOffset && !navigation ? frameInitialView : undefined}
       fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
     >
-      <color attach="background" args={['#edf1f4']} />
+      {/* 宿主提供天空参数时绘制可见云层，独立 Viewer 沿用默认背景 */}
+      {sky ? <CloudSky cover={cover} sunDirection={sunDirection} /> : <color attach="background" args={['#edf1f4']} />}
       {/* 构件材质的基础环境光 */}
-      <ambientLight intensity={0.7} />
+      <ambientLight intensity={0.7 + 0.8 * cover} />
       {/* 用侧上方的光线区分构件的各个表面 */}
-      <ViewportLight />
+      <ViewportLight intensity={2 * (1 - cover)} />
       {/* <directionalLight position={[4, 8, 5]} intensity={2} /> */}
       {groundColor && (
         <mesh receiveShadow position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>

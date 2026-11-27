@@ -1,0 +1,51 @@
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
+
+import { useFrame } from '@react-three/fiber'
+import { useEffect, useState } from 'react'
+import { Sky } from 'three/addons/objects/Sky.js'
+import { CloudLayer } from './cloud-layer'
+
+/* 天空仅作背景，跳过画布拾取 */
+function skipRaycast() {}
+
+/* cover 是 0 至 1 的云量，sunDirection 从场地指向太阳，与方向光共用 */
+export function CloudSky({
+  cover,
+  sunDirection,
+}: {
+  cover: number
+  sunDirection: readonly [number, number, number]
+}) {
+  const [sky] = useState(
+    /* 每个挂载的视口拥有独立的官方天空材质 */
+    () => new Sky(),
+  )
+  useFrame(
+    /* camera 提供当前观察点，让天空始终包围相机，平移视口时没有视差 */
+    ({ camera }) => sky.position.copy(camera.position),
+  )
+  useEffect(
+    /* primitive 的几何与材质由创建者在卸载时释放 */
+    () => () => {
+      sky.geometry.dispose()
+      sky.material.dispose()
+    },
+    [sky],
+  )
+  return (
+    <>
+      {/* 官方大气绘制天顶、地平线与日轮，云层单独叠加 */}
+      <primitive
+        object={sky}
+        scale={10000}
+        frustumCulled={false}
+        renderOrder={1000}
+        raycast={skipRaycast}
+        material-uniforms-cloudCoverage-value={0}
+        material-uniforms-sunPosition-value={sunDirection}
+      />
+      {/* 晴朗时直接显示大气底色 */}
+      {cover > 0 && <CloudLayer cover={cover} sunDirection={sunDirection} />}
+    </>
+  )
+}

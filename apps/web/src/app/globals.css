@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-26；Edit By 性感蟑螂-Sliye */
 
 @import "@gl/ui-web/styles.css";
 
@@ -6,6 +6,9 @@
 @source "../../../../packages/viewer-web/src";
 
 :root {
+  /* 天空面板的选中状态 */
+  --editor-sky-accent: #7444c9;
+  --editor-sky-selected: #f3edff;
   --editor-placement-grid: #fff8e9;
   --editor-ground: #e7ece8;
   --editor-site-fill: #afc1b3;
@@ -26,6 +29,8 @@
 }
 
 .dark {
+  --editor-sky-accent: #ceb0ff;
+  --editor-sky-selected: #352648;
   --editor-placement-grid: #f1eee6;
   --editor-site-fill: #38453e;
   --editor-site-edge: #8baa9b;
