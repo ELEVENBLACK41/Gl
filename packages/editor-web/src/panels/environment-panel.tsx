@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-26；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 /** 这个是天气组件面板，调整光照 时间 云 天气得 */
 'use client'
 
@@ -20,13 +20,20 @@ const cloudPresets = {
   90: { label: '阴天', icon: CloudIcon },
 }
 
-/* cloudCover 为会话当前云量百分比，onCloudCoverChange 将用户选择交回宿主 */
+/* cloudCover 与 onCloudCoverChange 管理云量，daylight 提供示例场址、时刻与切换回调 */
 export function EnvironmentPanel({
   cloudCover,
   onCloudCoverChange,
+  daylight,
 }: {
   cloudCover: CloudCover
   onCloudCoverChange: (cover: CloudCover) => void
+  daylight?: {
+    label: string
+    times: readonly string[]
+    time: string
+    onChange: (time: string) => void
+  }
 }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -63,11 +70,12 @@ export function EnvironmentPanel({
           ref={trigger}
           type="button"
           variant="outline"
-          aria-label={`天空，${label}，云量 ${cloudCover}%`}
+          aria-label={`天空，${daylight ? daylight.time + '，' : ''}${label}，云量 ${cloudCover}%`}
           className="pointer-events-auto order-last h-10 gap-2 rounded-xl px-3 shadow-sm"
         >
           {/* 当前档位的天气图标 */}
           <CurrentIcon className="text-[var(--editor-sky-accent)]" aria-hidden="true" />
+          {daylight && <span className="tabular-nums">{daylight.time}</span>}
           <span>{label}</span>
           <span className="border-s border-border ps-2 text-xs tabular-nums text-muted-foreground">
             {cloudCover}%
@@ -91,6 +99,32 @@ export function EnvironmentPanel({
             <XIcon aria-hidden="true" />
           </Button>
         </header>
+        {daylight && (
+          <fieldset className="mb-3">
+            <legend className="mb-2 text-xs text-muted-foreground">{daylight.label}</legend>
+            <div className="grid grid-cols-3 gap-1">
+              {daylight.times.map(
+                /* 每个 time 都按面板标注的场地时区解释 */
+                (time) => (
+                  /* 切换预览时刻，保留当前云量 */
+                  <Button
+                    key={time}
+                    type="button"
+                    size="sm"
+                    aria-pressed={time === daylight.time}
+                    variant={time === daylight.time ? 'secondary' : 'outline'}
+                    onClick={
+                      /* 将当前按钮的时刻交回编辑会话 */
+                      () => daylight.onChange(time)
+                    }
+                  >
+                    {time}
+                  </Button>
+                ),
+              )}
+            </div>
+          </fieldset>
+        )}
         <fieldset>
           <legend className="mb-2 text-xs text-muted-foreground">云量</legend>
           <div className="grid grid-cols-4 gap-1">

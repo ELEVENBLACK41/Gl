@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-26；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -52,6 +52,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
+import { daylightPreview, getPreviewSunDirection } from '@/lib/daylight-preview'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
 import { BuildPalette } from './build-palette'
@@ -181,6 +182,11 @@ function EditableSite({
   )
   const palette = useSitePalette()
   const [cloudCover, setCloudCover] = useState<CloudCover>(0)
+  const [time, setTime] = useState<string>(daylightPreview.times[1])
+  const sunDirection = useMemo(
+    /* 只在用户切换示例时刻时重新计算日照方向 */
+    () => getPreviewSunDirection(time), [time],
+  )
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
   const selectionEnabled = !placement.active && drag.draft === null
   const { hoveredNodeId, selectedNodeId, setHoveredNodeId, clearHoveredNodeId, setSelectedNodeId } =
@@ -376,7 +382,7 @@ function EditableSite({
                 referenceRotation={referenceRotation}
                 cameraOffset={[0, 20, 14]}
                 groundColor={belowSite ? undefined : palette?.groundColor}
-                sky={{ cover: cloudCover / 100 }}
+                sky={{ cover: cloudCover / 100, sunDirection }}
                 navigation={navigation.scene}
                 navigationBlocked={drag.draft !== null}
                 scopeId={activeLevelId}
@@ -467,7 +473,8 @@ function EditableSite({
                 />
               </Viewer>
               {/* 天空状态条位于三维视口左下角，云量随当前编辑会话保留 */}
-              <EnvironmentPanel cloudCover={cloudCover} onCloudCoverChange={setCloudCover} />
+              <EnvironmentPanel cloudCover={cloudCover} onCloudCoverChange={setCloudCover}
+                daylight={{ ...daylightPreview, time, onChange: setTime }} />
             </>
           )
         }

@@ -42,6 +42,11 @@ export function CloudSky({
         renderOrder={1000}
         raycast={skipRaycast}
         material-uniforms-cloudCoverage-value={0}
+        /* 保持较低的气溶胶散射强度，将柔和光晕集中在白色日轮周围 */
+        material-uniforms-turbidity-value={1}
+        material-uniforms-mieCoefficient-value={0.001}
+        material-uniforms-mieDirectionalG-value={0.79}
+        material-uniforms-rayleigh-value={0.5}
         material-uniforms-sunPosition-value={sunDirection}
       />
       {/* 晴朗时直接显示大气底色 */}

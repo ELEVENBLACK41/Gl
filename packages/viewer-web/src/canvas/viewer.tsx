@@ -1,11 +1,11 @@
-/* 最后修改时间：2026-11-26；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
 import { OrbitControls } from '@react-three/drei/core/OrbitControls'
 import { Canvas, type RootState, type RootStore, useFrame, useThree } from '@react-three/fiber'
 import { type ComponentRef, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
-import { Box3, type DirectionalLight, Mesh, Vector3 } from 'three'
+import { Box3, type DirectionalLight, MathUtils, Mesh, Vector3 } from 'three'
 import { trackShortClicks } from '../interaction/short-click'
 import { CloudSky } from '../renderers/cloud-sky'
 import type { PlanReference } from './plan-reference'
@@ -13,14 +13,14 @@ import { createScenePointerEvents, type ScenePointerOptions } from './scene-poin
 import { type PlanNavigation, useOrbitNavigation } from './use-orbit-navigation'
 
 /* 天空日轮与世界方向光共用的场地日照方向 */
-const sunDirection = [4, 8, 5] as const
+const defaultSunDirection = [4, 8, 5] as const
 
 interface ViewerProps {
   referenceOrigin: [number, number, number]
   referenceRotation: number
   cameraOffset?: [number, number, number]
   groundColor?: string
-  sky?: { cover: number }
+  sky?: { cover: number; sunDirection?: readonly [number, number, number] }
   navigation?: PlanNavigation
   navigationBlocked?: boolean
   scopeId?: string | null
@@ -33,9 +33,16 @@ interface ViewerProps {
   children?: ReactNode
 }
 
-/* 用正式构件和地面投影的世界范围定位方向光，intensity 表示云层衰减后的直射光强度 */
-function ViewportLight({ intensity }: { intensity: number }) {
+/* intensity 控制直射光强度，sunDirection 从场地指向太阳并确定地表阴影延伸方向 */
+function ViewportLight({ intensity, sunDirection: previewDirection }: {
+  intensity: number
+  sunDirection?: readonly [number, number, number]
+}) {
   const lightRef = useRef<DirectionalLight>(null)
+  const sunDirection = previewDirection ?? defaultSunDirection
+  /* 以地平线为 0°，2° 至 30° 之间从晨昏淡影平滑过渡到清晰的日间投影 */
+  const elevation = Math.atan2(sunDirection[1], Math.hypot(sunDirection[0], sunDirection[2]))
+  const shadowVisibility = previewDirection ? MathUtils.smoothstep(MathUtils.radToDeg(elevation), 2, 30) : 1
   const [scratch] = useState(
     /* 逐帧复用范围计算所需的临时对象 */
     () => ({ bounds: new Box3(), meshBounds: new Box3(), point: new Vector3() }),
@@ -45,7 +52,12 @@ function ViewportLight({ intensity }: { intensity: number }) {
     /* scene 提供当前可见的投影构件，只在按需绘制时更新范围 */
     ({ scene }) => {
       const light = lightRef.current
-      if (!light) return
+      if (!light || intensity === 0) return
+      if (shadowVisibility === 0) {
+        /* 贴近地平线时保留真实光向，投影已淡出，无需拟合极长的阴影视锥 */
+        light.position.set(...sunDirection).add(light.target.position)
+        return
+      }
       bounds.makeEmpty()
       scene.traverseVisible(
         /* object 的局部几何包围盒经楼栋和楼层变换后参与投影 */
@@ -57,20 +69,32 @@ function ViewportLight({ intensity }: { intensity: number }) {
           bounds.union(meshBounds.copy(geometry.boundingBox).applyMatrix4(object.matrixWorld))
         },
       )
-      if (bounds.isEmpty()) return
+      if (bounds.isEmpty()) {
+        light.target.position.set(0, 0, 0)
+        light.target.updateMatrixWorld()
+        light.position.set(...sunDirection)
+        return
+      }
 
-      /* 沿固定光线 [4, 8, 5] 的反方向，将最高点的投影延伸至地表 */
+      /* 将整个包围盒沿背光方向延伸到地表，兼容上午与下午相反的水平偏移 */
       const groundY = Math.min(0, bounds.min.y)
       const height = bounds.max.y - groundY
       const [dx, dy, dz] = sunDirection
-      bounds.expandByPoint(
-        point.set(bounds.min.x - height * dx / dy, groundY, bounds.min.z - height * dz / dy),
-      )
+      const offsetX = -height * dx / dy
+      const offsetZ = -height * dz / dy
+      bounds.min.x += Math.min(0, offsetX)
+      bounds.max.x += Math.max(0, offsetX)
+      bounds.min.z += Math.min(0, offsetZ)
+      bounds.max.z += Math.max(0, offsetZ)
+      bounds.min.y = groundY
       const radius = Math.max(2, bounds.getSize(point).length() / 2 + 1)
       bounds.getCenter(light.target.position)
       light.target.updateMatrixWorld()
       light.position.set(...sunDirection).setLength(radius * 2).add(light.target.position)
       const camera = light.shadow.camera
+      /* PCF 半径以纹素计，将晨昏额外的柔化宽度限制在约 5 厘米内，避免远处构件放大近景模糊 */
+      const texelWidth = 2 * radius / light.shadow.mapSize.x
+      light.shadow.radius = 1 + (1 - shadowVisibility) * Math.min(9, 0.05 / texelWidth)
       if (camera.right === radius) return
       camera.left = camera.bottom = -radius
       camera.right = camera.top = radius
@@ -85,7 +109,8 @@ function ViewportLight({ intensity }: { intensity: number }) {
       ref={lightRef}
       position={sunDirection}
       intensity={intensity}
-      castShadow
+      castShadow={shadowVisibility > 0}
+      shadow-intensity={previewDirection ? 0.75 * shadowVisibility : 1}
       shadow-mapSize={[2048, 2048]}
     />
   )
@@ -187,6 +212,7 @@ export function Viewer({
   children,
 }: ViewerProps) {
   const cover = sky?.cover ?? 0
+  const sunDirection = sky?.sunDirection ?? defaultSunDirection
   const [x, y, z] = referenceOrigin
   const [dx, dy, dz] = cameraOffset ?? [4, 3, 5]
   const [cameraOptions] = useState(
@@ -262,7 +288,7 @@ export function Viewer({
       {/* 构件材质的基础环境光 */}
       <ambientLight intensity={0.7 + 0.8 * cover} />
       {/* 用侧上方的光线区分构件的各个表面 */}
-      <ViewportLight intensity={2 * (1 - cover)} />
+      <ViewportLight intensity={sunDirection[1] > 0 ? 2 * (1 - cover) : 0} sunDirection={sky?.sunDirection} />
       {/* <directionalLight position={[4, 8, 5]} intensity={2} /> */}
       {groundColor && (
         <mesh receiveShadow position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
