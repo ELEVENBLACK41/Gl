@@ -4,17 +4,20 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useState } from 'react'
 import { Sky } from 'three/addons/objects/Sky.js'
 import { CloudLayer } from './cloud-layer'
+import { NightSky, type NightSkySettings } from './night-sky'
 
 /* 天空仅作背景，跳过画布拾取 */
 function skipRaycast() {}
 
-/* cover 是 0 至 1 的云量，sunDirection 从场地指向太阳，与方向光共用 */
+/* cover 是云量，sunDirection 指向太阳，night 提供与月光共用的月亮方向及夜色 */
 export function CloudSky({
   cover,
   sunDirection,
+  night,
 }: {
   cover: number
   sunDirection: readonly [number, number, number]
+  night?: NightSkySettings
 }) {
   const [sky] = useState(
     /* 每个挂载的视口拥有独立的官方天空材质 */
@@ -49,7 +52,11 @@ export function CloudSky({
         material-uniforms-rayleigh-value={0.5}
         material-uniforms-sunPosition-value={sunDirection}
       />
-      {/* 晴朗时直接显示大气底色 */}
+      {/* 随太阳高度淡入夜空，月亮在自身方位绘制 */}
+      {night && (sunDirection[1] < 0.085 || night.direction[1] > -0.007) && (
+        <NightSky night={night} sunDirection={sunDirection} />
+      )}
+      {/* 云层遮挡日月与星空 */}
       {cover > 0 && <CloudLayer cover={cover} sunDirection={sunDirection} />}
     </>
   )

@@ -3,15 +3,7 @@
 import { useMemo } from 'react'
 import { BackSide, Vector3 } from 'three'
 
-/* 天空背景只受观察方向影响，忽略相机平移并将云绘制在远裁面 */
-const vertexShader = `
-  varying vec3 skyRay;
-  void main() {
-    skyRay = position;
-    vec4 clip = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
-    gl_Position = clip.xyww;
-  }
-`
+import { skyVertexShader } from './sky-vertex-shader'
 
 const fragmentShader = `
   uniform float cover;
@@ -58,7 +50,7 @@ const fragmentShader = `
     float blocker = densityAt(p + stepToSun);
     float shade = smoothstep(edge - 0.06, edge + 0.28, blocker);
     float daylight = smoothstep(-0.08, 0.35, sun.y);
-    float brightness = mix(0.12, mix(1.65, 0.62, shade), daylight);
+    float brightness = mix(0.025, mix(1.65, 0.62, shade), daylight);
     gl_FragColor = vec4(vec3(brightness), alpha * 0.95);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -92,7 +84,7 @@ export function CloudLayer({
         depthWrite={false}
         side={BackSide}
         uniforms={uniforms}
-        vertexShader={vertexShader}
+        vertexShader={skyVertexShader}
         fragmentShader={fragmentShader}
       />
     </mesh>

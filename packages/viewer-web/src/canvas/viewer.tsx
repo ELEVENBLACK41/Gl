@@ -8,6 +8,7 @@ import { type ComponentRef, type ReactNode, useLayoutEffect, useRef, useState } 
 import { Box3, type DirectionalLight, MathUtils, Mesh, Vector3 } from 'three'
 import { trackShortClicks } from '../interaction/short-click'
 import { CloudSky } from '../renderers/cloud-sky'
+import type { NightSkySettings } from '../renderers/night-sky'
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
 import { type PlanNavigation, useOrbitNavigation } from './use-orbit-navigation'
@@ -20,7 +21,7 @@ interface ViewerProps {
   referenceRotation: number
   cameraOffset?: [number, number, number]
   groundColor?: string
-  sky?: { cover: number; sunDirection?: readonly [number, number, number] }
+  sky?: { cover: number; sunDirection?: readonly [number, number, number]; night?: NightSkySettings }
   navigation?: PlanNavigation
   navigationBlocked?: boolean
   scopeId?: string | null
@@ -33,16 +34,26 @@ interface ViewerProps {
   children?: ReactNode
 }
 
-/* intensity 控制直射光强度，sunDirection 从场地指向太阳并确定地表阴影延伸方向 */
-function ViewportLight({ intensity, sunDirection: previewDirection }: {
+/* intensity 控制直射光强度，sunDirection 为场地到光源的方向，传入 moonColor 时按月升高度渐入月影 */
+function ViewportLight({ intensity, sunDirection: previewDirection, moonColor, shadowWeight = 1 }: {
   intensity: number
   sunDirection?: readonly [number, number, number]
+  moonColor?: string
+  /* 月影随晨光退场的权重 */
+  shadowWeight?: number
 }) {
   const lightRef = useRef<DirectionalLight>(null)
-  const sunDirection = previewDirection ?? defaultSunDirection
-  /* 以地平线为 0°，2° 至 30° 之间从晨昏淡影平滑过渡到清晰的日间投影 */
-  const elevation = Math.atan2(sunDirection[1], Math.hypot(sunDirection[0], sunDirection[2]))
-  const shadowVisibility = previewDirection ? MathUtils.smoothstep(MathUtils.radToDeg(elevation), 2, 30) : 1
+  const direction = previewDirection ?? defaultSunDirection
+  const horizontal = Math.hypot(direction[0], direction[2])
+  const elevation = MathUtils.radToDeg(Math.atan2(direction[1], horizontal))
+  /* 日轮保持天文高度，晨昏场景光保留方位并以 8° 为投影下限，影长最多约为物高的 7 倍 */
+  const sunDirection: readonly [number, number, number] = previewDirection && !moonColor && elevation < 8
+    ? [direction[0], horizontal * Math.tan(MathUtils.degToRad(8)), direction[2]]
+    : direction
+  const solarVisibility = Math.max(0.65, MathUtils.smoothstep(elevation, 2, 30))
+  const shadowVisibility = previewDirection
+    ? shadowWeight * (moonColor ? MathUtils.smoothstep(elevation, 2, 12) : solarVisibility)
+    : 1
   const [scratch] = useState(
     /* 逐帧复用范围计算所需的临时对象 */
     () => ({ bounds: new Box3(), meshBounds: new Box3(), point: new Vector3() }),
@@ -109,7 +120,8 @@ function ViewportLight({ intensity, sunDirection: previewDirection }: {
       ref={lightRef}
       position={sunDirection}
       intensity={intensity}
-      castShadow={shadowVisibility > 0}
+      color={moonColor}
+      castShadow={intensity > 0 && shadowVisibility > 0}
       shadow-intensity={previewDirection ? 0.75 * shadowVisibility : 1}
       shadow-mapSize={[2048, 2048]}
     />
@@ -213,6 +225,21 @@ export function Viewer({
 }: ViewerProps) {
   const cover = sky?.cover ?? 0
   const sunDirection = sky?.sunDirection ?? defaultSunDirection
+  const night = sky?.night
+  /* 太阳降到地平线下后保留一段有方向感的漫射天光，随暮光带连续衰减 */
+  const twilight = MathUtils.smoothstep(sunDirection[1], -0.40, -0.015)
+  /* 地平线两侧持续保留补光，近地平线的日月直射分别按各自高度渐变 */
+  const daylight = night ? MathUtils.smoothstep(sunDirection[1], -0.18, 0.18) : 1
+  /* 太阳中心低于地平线约 3° 时余光投影消失，日出日落端点仍有斜照 */
+  const horizonFade = MathUtils.smoothstep(sunDirection[1], -0.052, 0.012)
+  const sunlight = sky?.sunDirection
+    ? horizonFade * MathUtils.lerp(0.8, 1, MathUtils.smoothstep(sunDirection[1], 0, 0.22))
+    : Number(sunDirection[1] > 0)
+  const moonIntensity = night ? 0.80 * night.fraction * MathUtils.smoothstep(night.direction[1], 0, 0.16)
+    * (1 - daylight) * (1 - cover) : 0
+  /* 朝上表面从月光获得的照明抵扣同色天光，日出后补光平稳交给日光 */
+  const skyFill = Math.max(0, (0.36 + 0.24 * twilight) * (1 - daylight)
+    - moonIntensity * Math.max(0, night?.direction[1] ?? 0))
   const [x, y, z] = referenceOrigin
   const [dx, dy, dz] = cameraOffset ?? [4, 3, 5]
   const [cameraOptions] = useState(
@@ -284,11 +311,17 @@ export function Viewer({
       fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
     >
       {/* 宿主提供天空参数时绘制可见云层，独立 Viewer 沿用默认背景 */}
-      {sky ? <CloudSky cover={cover} sunDirection={sunDirection} /> : <color attach="background" args={['#edf1f4']} />}
+      {sky ? <CloudSky cover={cover} sunDirection={sunDirection} night={night} /> : <color attach="background" args={['#edf1f4']} />}
       {/* 构件材质的基础环境光 */}
-      <ambientLight intensity={0.7 + 0.8 * cover} />
+      <ambientLight intensity={MathUtils.lerp(0.22, 0.7 + 0.8 * cover, daylight)} />
+      {/* 夜晚的天空散射偏向朝上的表面，日月均未升起时也能分辨构件轮廓 */}
+      {night && <hemisphereLight color={night.moonColor} groundColor={night.horizon}
+        intensity={skyFill} />}
+      {/* 月光随月升、月相和云量变化，在日光减弱时逐步显现 */}
+      {night && <ViewportLight sunDirection={night.direction} moonColor={night.moonColor}
+        intensity={moonIntensity} shadowWeight={1 - MathUtils.smoothstep(sunDirection[1], -0.12, -0.052)} />}
       {/* 用侧上方的光线区分构件的各个表面 */}
-      <ViewportLight intensity={sunDirection[1] > 0 ? 2 * (1 - cover) : 0} sunDirection={sky?.sunDirection} />
+      <ViewportLight intensity={sunlight * 2 * (1 - cover)} sunDirection={sky?.sunDirection} />
       {/* <directionalLight position={[4, 8, 5]} intensity={2} /> */}
       {groundColor && (
         <mesh receiveShadow position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>

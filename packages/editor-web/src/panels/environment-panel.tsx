@@ -9,7 +9,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@gl/ui-web/components/collapsible'
-import { type KeyboardEvent, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { formatTime, SunTimeArc } from './sun-time-arc'
 
 const cloudLevels = [0, 45, 70, 90] as const
 export type CloudCover = (typeof cloudLevels)[number]
@@ -31,13 +32,53 @@ export function EnvironmentPanel({
   daylight?: {
     label: string
     times: readonly string[]
+    arc?: { sunrise: number; sunset: number }
     time: string
     onChange: (time: string) => void
   }
 }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  const animation = useRef(0)
   const { label, icon: CurrentIcon } = cloudPresets[cloudCover]
+
+  useEffect(
+    /* 卸载面板时结束仍在运行的快捷时刻动画 */
+    () => () => cancelAnimationFrame(animation.current),
+    [],
+  )
+
+  /* time 来自轨迹或键盘，立即交回编辑会话并接管上一次过渡 */
+  function scrubTime(time: string) {
+    cancelAnimationFrame(animation.current)
+    daylight?.onChange(time)
+  }
+
+  /* target 为当天的目标时刻，始终从当前显示时间平滑过渡 */
+  function selectTime(target: string) {
+    if (!daylight) return
+    cancelAnimationFrame(animation.current)
+    const { time, onChange } = daylight
+    if (time === target || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      onChange(target)
+      return
+    }
+    /* 将 clock 的 HH:mm 换算成当天的分钟数 */
+    function minutes(clock: string) {
+      return Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
+    }
+    const start = minutes(time)
+    const delta = minutes(target) - start
+    const duration = Math.min(1200, 300 + Math.abs(delta) * 1.2)
+    const began = performance.now()
+    /* now 为动画帧时间，缓入缓出并在最后一帧落到目标分钟 */
+    function advance(now: number) {
+      const t = Math.max(0, Math.min(1, (now - began) / duration))
+      onChange(formatTime(start + delta * t * t * (3 - 2 * t)))
+      if (t < 1) animation.current = requestAnimationFrame(advance)
+    }
+    animation.current = requestAnimationFrame(advance)
+  }
 
   /* 收起天空面板并将键盘焦点交还给状态条 */
   function closePanel() {
@@ -61,7 +102,7 @@ export function EnvironmentPanel({
       open={open}
       onOpenChange={setOpen}
       onKeyDown={handleKeyDown}
-      className="pointer-events-none absolute inset-x-2 bottom-2 z-20 flex flex-col items-start gap-2 sm:inset-x-3 sm:bottom-3"
+      className="pointer-events-none absolute inset-x-2 bottom-2 z-20 flex max-h-[calc(100%-var(--view-tools,3rem)-var(--snap-tools,0rem)-0.75rem)] flex-col items-start gap-2 sm:inset-x-3 sm:bottom-3"
     >
       {/* 复用天空状态条作为面板的键盘入口 */}
       <CollapsibleTrigger asChild>
@@ -71,7 +112,7 @@ export function EnvironmentPanel({
           type="button"
           variant="outline"
           aria-label={`天空，${daylight ? daylight.time + '，' : ''}${label}，云量 ${cloudCover}%`}
-          className="pointer-events-auto order-last h-10 gap-2 rounded-xl px-3 shadow-sm"
+          className="pointer-events-auto order-last h-10 shrink-0 gap-2 rounded-xl px-3 shadow-sm [@media(max-height:32rem)]:h-7"
         >
           {/* 当前档位的天气图标 */}
           <CurrentIcon className="text-[var(--editor-sky-accent)]" aria-hidden="true" />
@@ -83,7 +124,7 @@ export function EnvironmentPanel({
         </Button>
       </CollapsibleTrigger>
       {/* 云量选择卡片，宽度受三维视口约束 */}
-      <CollapsibleContent className="pointer-events-auto w-80 max-w-full rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-lg">
+      <CollapsibleContent className="pointer-events-auto min-h-0 w-80 max-w-full overflow-y-auto rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-lg">
         <header className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold">天空</h2>
           {/* 关闭后保留当前云量 */}
@@ -102,23 +143,39 @@ export function EnvironmentPanel({
         {daylight && (
           <fieldset className="mb-3">
             <legend className="mb-2 text-xs text-muted-foreground">{daylight.label}</legend>
-            <div className="grid grid-cols-3 gap-1">
-              {daylight.times.map(
+            {/* 太阳轨迹和三个快捷时刻读写同一份会话时间 */}
+            {daylight.arc && (
+              <SunTimeArc {...daylight.arc} time={daylight.time} onChange={scrubTime} />
+            )}
+            <div className={daylight.arc ? 'grid grid-cols-5 gap-1' : 'grid grid-cols-3 gap-1'}>
+              {(daylight.arc
+                ? [
+                    formatTime(daylight.arc.sunrise),
+                    ...daylight.times,
+                    formatTime(daylight.arc.sunset),
+                  ]
+                : daylight.times
+              ).map(
                 /* 每个 time 都按面板标注的场地时区解释 */
-                (time) => (
+                (time, index) => (
                   /* 切换预览时刻，保留当前云量 */
                   <Button
-                    key={time}
+                    key={`${index}-${time}`}
                     type="button"
                     size="sm"
+                    className="h-auto min-w-0 flex-col gap-0.5 px-0 py-1.5 tabular-nums"
                     aria-pressed={time === daylight.time}
                     variant={time === daylight.time ? 'secondary' : 'outline'}
                     onClick={
                       /* 将当前按钮的时刻交回编辑会话 */
-                      () => daylight.onChange(time)
+                      () => selectTime(time)
                     }
                   >
-                    {time}
+                    {daylight.arc && index === 0 && <span className="text-[10px]">日出</span>}
+                    {daylight.arc && index === daylight.times.length + 1 && (
+                      <span className="text-[10px]">日落</span>
+                    )}
+                    <span>{time}</span>
                   </Button>
                 ),
               )}

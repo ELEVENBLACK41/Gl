@@ -52,7 +52,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
-import { daylightPreview, getPreviewSunDirection } from '@/lib/daylight-preview'
+import { daylightPreview, getPreviewDaylight } from '@/lib/daylight-preview'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
 import { BuildPalette } from './build-palette'
@@ -183,9 +183,9 @@ function EditableSite({
   const palette = useSitePalette()
   const [cloudCover, setCloudCover] = useState<CloudCover>(0)
   const [time, setTime] = useState<string>(daylightPreview.times[1])
-  const sunDirection = useMemo(
-    /* 只在用户切换示例时刻时重新计算日照方向 */
-    () => getPreviewSunDirection(time), [time],
+  const celestial = useMemo(
+    /* 快捷过渡与手动拖动共用同一时刻的日月位置 */
+    () => getPreviewDaylight(time), [time],
   )
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
   const selectionEnabled = !placement.active && drag.draft === null
@@ -382,7 +382,8 @@ function EditableSite({
                 referenceRotation={referenceRotation}
                 cameraOffset={[0, 20, 14]}
                 groundColor={belowSite ? undefined : palette?.groundColor}
-                sky={{ cover: cloudCover / 100, sunDirection }}
+                sky={{ cover: cloudCover / 100, sunDirection: celestial.sunDirection,
+                  night: palette && { ...palette.night, direction: celestial.moonDirection, fraction: celestial.moonFraction } }}
                 navigation={navigation.scene}
                 navigationBlocked={drag.draft !== null}
                 scopeId={activeLevelId}

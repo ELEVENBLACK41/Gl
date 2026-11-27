@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 // 双视口编辑器，支持 2D 平面和 3D 场景的组合布局
 
 'use client'
@@ -210,8 +210,12 @@ export function EditorViewports({
             key={mode}
             aria-label={`${mode.toUpperCase()} 视图`}
             hidden={!split && mode !== singleView}
-            className={`relative min-h-0 min-w-0 overflow-hidden ${
+            className={`relative min-h-0 min-w-0 overflow-hidden [container-type:size] ${
               mode === firstView ? 'order-1' : 'order-2'
+            } ${
+              floorSelection && mode === primaryView ? '[--view-tools:5.5rem]' : '[--view-tools:3rem]'
+            } ${
+              mode === (split ? '3d' : singleView) && snapping ? '[--snap-tools:2.5rem]' : ''
             }`}
           >
             <div

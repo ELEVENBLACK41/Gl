@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-26；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 @import "@gl/ui-web/styles.css";
 
@@ -6,6 +6,18 @@
 @source "../../../../packages/viewer-web/src";
 
 :root {
+  /* WebGL 夜空的天顶与地平线渐变，月面和方向光共享月光色 */
+  --editor-night-zenith: #203253;
+  --editor-night-horizon: #586987;
+  --editor-twilight-horizon: #cc9b90;
+  --editor-moonlight: #e1eaff;
+  /* 时间面板的日夜轨迹、地平线和可拖动的太阳标记 */
+  --editor-arc-day: #76a9dd;
+  --editor-arc-night: #34476c;
+  --editor-arc-horizon: #eaf1f6;
+  --editor-arc-ground: #a7a9bb;
+  --editor-arc-line: #39465d;
+  --editor-arc-sun: #ffd36c;
   /* 天空面板的选中状态 */
   --editor-sky-accent: #7444c9;
   --editor-sky-selected: #f3edff;
