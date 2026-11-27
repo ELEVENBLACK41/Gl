@@ -1,9 +1,10 @@
-/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 import {
   buildingDefinition,
   levelDefinition,
   siteDefinition,
+  wallDefinition,
 } from "@gl/architecture/definitions";
 import { NodeRegistry } from "@gl/core";
 import { boxDefinition } from "@gl/nodes/box";
@@ -14,6 +15,7 @@ export function createEditorSceneRegistry() {
   registry.register(siteDefinition);
   registry.register(buildingDefinition);
   registry.register(levelDefinition);
+  registry.register(wallDefinition);
   registry.register(boxDefinition);
   // console.log("createEditorSceneRegistry registry12321321:", registry);
   return registry;

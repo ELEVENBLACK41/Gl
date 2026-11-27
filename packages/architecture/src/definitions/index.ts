@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-03；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 import type { NodeDefinition } from "@gl/core";
 import type { BaseNode, SceneDocument } from "@gl/core/schema";
@@ -10,6 +10,8 @@ import {
   LevelNodeSchema,
   type SiteNode,
   SiteNodeSchema,
+  type WallNode,
+  WallNodeSchema,
 } from "../schema/index.js";
 
 /* 检查 document 中 node 的父节点是否符合 expectedType，通过 context 报告归属错误 */
@@ -72,3 +74,13 @@ export const levelDefinition = {
     );
   },
 } satisfies NodeDefinition<LevelNode>;
+
+/* 直墙定义，由宿主注册后参与正式文档加载和提交校验 */
+export const wallDefinition = {
+  type: WallNodeSchema.shape.type.value,
+  schema: WallNodeSchema,
+  /* 检查 document 中直墙 node 的楼层归属，通过 context 报告错误 */
+  validateRelations(node, document, context) {
+    validateParentType(node, document, context, LevelNodeSchema.shape.type.value);
+  },
+} satisfies NodeDefinition<WallNode>;
