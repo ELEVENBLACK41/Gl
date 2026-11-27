@@ -1,12 +1,13 @@
 /* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 import { useMemo } from 'react'
-import { BackSide, Vector3 } from 'three'
+import { BackSide, Color, Vector3 } from 'three'
 
 import { skyVertexShader } from './sky-vertex-shader'
 
 const fragmentShader = `
-  uniform float cover;
+  uniform float cover, twilightStrength;
+  uniform vec3 twilightColor;
   uniform vec3 sun;
   varying vec3 skyRay;
 
@@ -51,7 +52,11 @@ const fragmentShader = `
     float shade = smoothstep(edge - 0.06, edge + 0.28, blocker);
     float daylight = smoothstep(-0.08, 0.35, sun.y);
     float brightness = mix(0.025, mix(1.65, 0.62, shade), daylight);
-    gl_FragColor = vec4(vec3(brightness), alpha * 0.95);
+    /* 朝阳的薄云边缘更暖，厚云背光面保留明暗层次 */
+    float facing = max(dot(ray, sun), 0.0);
+    float glow = twilightStrength * (0.25 + 0.75 * facing) * (1.0 - 0.55 * shade);
+    vec3 cloudColor = mix(vec3(brightness), twilightColor * (1.35 - 0.7 * shade), glow);
+    gl_FragColor = vec4(cloudColor, alpha * 0.95);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -64,14 +69,22 @@ function skipRaycast() {}
 export function CloudLayer({
   cover,
   sunDirection,
+  twilightColor,
+  twilightStrength,
 }: {
   cover: number
+  twilightColor?: string
+  twilightStrength: number
   sunDirection: readonly [number, number, number]
 }) {
   const uniforms = useMemo(
     /* 将场地方向转为单位向量，作为云层受光计算的输入 */
-    () => ({ cover: { value: cover }, sun: { value: new Vector3(...sunDirection).normalize() } }),
-    [cover, sunDirection],
+    () => ({
+      cover: { value: cover }, sun: { value: new Vector3(...sunDirection).normalize() },
+      twilightColor: { value: new Color(twilightColor) },
+      twilightStrength: { value: twilightColor ? twilightStrength : 0 },
+    }),
+    [cover, sunDirection, twilightColor, twilightStrength],
   )
   return (
     /* 先混合背景云，再绘制普通透明构件，场景深度继续遮挡云层 */

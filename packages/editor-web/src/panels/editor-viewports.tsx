@@ -135,7 +135,7 @@ export function EditorViewports({
   onLayoutChange,
 }: {
   plan: ReactNode
-  scene: ReactNode | ((split: boolean) => ReactNode)
+  scene: ReactNode | ((split: boolean, visible: boolean) => ReactNode)
   isEditing: boolean
   feedback?: string | null
   selectionActions?: { scene?: ReactNode }
@@ -151,7 +151,7 @@ export function EditorViewports({
   const [singleView, setSingleView] = useState<ViewMode>('3d')
   const [firstView, setFirstView] = useState<ViewMode>('2d')
   const [split, setSplit] = useState(false)
-  const views = { '2d': plan, '3d': typeof scene === 'function' ? scene(split) : scene }
+  const views = { '2d': plan, '3d': typeof scene === 'function' ? scene(split, split || singleView === '3d') : scene }
   const primaryView = split ? firstView : singleView
   const layoutActions = split ? selectionActions?.scene : undefined
 

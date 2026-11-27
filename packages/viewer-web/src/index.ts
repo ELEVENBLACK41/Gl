@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
 export { PlanDragHandle } from './canvas/plan-drag-handle'
 export { PlanEdgeOverlay } from './canvas/plan-edge-overlay'
@@ -20,5 +20,6 @@ export {
   type PlanNodeRenderer,
   PlanSceneRenderer,
 } from './renderers/plan-scene-renderer'
+export { RainLayer } from './renderers/rain-layer'
 export { PlanSurface } from './renderers/plan-surface'
 export { type SceneNodeRenderer, SceneRenderer } from './renderers/scene-renderer'

@@ -26,9 +26,11 @@ export function EnvironmentPanel({
   cloudCover,
   onCloudCoverChange,
   daylight,
+  rain,
 }: {
   cloudCover: CloudCover
   onCloudCoverChange: (cover: CloudCover) => void
+  rain?: { amount: number; onChange: (amount: number) => void }
   daylight?: {
     label: string
     times: readonly string[]
@@ -215,6 +217,40 @@ export function EnvironmentPanel({
             )}
           </div>
         </fieldset>
+        {rain && (
+          <fieldset className="mt-3">
+            <legend className="mb-2 text-xs text-muted-foreground">降水</legend>
+            <div className="grid grid-cols-2 gap-1">
+              {(['无降水', '雨'] as const).map(
+                /* 根据选项启停雨层，从无降水切到雨时使用中等雨量 */
+                (name) => (
+                  /* 降水选择按钮 */
+                  <Button key={name} type="button" variant="outline" size="sm"
+                    aria-pressed={(name === '雨') === (rain.amount > 0)}
+                    className="aria-pressed:bg-[var(--editor-sky-selected)]"
+                    onClick={
+                      /* 保留当前雨量，关闭时归零 */
+                      () => rain.onChange(name === '雨' ? rain.amount || 50 : 0)
+                    }>
+                    {name}
+                  </Button>
+                ),
+              )}
+            </div>
+            {rain.amount > 0 && (
+              <label className="mt-2 flex items-center gap-2 text-xs">
+                雨量
+                <input type="range" min="1" max="100" value={rain.amount}
+                  aria-label="雨量" className="min-w-0 flex-1 accent-[var(--editor-sky-accent)]"
+                  onChange={
+                    /* 使用滑块的百分比控制可见雨丝数量 */
+                    (event) => rain.onChange(event.currentTarget.valueAsNumber)
+                  } />
+                <span className="w-8 text-end tabular-nums">{rain.amount}%</span>
+              </label>
+            )}
+          </fieldset>
+        )}
       </CollapsibleContent>
     </Collapsible>
   )

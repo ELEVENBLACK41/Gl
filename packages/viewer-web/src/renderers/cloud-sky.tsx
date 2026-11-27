@@ -2,6 +2,7 @@
 
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useState } from 'react'
+import { MathUtils } from 'three'
 import { Sky } from 'three/addons/objects/Sky.js'
 import { CloudLayer } from './cloud-layer'
 import { NightSky, type NightSkySettings } from './night-sky'
@@ -23,6 +24,12 @@ export function CloudSky({
     /* 每个挂载的视口拥有独立的官方天空材质 */
     () => new Sky(),
   )
+  /* 低太阳高度时增强瑞利散射，太阳升高后平滑趋近原有白天系数 */
+  const lowSun = 1 - MathUtils.smoothstep(sunDirection[1], 0.22, 0.45)
+  const rayleigh = 0.5 + 2.5 * lowSun / (1 + 16 * Math.max(0, sunDirection[1]))
+  /* 日出与日落共用太阳高度曲线，地平线和云层同步从暖色退入夜色 */
+  const elevation = Math.asin(Math.max(-1, Math.min(1, sunDirection[1]))) * 180 / Math.PI
+  const twilightStrength = Math.exp(-(((elevation + 2) / 10) ** 2))
   useFrame(
     /* camera 提供当前观察点，让天空始终包围相机，平移视口时没有视差 */
     ({ camera }) => sky.position.copy(camera.position),
@@ -49,15 +56,16 @@ export function CloudSky({
         material-uniforms-turbidity-value={1}
         material-uniforms-mieCoefficient-value={0.001}
         material-uniforms-mieDirectionalG-value={0.79}
-        material-uniforms-rayleigh-value={0.5}
+        material-uniforms-rayleigh-value={rayleigh}
         material-uniforms-sunPosition-value={sunDirection}
       />
       {/* 随太阳高度淡入夜空，月亮在自身方位绘制 */}
-      {night && (sunDirection[1] < 0.085 || night.direction[1] > -0.007) && (
-        <NightSky night={night} sunDirection={sunDirection} />
+      {night && (sunDirection[1] < 0.22 || night.direction[1] > -0.007) && (
+        <NightSky twilightStrength={twilightStrength} night={night} sunDirection={sunDirection} />
       )}
       {/* 云层遮挡日月与星空 */}
-      {cover > 0 && <CloudLayer cover={cover} sunDirection={sunDirection} />}
+      {cover > 0 && <CloudLayer cover={cover} sunDirection={sunDirection}
+        twilightColor={night?.twilight} twilightStrength={twilightStrength} />}
     </>
   )
 }

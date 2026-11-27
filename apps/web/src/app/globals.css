@@ -9,7 +9,8 @@
   /* WebGL 夜空的天顶与地平线渐变，月面和方向光共享月光色 */
   --editor-night-zenith: #203253;
   --editor-night-horizon: #586987;
-  --editor-twilight-horizon: #cc9b90;
+  /* 朝阳一侧地平线与云层共享的晨昏暖色 */
+  --editor-twilight-horizon: #ff976c;
   --editor-moonlight: #e1eaff;
   /* 时间面板的日夜轨迹、地平线和可拖动的太阳标记 */
   --editor-arc-day: #76a9dd;

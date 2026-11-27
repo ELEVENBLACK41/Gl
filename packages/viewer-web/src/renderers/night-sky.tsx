@@ -14,6 +14,7 @@ export interface NightSkySettings {
 }
 
 const fragmentShader = `
+  uniform float twilight;
   varying vec3 skyRay;
   uniform vec3 sun, moon, zenithColor, horizonColor, twilightColor, moonColor;
 
@@ -30,12 +31,15 @@ const fragmentShader = `
     float darkness = 1.0 - smoothstep(-0.32, 0.025, sun.y);
     float skyHeight = max(ray.y, 0.0);
     vec3 color = mix(horizonColor, zenithColor, smoothstep(0.0, 0.65, skyHeight));
-    /* 暮光初段略亮于深夜，承接太阳沉入地平线时迅速减弱的大气散射 */
-    float afterglow = smoothstep(-0.40, -0.01, sun.y);
-    float facingSun = max(dot(ray.xz, sun.xz), 0.0);
-    color *= 1.0 + afterglow * (0.65 + 0.95 * facingSun * (1.0 - skyHeight));
-    /* 日出前与日落后，暖色仅停留在朝向太阳的低空，再缓慢退入冷蓝色 */
-    color = mix(color, twilightColor, 0.72 * afterglow * pow(facingSun, 3.0) * exp(-5.0 * abs(ray.y)));
+    /* 沿用 Pascal 的太阳高度带：日轮落下后仍有漫射天光，约 -2° 时低空余晖最强 */
+    float elevation = degrees(asin(clamp(sun.y, -1.0, 1.0)));
+    float daylight = smoothstep(-12.0, 6.0, elevation);
+    /* 天顶保留冷色天光，地平线余晖随视线和太阳的夹角逐渐转暖 */
+    float horizon = exp(-3.2 * abs(ray.y));
+    float solarArc = pow(max(dot(ray, sun), 0.0), 3.0);
+    color += horizonColor * (daylight * daylight * 0.65 + twilight * 0.08);
+    float warmBand = twilight * horizon * (0.27 + 0.73 * solarArc);
+    color = mix(color, twilightColor * (0.65 + 0.65 * solarArc), warmBand);
     vec2 uv = ray.xz / (1.0 + skyHeight) * 130.0;
     vec2 cell = floor(uv);
     float seed = hash(cell);
@@ -52,7 +56,11 @@ const fragmentShader = `
     vec3 tangent = ray - moon * dot(ray, moon);
     vec3 disk = tangent / 0.007;
     float radius = length(disk);
-    float alpha = 1.0 - smoothstep(-0.012, 0.085, sun.y);
+    /* 在民用暮光期间保留低空余晖，日出日落两侧连续衔接大气背景 */
+    float alpha = 1.0 - smoothstep(-0.0145, 0.22, sun.y);
+    /* 按 Three Sky 的日轮内外缘透出圆盘，外围保留完整余晖 */
+    alpha *= 1.0 - smoothstep(0.999956677, 0.999976677, dot(ray, sun))
+      * smoothstep(-0.0145, 0.0, sun.y);
     if (dot(ray, moon) > 0.0 && radius < 1.1 && ray.y > 0.0) {
       float edge = 1.0 - smoothstep(0.90, 1.05, radius);
       float light = max(dot(disk - moon * sqrt(max(0.0, 1.0 - radius * radius)), sun), 0.0);
@@ -75,15 +83,18 @@ function skipRaycast() {}
 /* night 提供月亮方位和夜色，sunDirection 决定暮光、星光和月面受光 */
 export function NightSky({
   night,
+  twilightStrength,
   sunDirection,
 }: {
   night: NightSkySettings
+  twilightStrength: number
   sunDirection: readonly [number, number, number]
 }) {
   const { direction, zenith, horizon, twilight, moonColor } = night
   const uniforms = useMemo(
     /* 将宿主的主题色与天文方向转换为材质输入 */
     () => ({
+      twilight: { value: twilightStrength },
       sun: { value: new Vector3(...sunDirection).normalize() },
       moon: { value: new Vector3(...direction).normalize() },
       zenithColor: { value: new Color(zenith) },
@@ -91,7 +102,7 @@ export function NightSky({
       twilightColor: { value: new Color(twilight) },
       moonColor: { value: new Color(moonColor) },
     }),
-    [sunDirection, direction, zenith, horizon, twilight, moonColor],
+    [twilightStrength, sunDirection, direction, zenith, horizon, twilight, moonColor],
   )
   return (
     /* 夜空在官方大气之后、现有云层之前绘制，保留建筑和云对星月的遮挡 */
