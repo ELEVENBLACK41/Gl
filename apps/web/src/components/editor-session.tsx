@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-30；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -44,6 +44,7 @@ import {
   Viewer,
 } from '@gl/viewer-web'
 import {
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -55,7 +56,7 @@ import { useSitePalette } from '@/hooks/use-site-palette'
 import { daylightPreview, getPreviewDaylight } from '@/lib/daylight-preview'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
-import { BuildPalette } from './build-palette'
+import { BuildPalette, type DrawTool } from './build-palette'
 import { SiteDisplay } from './site-display'
 
 const siteReference: PlanReference = { origin: [0, 0, 0], rotation: 0 }
@@ -172,11 +173,34 @@ function EditableSite({
   )
   const [layoutRevision, setLayoutRevision] = useState(0)
   const placement = useNodePlacement(onPlaceNode, validatePlacement, registry)
+  // 记录当前得选中得绘制工具
+  const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
+  const buildToolActive = placement.active || drawTool !== null
+
+  useEffect(
+    /* 绘制工具共用退出键 */
+    () => {
+      if (!drawTool) return
+      const controller = new AbortController()
+      window.addEventListener(
+        'keydown',
+        /* event 提供按键，已由面板处理的 Esc 留给面板 */
+        (event) => {
+          if (event.key === 'Escape' && !event.defaultPrevented) setDrawTool(null)
+        },
+        { signal: controller.signal },
+      )
+      /* 退出工具或卸载会话时释放监听 */
+      return () => controller.abort()
+    },
+    [drawTool],
+  )
+
   const drag = useSiteBoundaryDrag(
     boundary,
     isSiteBoundaryValid,
     onCommit,
-    !placement.active,
+    !buildToolActive,
     /* 场地选边或手柄接管后，退出共用构件单选 */
     () => setSelectedNodeId(null),
   )
@@ -188,7 +212,7 @@ function EditableSite({
     () => getPreviewDaylight(time), [time],
   )
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
-  const selectionEnabled = !placement.active && drag.draft === null
+  const selectionEnabled = !buildToolActive && drag.draft === null
   const { hoveredNodeId, selectedNodeId, setHoveredNodeId, clearHoveredNodeId, setSelectedNodeId } =
     useNodeSelection(selectionEnabled)
   const moveTarget = selectionEnabled
@@ -238,6 +262,7 @@ function EditableSite({
   const resetLevelInteraction = useEffectEvent(
     /* 取消旧楼层的草稿、指针捕获与两侧命中 */
     () => {
+      setDrawTool(null)
       placement.cancelPlacement()
       drag.resetBoundaryInteraction()
       clearHoveredNodeId()
@@ -296,14 +321,27 @@ function EditableSite({
       {/* Build 面板提供构件入口和预览内容 */}
       <BuildPalette
         levelId={activeLevelId}
-        active={placement.intent === 'create'}
+        activeToolId={drawTool?.id ?? (placement.intent === 'create' ? placement.activeType : null)}
         disabled={drag.draft !== null}
-        onStart={placement.startPlacement}
+        onDraw={
+          /* tool 提供卡片选定的绘制工具，切换前释放摆放草稿 */
+          (tool) => {
+            placement.cancelPlacement()
+            setDrawTool(tool)
+          }
+        }
+        onStart={
+          /* node 是待摆放模板，切换时释放绘制工具 */
+          (node) => {
+            setDrawTool(null)
+            placement.startPlacement(node)
+          }
+        }
       />
       {/* 编辑器主视口，负责排布二维和三维内容 */}
       <EditorViewports
         isEditing={drag.draft !== null}
-        feedback={placement.feedback}
+        feedback={drawTool?.hint ?? placement.feedback}
         snapping={placement.snapping}
         selectionActions={{
           scene: !moveInPlan && moveInScene ? selectedOverlay : undefined,
