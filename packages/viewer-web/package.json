@@ -11,11 +11,15 @@
   },
   "dependencies": {
     "@gl/core": "workspace:*",
-    "@react-three/fiber": "catalog:",
+    "@gsap/react": "catalog:",
     "@react-three/drei": "catalog:",
-    "zustand": "catalog:",
+    "@react-three/fiber": "catalog:",
+    "@react-three/postprocessing": "3.2.2",
+    "@takram/three-atmosphere": "0.19.1",
+    "@takram/three-clouds": "0.7.6",
     "gsap": "catalog:",
-    "@gsap/react": "catalog:"
+    "postprocessing": "6.39.6",
+    "zustand": "catalog:"
   },
   "peerDependencies": {
     "react": "^19.3.0",
@@ -24,12 +28,12 @@
   },
   "devDependencies": {
     "@gl/typescript-config": "workspace:*",
-    "typescript": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
+    "@types/three": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "three": "catalog:",
-    "@types/three": "catalog:"
+    "typescript": "catalog:"
   }
 }

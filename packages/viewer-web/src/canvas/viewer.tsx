@@ -7,6 +7,7 @@ import { OrbitControls } from '@react-three/drei/core/OrbitControls'
 import { Canvas, type RootState, type RootStore, useFrame, useThree } from '@react-three/fiber'
 import { type ComponentRef, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { trackShortClicks } from '../interaction/short-click'
+import { Scene } from '../renderers/scene-atmosphere'
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
 import { type PlanNavigation, useOrbitNavigation } from './use-orbit-navigation'
@@ -220,10 +221,12 @@ export function Viewer({
       onCreated={cameraOffset && !navigation ? frameInitialView : undefined}
       fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
     >
+      {/* 晴空背景使用独立于楼层的固定示例场址 */}
+      <Scene />
       {/* 固定环境光让构件材质在编辑时可见 */}
-      <ambientLight intensity={1.25} />
+      {/* <ambientLight intensity={1.25} /> */}
       {/* 固定编辑补光区分构件顶面与侧面，独立于环境面板 */}
-      <directionalLight position={[3, 5, 2]} intensity={1.1} />
+      {/* <directionalLight position={[3, 5, 2]} intensity={1.1} /> */}
       {groundColor && (
         <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           {/* 默认场景地面 */}
