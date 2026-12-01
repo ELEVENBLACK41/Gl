@@ -20,7 +20,6 @@
     "next": "16.4.2",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "suncalc": "2.1.4",
     "three": "catalog:",
     "@tanstack/react-query": "catalog:"
   },

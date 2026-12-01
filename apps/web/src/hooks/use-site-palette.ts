@@ -1,11 +1,11 @@
-/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/** 读取主题对应的场地、构件与辅助显示颜色 */
 
 'use client'
 
 import { useEffect, useState } from 'react'
 
 interface SitePalette {
-  night: { zenith: string; horizon: string; twilight: string; moonColor: string }
   gridColor: string
   groundColor: string
   fillColor: string
@@ -32,12 +32,6 @@ export function useSitePalette() {
       function updatePalette() {
         const styles = getComputedStyle(root)
         setPalette({
-          night: {
-            zenith: styles.getPropertyValue('--editor-night-zenith').trim(),
-            horizon: styles.getPropertyValue('--editor-night-horizon').trim(),
-            twilight: styles.getPropertyValue('--editor-twilight-horizon').trim(),
-            moonColor: styles.getPropertyValue('--editor-moonlight').trim(),
-          },
           gridColor: styles.getPropertyValue('--editor-placement-grid').trim(),
           groundColor: styles.getPropertyValue('--editor-ground').trim(),
           fillColor: styles.getPropertyValue('--editor-site-fill').trim(),
