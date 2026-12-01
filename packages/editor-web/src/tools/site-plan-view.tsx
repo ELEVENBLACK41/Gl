@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/** 绘制楼层平面，并将平面指针输入转换为楼层局部坐标 */
 
 'use client'
 
@@ -46,7 +47,7 @@ interface PlanFrame {
 interface PlanPointer {
   nodeId: string
   onMove: (point: PlanPoint | null) => void
-  onClick: (point: PlanPoint) => void
+  onClick?: (point: PlanPoint) => void
 }
 
 /* 固定 content 的逆变换，供一次手势把屏幕位置换算回场地坐标 */
@@ -154,7 +155,7 @@ export function SitePlanView({
   boundary: readonly PlanPoint[] | undefined
   reference: PlanReference
   navigation: PlanNavigation
-  renderFloor?: (view: { pixelsPerMeter: number; heading: number }) => ReactNode
+  renderFloor?: (view: { pixelsPerMeter: number; heading: number; center: PlanPoint; width: number; height: number }) => ReactNode
   nodeSelection?: {
     onHover: (nodeId: string | null) => void
     onSelect: (nodeId: string | null) => void
@@ -166,6 +167,7 @@ export function SitePlanView({
   const svgRef = useRef<SVGSVGElement>(null)
   const contentRef = useRef<SVGGElement>(null)
   const actionsRef = useRef<HTMLDivElement>(null)
+  const hoverPosition = useRef<PointerPosition | null>(null)
   const gridId = useId()
   const pose = useSyncExternalStore(navigation.subscribe, navigation.getPose, navigation.getPose)
   const [focusX, , focusZ] = planToWorld(reference, pose.center)
@@ -334,6 +336,33 @@ export function SitePlanView({
     navigation.publish({ ...current, heading: current.heading + angle })
   }
 
+  /* 将 position 的屏幕坐标通过当前 SVG 矩阵转换到楼层 */
+  function projectHover(position: PointerPosition) {
+    const point = contentRef.current && getPlanProjection(contentRef.current)?.(position)
+    planPointer?.onMove(point ? worldToPlan(reference, { x: point[0], z: point[1] }) : null)
+  }
+
+  const refreshHover = useEffectEvent(
+    /* 缩放、旋转或改变窗口尺寸后重新计算静止指针下的交点 */
+    () => {
+      const position = hoverPosition.current
+      if (!position) return
+      const hit = document.elementFromPoint(position.clientX, position.clientY)
+      if (hit && svgRef.current?.contains(hit)) projectHover(position)
+      else clearHover()
+    },
+  )
+  useLayoutEffect(
+    /* 工具或布局换位后丢弃旧屏幕坐标 */
+    () => { hoverPosition.current = null },
+    [layoutRevision, planPointer?.nodeId, scopeId],
+  )
+  useLayoutEffect(
+    /* 等待本帧的 SVG 变换生效 */
+    () => refreshHover(),
+    [pose, size],
+  )
+
   /* 用 event 更新活动工具的楼层落点，空闲时同步构件和边界命中 */
   function updateHover(event: ReactPointerEvent<SVGSVGElement>) {
     if (
@@ -346,8 +375,8 @@ export function SitePlanView({
       return
     }
     if (planPointer && contentRef.current) {
-      const point = getPlanProjection(contentRef.current)?.(event)
-      planPointer.onMove(point ? worldToPlan(reference, { x: point[0], z: point[1] }) : null)
+      if (!planPointer.onClick) hoverPosition.current = { clientX: event.clientX, clientY: event.clientY }
+      projectHover(event)
       return
     }
 
@@ -358,6 +387,7 @@ export function SitePlanView({
 
   /* 离开平面视口时清除本侧的候选与悬停 */
   function clearHover() {
+    hoverPosition.current = null
     planPointer?.onMove(null)
     nodeSelection?.onHover(null)
     setEdgeHover('2d', null)
@@ -407,7 +437,7 @@ export function SitePlanView({
             return
           }
           moveCenter(center)
-          if (didPan || !pointer) return
+          if (!pointer) return
 
           const bounds = svg.getBoundingClientRect()
           const { clientX, clientY } = pointer
@@ -419,9 +449,16 @@ export function SitePlanView({
           ) {
             return
           }
+          if (didPan) {
+            if (planPointer && !planPointer.onClick) {
+              hoverPosition.current = { clientX, clientY }
+              projectHover(pointer)
+            }
+            return
+          }
           if (planPointer) {
             const [x, z] = project(pointer)
-            planPointer.onClick(worldToPlan(reference, { x, z }))
+            planPointer.onClick?.(worldToPlan(reference, { x, z }))
             return
           }
           if (nodeSelection && (nodeId || edgeIndex === null)) nodeSelection.onSelect(nodeId)
@@ -559,7 +596,7 @@ export function SitePlanView({
             <g
               transform={floorTransform}
             >
-              {renderFloor({ pixelsPerMeter, heading: camera.heading - reference.rotation })}
+              {renderFloor({ pixelsPerMeter, heading: camera.heading - reference.rotation, center: pose.center, ...size })}
             </g>
           )}
           {/* 圆点区分端点和加点，独立的 SVG 命中区域负责拖动 */}

@@ -1,4 +1,5 @@
 /* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/** 组装楼层编辑会话、工具输入和双视口预览 */
 
 'use client'
 
@@ -404,11 +405,17 @@ function EditableSite({
                       /* 用 point 的最终点击位置重新计算并确认候选 */
                       onClick: (point) => placement.confirmPlacement(point, '2d'),
                     }
-                  : undefined
+                  : cursor && drawTool
+                    ? {
+                        nodeId: drawTool.id,
+                        /* point 已由平面视口投影至活动楼层 */
+                        onMove: (point) => cursor.onMove(point, '2d'),
+                      }
+                    : undefined
               }
               renderFloor={
                 /* 两个平面层都使用活动楼层的局部坐标 */
-                ({ pixelsPerMeter, heading }) => (
+                ({ pixelsPerMeter, heading, center, width, height }) => (
                   <>
                     {/* 根据宿主注册绘制平面构件，沿用共享选择状态 */}
                     <PlanSceneRenderer
@@ -425,6 +432,11 @@ function EditableSite({
                       pixelsPerMeter={pixelsPerMeter}
                       heading={heading}
                     />
+                    {/* 平面标记读取双视口共用的吸附点 */}
+                    {cursor && drawTool && palette && (
+                      <DrawToolCursor source={cursor} icon={drawTool.icon} color={palette.alignmentLineColor}
+                        pixelsPerMeter={pixelsPerMeter} heading={heading} center={center} width={width} height={height} />
+                    )}
                   </>
                 )
               }
@@ -465,7 +477,13 @@ function EditableSite({
                         /* 用 point 的最终点击位置重新计算并确认候选 */
                         onClick: (point) => placement.confirmPlacement(point, '3d'),
                       }
-                    : cursor ?? undefined
+                    : cursor && drawTool
+                      ? {
+                          nodeId: drawTool.id,
+                          /* 三维离开事件仅清除本侧的悬停 */
+                          onMove: (point) => cursor.onMove(point, '3d'),
+                        }
+                      : undefined
                 }
               >
                 {boundary && palette && (

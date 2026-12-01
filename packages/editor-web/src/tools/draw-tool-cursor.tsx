@@ -20,8 +20,12 @@ export function createDrawToolCursor(step: number) {
   )
   let rawPoint: PlanPoint | null = null
 
-  /* point 为原始楼层交点，保留它以便静止切档时重新吸附 */
-  function onMove(point: PlanPoint | null) {
+  let owner: '2d' | '3d' | null = null
+
+  /* view 指定输入来源，point 为原始楼层交点，保留它以便静止切档时重新吸附 */
+  function onMove(point: PlanPoint | null, view?: '2d' | '3d') {
+    if (!point && view && owner !== view) return
+    owner = point ? (view ?? '3d') : null
     rawPoint = point
     const previous = store.getState()
     const snapped = point && snapPointToGrid(point, previous.step)
@@ -45,22 +49,52 @@ export function createDrawToolCursor(step: number) {
 }
 
 /* source 提供吸附点，reference 定位工作面，icon、color 和 gridColor 由宿主提供 */
-export function DrawToolCursor({
-  source,
-  reference,
-  icon,
-  color,
-  gridColor,
-}: {
-  source: ReturnType<typeof createDrawToolCursor>
-  reference: PlanReference
-  icon: ReactNode
-  color: string
-  gridColor: string
-}) {
+export function DrawToolCursor(
+  props: {
+    source: ReturnType<typeof createDrawToolCursor>
+    icon: ReactNode
+    color: string
+  } & (
+    | { reference: PlanReference; gridColor: string }
+    | { pixelsPerMeter: number; heading: number; center: PlanPoint; width: number; height: number }
+  ),
+) {
+  const { source, icon, color } = props
   const { point, step } = useStore(source.store)
   if (!point) return null
   const [x, z] = point
+  if ('pixelsPerMeter' in props) {
+    const { center, heading, pixelsPerMeter, width, height } = props
+    const dx = (x - center[0]) * pixelsPerMeter
+    const dz = (z - center[1]) * pixelsPerMeter
+    const screenX = width / 2 + dx * Math.cos(heading) - dz * Math.sin(heading)
+    const screenY = height / 2 + dx * Math.sin(heading) + dz * Math.cos(heading)
+    /* 靠近边缘时把徽标留在画布内，落点始终使用原吸附坐标 */
+    const badgeX = Math.max(18, Math.min(width - 18, screenX)) - screenX
+    const badgeY = screenY < 54 ? 36 : -36
+    return (
+      <g
+        pointerEvents="none"
+        aria-hidden="true"
+        color={color}
+        transform={`translate(${x} ${z}) rotate(${(-props.heading * 180) / Math.PI}) scale(${1 / props.pixelsPerMeter})`}
+      >
+        <circle r="6" fill="currentColor" opacity=".25" />
+        <circle r="3" fill="currentColor" />
+        <path d={`M0 0 L${badgeX} ${badgeY}`} stroke="currentColor" />
+        <rect
+          x={badgeX - 18}
+          y={badgeY - 18}
+          width="36"
+          height="36"
+          rx="10"
+          className="fill-foreground"
+        />
+        <g transform={`translate(${badgeX - 9} ${badgeY - 9})`}>{icon}</g>
+      </g>
+    )
+  }
+  const { reference, gridColor } = props
   const [ox, oy, oz] = reference.origin
   return (
     <>
