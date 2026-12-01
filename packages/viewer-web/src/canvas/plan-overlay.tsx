@@ -1,5 +1,8 @@
 /* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
-
+/**
+ * 此文件为 PlanOverlay 组件的实现，提供将 DOM 元素锚定到三维场地平面上的功能
+ * 用于多处 场景中需要在三维视口上显示的 UI 元素，如构件尺寸标注、构件端点标记、构件间距辅助线等
+ */
 import { type ReactNode, useMemo } from 'react'
 import type { Camera, Vector3 } from 'three'
 import { type PlanPoint, type PlanReference, planToWorld } from './plan-reference'

@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -19,7 +19,9 @@ import {
 import type { SceneDocument } from '@gl/core/schema'
 import {
   type CloudCover,
+  createDrawToolCursor,
   createViewportNavigation,
+  DrawToolCursor,
   EditorViewports,
   EnvironmentPanel,
   type FloorMoveTarget,
@@ -175,6 +177,24 @@ function EditableSite({
   const placement = useNodePlacement(onPlaceNode, validatePlacement, registry)
   // 记录当前得选中得绘制工具
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
+  const cursor = useMemo(
+    /* 每次激活工具使用独立的悬停预览 */
+    () => drawTool && createDrawToolCursor(drawTool.gridStep),
+    [drawTool],
+  )
+  const gridStep = useSyncExternalStore(
+    /* 工具未激活时无需订阅，step 相同时 React 跳过更新 */
+    (notify) => cursor?.store.subscribe(notify) ?? (() => {}),
+    /* 光标连续移动时，宿主只读取当前格距 */
+    () => cursor?.store.getState().step,
+    /* 服务端初始没有绘制会话 */
+    () => undefined,
+  )
+  useEffect(
+    /* 仅当前绘制工具接收自己的网格快捷键 */
+    () => cursor?.listenForGridStep(),
+    [cursor],
+  )
   const buildToolActive = placement.active || drawTool !== null
 
   useEffect(
@@ -254,6 +274,7 @@ function EditableSite({
   /* 布局变化后等待当前视口重新提供悬停命中和摆放落点 */
   function clearViewportInput() {
     clearHoveredNodeId()
+    cursor?.onMove(null)
     placement.clearPoint()
     /* 用 revision 通知两个视口丢弃换位前尚未完成的手势 */
     setLayoutRevision((revision) => revision + 1)
@@ -341,7 +362,7 @@ function EditableSite({
       {/* 编辑器主视口，负责排布二维和三维内容 */}
       <EditorViewports
         isEditing={drag.draft !== null}
-        feedback={drawTool?.hint ?? placement.feedback}
+        feedback={drawTool ? `${drawTool.hint} · Ctrl 切换网格：${gridStep} m` : placement.feedback}
         snapping={placement.snapping}
         selectionActions={{
           scene: !moveInPlan && moveInScene ? selectedOverlay : undefined,
@@ -444,7 +465,7 @@ function EditableSite({
                         /* 用 point 的最终点击位置重新计算并确认候选 */
                         onClick: (point) => placement.confirmPlacement(point, '3d'),
                       }
-                    : undefined
+                    : cursor ?? undefined
                 }
               >
                 {boundary && palette && (
@@ -492,6 +513,11 @@ function EditableSite({
                       />
                     </group>
                   ),
+                )}
+                {/* 活动工具的悬停反馈订阅楼层落点 */}
+                {cursor && drawTool && palette && (
+                  <DrawToolCursor source={cursor} reference={reference} icon={drawTool.icon}
+                    gridColor={palette.gridColor} color={palette.alignmentLineColor} />
                 )}
                 {/* 共享摆放预览使用楼层参考绘制构件和对齐距离 */}
                 <NodePlacementPreview

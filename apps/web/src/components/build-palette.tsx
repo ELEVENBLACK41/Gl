@@ -1,20 +1,32 @@
-/* 最后修改时间：2026-11-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
 
 import { EditorSidebar, type PlacementNode } from '@gl/editor-web'
 import { boxDefinition, createBoxNode } from '@gl/nodes'
 import { BoxIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
 
+import type { ReactNode } from 'react'
+
 /* Build 提供绘制工具的标识、卡片名称与激活提示 */
 export interface DrawTool {
   readonly id: string
   readonly label: string
+  readonly icon: ReactNode
+  readonly gridStep: number
   readonly hint: string
 }
 
 const rectangleTool: DrawTool = {
   id: 'wall.rectangle',
   label: 'Rectangle',
+  gridStep: 0.25,
+  icon: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path fillRule="evenodd" d="m2 8 7-5 13 3-6 6Zm4-1 10 2.5 2.4-2.3L9.6 5Z" />
+      <path d="m2 9 14 4v7L2 16Z" opacity=".8" />
+      <path d="m17 13 5-5v7l-5 5Z" opacity=".6" />
+    </svg>
+  ),
   hint: '矩形房间 · 待选起点 · Esc 退出',
 }
 
@@ -58,7 +70,7 @@ export function BuildPalette({
             () => onDraw(rectangleTool)
           }
         >
-          <span aria-hidden="true" className="my-1 h-5 w-7 rounded-sm border-2 border-current" />
+          {rectangleTool.icon}
           <span className="text-xs">{rectangleTool.label}</span>
         </Button>
         <h3 className="mt-4 mb-2 text-xs font-medium text-muted-foreground">Primitives</h3>

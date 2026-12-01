@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
 // 摆放协调器
 
 import {
@@ -28,7 +28,75 @@ type PlacementValidation = (
   alignmentMode?: FloorAlignmentMode,
 ) => FloorPlacementResult
 
-const nextGridStep = { 0.5: 0.25, 0.25: 0.1, 0.1: 0.05, 0.05: 0.5 } as const
+/* 两种工具沿用相同的米制网格档位 */
+const gridSteps = [0.5, 0.25, 0.1, 0.05] as const
+
+/* step 是当前米制间距，最后一档回到首档 */
+export function getNextGridStep(step: number) {
+  const index = gridSteps.findIndex(/* value 是候选档位 */ (value) => value === step)
+  return gridSteps[(index + 1) % gridSteps.length]!
+}
+
+/* onShortcut 接收独立轻按的修饰键，onEscape 由接管退出键的工具提供 */
+export function listenForSnappingShortcuts(
+  onShortcut: (key: 'Shift' | 'Control') => void,
+  onEscape?: () => void,
+) {
+  let pendingTap: 'Shift' | 'Control' | null = null
+
+  /* event 为 Esc 时取消草稿，其他键用于识别是否形成组合键 */
+  function handleKeyDown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && onEscape) {
+      event.preventDefault()
+      onEscape()
+      pendingTap = null
+      return
+    }
+    if (event.repeat && event.key === pendingTap) return
+    pendingTap = null
+    if (event.defaultPrevented || event.altKey || event.metaKey) return
+
+    const target = event.target
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable || target.closest('input, textarea, select'))
+    ) {
+      return
+    }
+    if (event.key === 'Shift' && !event.ctrlKey) pendingTap = 'Shift'
+    if (event.key === 'Control' && !event.shiftKey) pendingTap = 'Control'
+  }
+
+  /* 只有单独按下并释放的 event 才触发切换 */
+  function handleKeyUp(event: KeyboardEvent) {
+    if (event.key !== pendingTap) return
+    const key = pendingTap
+    pendingTap = null
+    if (!event.defaultPrevented) onShortcut(key)
+  }
+
+  /* 失焦或指针参与导航时，取消待识别的修饰键轻按 */
+  function clearPendingTap() {
+    pendingTap = null
+  }
+
+  window.addEventListener('keydown', handleKeyDown)
+  window.addEventListener('keyup', handleKeyUp)
+  window.addEventListener('blur', clearPendingTap)
+  window.addEventListener('wheel', clearPendingTap, true)
+  window.addEventListener('pointerup', clearPendingTap, true)
+  window.addEventListener('pointerdown', clearPendingTap, true)
+  /* 工具结束时释放自己的键盘入口 */
+  return () => {
+    window.removeEventListener('keydown', handleKeyDown)
+    window.removeEventListener('keyup', handleKeyUp)
+    window.removeEventListener('blur', clearPendingTap)
+    window.removeEventListener('wheel', clearPendingTap, true)
+    window.removeEventListener('pointerup', clearPendingTap, true)
+    window.removeEventListener('pointerdown', clearPendingTap, true)
+  }
+}
+
 const nextSnappingMode = { grid: 'lines', lines: 'off', off: 'grid' } as const
 
 export type PlacementSnappingMode = keyof typeof nextSnappingMode
@@ -36,7 +104,7 @@ type PlacementView = '2d' | '3d'
 
 interface PlacementSnapping {
   mode: PlacementSnappingMode
-  step: keyof typeof nextGridStep
+  step: (typeof gridSteps)[number]
 }
 
 interface EvaluatedPlacement {
@@ -158,53 +226,7 @@ export function useNodePlacement(
     () => {
       if (!active) return
 
-      let pendingTap: 'Shift' | 'Control' | null = null
-
-      /* event 为 Esc 时取消草稿，其他键用于识别是否形成组合键 */
-      function handleKeyDown(event: KeyboardEvent) {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          cancelPlacement()
-          pendingTap = null
-          return
-        }
-        if (event.repeat && event.key === pendingTap) return
-        pendingTap = null
-        if (event.defaultPrevented || event.altKey || event.metaKey) return
-
-        const target = event.target
-        if (
-          target instanceof HTMLElement &&
-          (target.isContentEditable || target.closest('input, textarea, select'))
-        ) {
-          return
-        }
-        if (event.key === 'Shift' && !event.ctrlKey) pendingTap = 'Shift'
-        if (event.key === 'Control' && !event.shiftKey) pendingTap = 'Control'
-      }
-
-      /* 只有单独按下并释放的 event 才触发切换 */
-      function handleKeyUp(event: KeyboardEvent) {
-        if (event.key !== pendingTap) return
-        const key = pendingTap
-        pendingTap = null
-        if (!event.defaultPrevented) cycleSnappingShortcut(key)
-      }
-
-      /* 失焦时浏览器可能不发送松键，清除待识别的轻按 */
-      function clearPendingTap() {
-        pendingTap = null
-      }
-
-      window.addEventListener('keydown', handleKeyDown)
-      window.addEventListener('keyup', handleKeyUp)
-      window.addEventListener('blur', clearPendingTap)
-      /* 工具结束时释放自己的键盘入口 */
-      return () => {
-        window.removeEventListener('keydown', handleKeyDown)
-        window.removeEventListener('keyup', handleKeyUp)
-        window.removeEventListener('blur', clearPendingTap)
-      }
+      return listenForSnappingShortcuts(cycleSnappingShortcut, cancelPlacement)
     },
     [active, store],
   )
@@ -297,7 +319,7 @@ export function useNodePlacement(
   function cycleGridStep() {
     const { draft, snapping } = store.getState()
     if (!draft?.snapProfile || snapping.mode !== 'grid') return
-    updateSnapping(draft, { ...snapping, step: nextGridStep[snapping.step] })
+    updateSnapping(draft, { ...snapping, step: getNextGridStep(snapping.step) })
   }
 
   /* 用 view 短点击当时的 point 提交，失败后保留这次候选以继续调整 */

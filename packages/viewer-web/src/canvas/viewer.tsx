@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -137,11 +137,21 @@ function ReferenceOrbitControls({
   referenceRotation,
   navigation,
   navigationBlocked = false,
+  refreshHover,
 }: Pick<
   ViewerProps,
   'referenceOrigin' | 'referenceRotation' | 'navigation' | 'navigationBlocked'
->) {
+> & { refreshHover: () => void }) {
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null)
+  const previousViewportSize = useRef<RootState['size'] | null>(null)
+  useFrame(
+    /* size 改变后的首帧使用已更新的相机宽高比重算静止指针的交点 */
+    ({ size }) => {
+      if (previousViewportSize.current === size) return
+      previousViewportSize.current = size
+      refreshHover()
+    },
+  )
   const [initialTarget] = useState(referenceOrigin)
   const previousOrigin = useRef(referenceOrigin)
   const invalidate = useThree(
@@ -193,7 +203,13 @@ function ReferenceOrbitControls({
         maxDistance={50}
         onStart={navigation ? beginNavigation : undefined}
         onEnd={navigation ? endNavigation : undefined}
-        onChange={navigation ? publishNavigation : undefined}
+        onChange={
+          /* 相机更新后同步取景与悬停交点 */
+          () => {
+            if (navigation) publishNavigation()
+            refreshHover()
+          }
+        }
         // maxPolarAngle={Math.PI / 2 - 0.05}
       />
     </>
@@ -265,21 +281,34 @@ export function Viewer({
   const [sceneInput] = useState(
     /* 将手势和命中分发绑定到同一个画布实例 */
     () => {
+      let pointerEvents: ReturnType<typeof createScenePointerEvents> | undefined
       const shortClicks = trackShortClicks(
         /* 主指针离开或取消时收起预览 */
-        () => optionsRef.current.planPointer?.onMove(null),
+        () => {
+          pointerEvents?.forgetHover()
+          optionsRef.current.planPointer?.onMove(null)
+        },
       )
       return {
         handlers: shortClicks.handlers,
-        reset: shortClicks.reset,
+        /* 工作范围变化后清除上一范围的输入 */
+        reset() {
+          shortClicks.reset()
+          pointerEvents?.forgetHover()
+        },
+        /* 通知输入层更新悬停光标 */
+        refreshHover() {
+          pointerEvents?.refreshHover()
+        },
         /* store 持有当前画布的相机和拾取状态 */
         events(store: RootStore) {
-          return createScenePointerEvents(
+          pointerEvents = createScenePointerEvents(
             store,
             /* 在事件到来时读取最新参考面和回调 */
             () => optionsRef.current,
             shortClicks.acceptClick,
           )
+          return pointerEvents.events
         },
       }
     },
@@ -335,6 +364,7 @@ export function Viewer({
 
       {/* 将三维观察基准随楼层参考面平移 */}
       <ReferenceOrbitControls
+        refreshHover={sceneInput.refreshHover}
         referenceOrigin={referenceOrigin}
         referenceRotation={referenceRotation}
         navigation={navigation}

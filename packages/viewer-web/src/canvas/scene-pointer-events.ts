@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
 
 import {
   events as createPointerEvents,
@@ -10,7 +10,7 @@ import type { PlanPoint, PlanReference } from './plan-reference'
 
 interface PlanPointerHandlers {
   onMove: (point: PlanPoint | null) => void
-  onClick: (point: PlanPoint) => void
+  onClick?: (point: PlanPoint) => void
 }
 
 export interface ScenePointerOptions {
@@ -24,10 +24,11 @@ export function createScenePointerEvents(
   store: RootStore,
   readOptions: () => ScenePointerOptions,
   acceptClick: (event: MouseEvent) => boolean,
-): EventManager<HTMLElement> {
+) {
   const manager = createPointerEvents(store)
   const handlers = manager.handlers!
   const projectToPlan = createPlanPointerProjection()
+  let hoverPointer: PointerEvent | null = null
   let hasHit = false
 
   /* 用 event 的位置读取当前画布范围与相机，捕获期间移出视口时返回空值 */
@@ -53,6 +54,7 @@ export function createScenePointerEvents(
 
     const { planPointer, reference, onPointerMissed } = readOptions()
     if (planPointer) {
+      if (!planPointer.onClick) return
       const point = projectToPlan(event, frame.bounds, frame.camera, reference)
       if (point) planPointer.onClick(point)
       return
@@ -68,11 +70,12 @@ export function createScenePointerEvents(
     handlers.onPointerMove(event)
     const { planPointer, reference } = readOptions()
     if (!planPointer || !(event instanceof PointerEvent) || !event.isPrimary) return
+    hoverPointer = planPointer.onClick ? null : event
     const frame = pointerFrame(event)
     planPointer.onMove(frame && projectToPlan(event, frame.bounds, frame.camera, reference))
   }
 
-  return {
+  const events: EventManager<HTMLElement> = {
     ...manager,
     /* 复用同一次 R3F 查询的 hits 判断点击是否落在可交互对象上 */
     filter(hits) {
@@ -83,6 +86,22 @@ export function createScenePointerEvents(
       ...handlers,
       onClick: click,
       onPointerMove: move,
+    },
+  }
+
+  return {
+    events,
+    /* 工具或工作范围变化后释放旧指针 */
+    forgetHover() {
+      hoverPointer = null
+    },
+    /* 相机变化后重新投影仍在视口内的悬停位置 */
+    refreshHover() {
+      const { planPointer, reference } = readOptions()
+      if (!hoverPointer || !planPointer || planPointer.onClick) return
+      const frame = pointerFrame(hoverPointer)
+      frame?.camera.updateMatrixWorld()
+      planPointer.onMove(frame && projectToPlan(hoverPointer, frame.bounds, frame.camera, reference))
     },
   }
 }

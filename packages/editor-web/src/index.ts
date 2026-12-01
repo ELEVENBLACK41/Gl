@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-11-26；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
 
 export { EditorSidebar } from './panels/editor-sidebar'
 export { EditorViewports } from './panels/editor-viewports'
@@ -6,6 +6,7 @@ export { type CloudCover, EnvironmentPanel } from './panels/environment-panel'
 export { NodeActionMenu } from './panels/node-action-menu'
 export { useNodeSelection } from './selection/use-node-selection'
 export { type FloorMoveTarget, getFloorMoveTarget, resolveFloorMove } from './tools/floor-node-move'
+export { createDrawToolCursor, DrawToolCursor } from './tools/draw-tool-cursor'
 export { NodePlacementPreview } from './tools/node-placement-preview'
 export { PlanNodePlacementPreview } from './tools/plan-node-placement-preview'
 export { SiteBoundaryEditor } from './tools/site-boundary-editor'
