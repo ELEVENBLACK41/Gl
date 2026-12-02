@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-02；Edit By 性感蟑螂-Sliye */
 /** 定义编辑器主题与面板样式变量 */
 
 @import "@gl/ui-web/styles.css";
@@ -19,7 +19,7 @@
   --editor-sky-selected: #f3edff;
   --editor-placement-grid: #fff8e9;
   --editor-ground: #e7ece8;
-  --editor-site-fill: #afc1b3;
+  --editor-site-fill: #c1c3c5;
   --editor-site-edge: #587064;
   --editor-site-selection: #03ce9f;
   --editor-site-invalid: #ad423e;
@@ -40,7 +40,7 @@
   --editor-sky-accent: #ceb0ff;
   --editor-sky-selected: #352648;
   --editor-placement-grid: #f1eee6;
-  --editor-site-fill: #38453e;
+  --editor-site-fill: #c1c3c5;
   --editor-site-edge: #8baa9b;
   --editor-site-selection: #81d2ba;
   --editor-site-invalid: #f08982;

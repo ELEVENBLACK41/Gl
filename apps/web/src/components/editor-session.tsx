@@ -449,6 +449,11 @@ function EditableSite({
                 referenceRotation={referenceRotation}
                 cameraOffset={[0, 20, 14]}
                 atmosphereDate={Date.parse(`2026-11-26T${time}:00+08:00`)}
+                shadowRadius={(drag.draft?.valid ? drag.draft.points : boundary)?.reduce(
+                  /* radius 为已覆盖的半径，场地顶点使用以世界原点为基准的米制坐标 */
+                  (radius, [x, z]) => Math.max(radius, Math.hypot(x, z)),
+                  0,
+                )}
                 groundColor={belowSite ? undefined : palette?.groundColor}
                 navigation={navigation.scene}
                 navigationBlocked={drag.draft !== null}

@@ -46,8 +46,8 @@ export function PlanSurface({ points, reference, fillColor, edgeColor }: PlanSur
       {fillColor && (
         <mesh receiveShadow rotation={[-Math.PI / 2, 0, 0]}>
           <shapeGeometry args={[shape]} />
-          {/* 范围填色直接使用主题颜色，不参与场景光照 */}
-          <meshBasicMaterial color={fillColor} toneMapped={false} />
+          {/* 半透明场地填面随光照明暗变化，并接收构件投影 */}
+          <meshLambertMaterial color={fillColor} transparent opacity={0.45} depthWrite={false} />
         </mesh>
       )}
       <lineLoop>

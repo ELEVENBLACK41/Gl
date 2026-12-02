@@ -18,6 +18,7 @@ interface ViewerProps {
   referenceRotation: number
   cameraOffset?: [number, number, number]
   atmosphereDate?: number
+  shadowRadius?: number
   groundColor?: string
   navigation?: PlanNavigation
   navigationBlocked?: boolean
@@ -134,6 +135,7 @@ export function Viewer({
   cameraOffset,
   groundColor,
   atmosphereDate,
+  shadowRadius,
   navigation,
   navigationBlocked,
   scopeId,
@@ -223,6 +225,7 @@ export function Viewer({
         events={sceneInput.events}
         className="bg-background"
         frameloop="demand"
+        shadows="percentage"
         dpr={[1, 2]}
         camera={cameraOptions}
         onCreated={cameraOffset && !navigation ? frameInitialView : undefined}
@@ -230,7 +233,7 @@ export function Viewer({
       >
         {/* 晴空背景使用独立于楼层的固定示例场址 */}
         {/* 大气组件按宿主提供的时刻绘制北京天空 */}
-        <Scene date={atmosphereDate} />
+        <Scene date={atmosphereDate} shadowRadius={shadowRadius} />
         {/* 从当前三维相机同步方位和位置 */}
         <CameraOrientation output={orientationOutput} />
         {/* 固定环境光让构件材质在编辑时可见 */}

@@ -4,7 +4,7 @@
  * 最后修改时间：2026-12-02；Edit By 性感蟑螂-Sliye
  * 按北京当地时刻绘制天空、恒星和场景光照
  */
-import { useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { EffectComposer } from '@react-three/postprocessing'
 import {
   type PrecomputedTextures,
@@ -21,7 +21,7 @@ import {
   SunLight,
 } from '@takram/three-atmosphere/r3f'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Matrix4, SRGBColorSpace } from 'three'
+import { type AmbientLight, type DirectionalLight, MathUtils, Matrix4, Mesh, Sphere, SRGBColorSpace, Vector3 } from 'three'
 
 /* 北京市中心参考点，按 WGS84 椭球面高 0 米建立北、上、东局部坐标系 */
 /* 东经决定北京所在的经线；乘 π/180 把角度换成 Math.sin、Math.cos 使用的弧度 */
@@ -60,9 +60,54 @@ const starsDataUrl = new URL('./stars.bin', import.meta.url).href
 
 /* 恒星方向只需从地心坐标转回本地轴向 */
 const starsFrame = new Matrix4().extractRotation(beijingFrame).transpose()
+const localUpECEF = new Vector3().setFromMatrixColumn(beijingFrame, 1)
 
-/* date 为宿主提供的毫秒时间戳，独立视口默认显示北京示例日中午 */
-export const Scene = ({ date = Date.UTC(2026, 10, 26, 4) }: { date?: number }) => {
+/* light 使用以场地原点为中心、半径为 extent 的正交阴影范围 */
+function fitShadowCamera(light: DirectionalLight, extent: number) {
+  const camera = light.shadow.camera
+  if (camera.right === extent) return
+  camera.left = camera.bottom = -extent
+  camera.right = camera.top = extent
+  camera.far = extent * 4
+  camera.updateProjectionMatrix()
+}
+
+/* date 为宿主时间戳，shadowRadius 为场地覆盖半径，供日月共用阴影范围 */
+export const Scene = ({ date = Date.UTC(2026, 10, 26, 4), shadowRadius = 0 }: { date?: number; shadowRadius?: number }) => {
+  const atmosphereRef = useRef<AtmosphereApi | null>(null)
+  const sunRef = useRef<React.ComponentRef<typeof SunLight>>(null)
+  const moonRef = useRef<DirectionalLight>(null)
+  const ambientRef = useRef<AmbientLight>(null)
+  const [bounds] = useState(() => new Sphere())
+  /* 在按需绘制前同步日月交接，月升和暮光在地平线附近连续变化 */
+  useFrame(({ scene }) => {
+    const atmosphere = atmosphereRef.current
+    const moon = moonRef.current
+    const sun = sunRef.current
+    const ambient = ambientRef.current
+    if (!atmosphere || !moon || !sun || !ambient) return
+    let extent = Math.max(16, shadowRadius + 8)
+    /* object 为可见场景对象，高楼层的投影构件也须纳入阴影相机 */
+    scene.traverseVisible((object) => {
+      if (!(object instanceof Mesh) || !object.castShadow) return
+      const geometry = object.geometry
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere()
+      object.updateWorldMatrix(true, false)
+      bounds.copy(geometry.boundingSphere).applyMatrix4(object.matrixWorld)
+      extent = Math.max(extent, bounds.center.length() + bounds.radius + 1)
+    })
+    sun.distance = extent * 2
+    fitShadowCamera(sun, extent)
+    fitShadowCamera(moon, extent)
+    const sunHeight = localUpECEF.dot(atmosphere.sunDirection)
+    const night = 1 - MathUtils.smoothstep(sunHeight, -0.105, 0)
+    moon.position.copy(atmosphere.moonDirection).transformDirection(starsFrame)
+    moon.intensity = 0.55 * night * MathUtils.smoothstep(moon.position.y, 0, 0.09)
+    moon.position.multiplyScalar(extent * 2)
+    moon.castShadow = moon.intensity > 0
+    sun.castShadow = sunHeight > 0
+    ambient.intensity = 0.18 * night
+  }, -1)
   const skyRef = useRef<React.ComponentRef<typeof Sky>>(null)
   const [stars, setStars] = useState<React.ComponentRef<typeof Stars> | null>(null)
   const gl = useThree((state) => state.gl)
@@ -98,6 +143,7 @@ export const Scene = ({ date = Date.UTC(2026, 10, 26, 4) }: { date?: number }) =
   /* atmosphere 是大气实例，通过它设置编辑器世界坐标到地球坐标的变换 */
   const setAtmosphere = useCallback(
     (atmosphere: AtmosphereApi | null) => {
+      atmosphereRef.current = atmosphere
       if (!atmosphere) return
 
       /* 三列分别为北、上、东单位向量，最后一列是北京参考点的地心坐标 */
@@ -181,18 +227,25 @@ export const Scene = ({ date = Date.UTC(2026, 10, 26, 4) }: { date?: number }) =
       ref={setAtmosphere}
       textures={textures}
       date={date}
-      ground={false} //不需要绘制地面 默认底色为黑色
+      // ground={false} //不需要绘制地面 默认底色为黑色
     >
       {/* 天空根据相机观察方向绘制大气背景 */}
-      <Sky ref={skyRef} />
+      {/* 月盘放大 20%，按半径倍率的平方补偿月面亮度 */}
+      <Sky ref={skyRef} moonAngularRadius={0.0054} lunarRadianceScale={3.6} />
       {/* 把随时间旋转的星表方向转换为北京本地的北、上、东坐标 */}
       <group matrix={starsFrame} matrixAutoUpdate={false}>
         {/* 星表与天空共用时间、大气纹理和光照方向 */}
         <Stars ref={setStars} data={starsDataUrl} pointSize={1.7} intensity={20} renderOrder={1} />
       </group>
       <group>
-        <SkyLight intensity={6} />
-        <SunLight intensity={5} />
+        {/* 天空散射照亮日间的背光面 */}
+        <SkyLight intensity={10} />
+        {/* 太阳灯随当地太阳方向投射日影 */}
+        <SunLight ref={sunRef} intensity={4} />
+        {/* 月光方向跟随月盘，月相不参与强度计算 */}
+        <directionalLight ref={moonRef} intensity={0} shadow-mapSize={[1024, 1024]} shadow-normalBias={0.015} />
+        {/* 夜间底光保留背光面与无月时的建筑轮廓 */}
+        <ambientLight ref={ambientRef} intensity={0} />
       </group>
       {/* 将场景亮度转换为屏幕可显示的颜色 */}
       <EffectComposer>
