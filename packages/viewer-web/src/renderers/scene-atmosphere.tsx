@@ -5,7 +5,7 @@
  * 此文件为天空和大气渲染的占位文件，使用 three.js 的 Sky 和 Atmosphere 组件
  */
 import { useThree } from '@react-three/fiber'
-import { EffectComposer, ToneMapping } from '@react-three/postprocessing'
+import { EffectComposer } from '@react-three/postprocessing'
 import {
   type PrecomputedTextures,
   PrecomputedTexturesGenerator,
@@ -18,7 +18,6 @@ import {
   SkyLight,
   SunLight,
 } from '@takram/three-atmosphere/r3f'
-import { ToneMappingMode } from 'postprocessing'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { SRGBColorSpace } from 'three'
 
@@ -30,7 +29,6 @@ export const Scene = () => {
   const skyRef = useRef<React.ComponentRef<typeof Sky>>(null)
   const gl = useThree((state) => state.gl)
   const invalidate = useThree((state) => state.invalidate)
-
   const [textures, setTextures] = useState<PrecomputedTextures>()
 
   /* 让天空与合成器共用生成器的纹理，光照数据读回后刷新静止的视口 */
@@ -89,13 +87,18 @@ export const Scene = () => {
     /* parameters 提供当前输出色域，renderer 交给大气材质完成多渲染目标适配 */
     material.onBeforeCompile = function (parameters, renderer) {
       parameters.fragmentShader = parameters.fragmentShader
-        .replace('void main()', `#include <tonemapping_pars_fragment>
+        .replace(
+          'void main()',
+          `#include <tonemapping_pars_fragment>
           #include <colorspace_pars_fragment>
-          void main()`)
-        .replace('#include <mrt_output>', `
+          void main()`,
+        )
+        .replace(
+          '#include <mrt_output>',`
           outputColor.rgb = ACESFilmicToneMapping(outputColor.rgb * 10.0);
           ${parameters.outputColorSpace === SRGBColorSpace ? 'outputColor = sRGBTransferOETF(outputColor);' : ''}
-          #include <mrt_output>`)
+          #include <mrt_output>`,
+        )
       originalCompile.call(this, parameters, renderer)
     }
     material.needsUpdate = true
