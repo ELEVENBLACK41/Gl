@@ -8,6 +8,7 @@ import { Canvas, type RootState, type RootStore, useFrame, useThree } from '@rea
 import { type ComponentRef, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { trackShortClicks } from '../interaction/short-click'
 import { Scene } from '../renderers/scene-atmosphere'
+import { CameraOrientation, CameraOrientationReadout } from './camera-orientation'
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
 import { type PlanNavigation, useOrbitNavigation } from './use-orbit-navigation'
@@ -141,6 +142,7 @@ export function Viewer({
   planPointer,
   children,
 }: ViewerProps) {
+  const orientationOutput = useRef<HTMLOutputElement>(null)
   const [x, y, z] = referenceOrigin
   const [dx, dy, dz] = cameraOffset ?? [4, 3, 5]
   const [cameraOptions] = useState(
@@ -213,42 +215,49 @@ export function Viewer({
   }
 
   return (
-    /* R3F 画布持有相机、渲染循环与拾取状态 */
-    <Canvas
-      {...sceneInput.handlers}
-      events={sceneInput.events}
-      className="bg-background"
-      frameloop="demand"
-      dpr={[1, 2]}
-      camera={cameraOptions}
-      onCreated={cameraOffset && !navigation ? frameInitialView : undefined}
-      fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
-    >
-      {/* 晴空背景使用独立于楼层的固定示例场址 */}
-      {/* 大气组件按宿主提供的时刻绘制北京天空 */}
-      <Scene date={atmosphereDate} />
-      {/* 固定环境光让构件材质在编辑时可见 */}
-      {/* <ambientLight intensity={1.25} /> */}
-      {/* 固定编辑补光区分构件顶面与侧面，独立于环境面板 */}
-      {/* <directionalLight position={[3, 5, 2]} intensity={1.1} /> */}
-      {groundColor && (
-        <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          {/* 默认场景地面 */}
-          <planeGeometry args={[1000, 1000]} />
-          {/* 使用宿主提供的地面颜色 */}
-          <meshLambertMaterial color={groundColor} />
-        </mesh>
-      )}
-      {children}
+    /* 读数与所属画布共享定位范围，分屏时随视口缩放 */
+    <div className="relative size-full min-h-0 min-w-0">
+      {/* R3F 画布持有相机、渲染循环与拾取状态 */}
+      <Canvas
+        {...sceneInput.handlers}
+        events={sceneInput.events}
+        className="bg-background"
+        frameloop="demand"
+        dpr={[1, 2]}
+        camera={cameraOptions}
+        onCreated={cameraOffset && !navigation ? frameInitialView : undefined}
+        fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
+      >
+        {/* 晴空背景使用独立于楼层的固定示例场址 */}
+        {/* 大气组件按宿主提供的时刻绘制北京天空 */}
+        <Scene date={atmosphereDate} />
+        {/* 从当前三维相机同步方位和位置 */}
+        <CameraOrientation output={orientationOutput} />
+        {/* 固定环境光让构件材质在编辑时可见 */}
+        {/* <ambientLight intensity={1.25} /> */}
+        {/* 固定编辑补光区分构件顶面与侧面，独立于环境面板 */}
+        {/* <directionalLight position={[3, 5, 2]} intensity={1.1} /> */}
+        {groundColor && (
+          <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            {/* 默认场景地面 */}
+            <planeGeometry args={[1000, 1000]} />
+            {/* 使用宿主提供的地面颜色 */}
+            <meshLambertMaterial color={groundColor} />
+          </mesh>
+        )}
+        {children}
 
-      {/* 将三维观察基准随楼层参考面平移 */}
-      <ReferenceOrbitControls
-        refreshHover={sceneInput.refreshHover}
-        referenceOrigin={referenceOrigin}
-        referenceRotation={referenceRotation}
-        navigation={navigation}
-        navigationBlocked={navigationBlocked}
-      />
-    </Canvas>
+        {/* 将三维观察基准随楼层参考面平移 */}
+        <ReferenceOrbitControls
+          refreshHover={sceneInput.refreshHover}
+          referenceOrigin={referenceOrigin}
+          referenceRotation={referenceRotation}
+          navigation={navigation}
+          navigationBlocked={navigationBlocked}
+        />
+      </Canvas>
+      {/* 屏幕角落的只读坐标与方位说明 */}
+      <CameraOrientationReadout output={orientationOutput} />
+    </div>
   )
 }
