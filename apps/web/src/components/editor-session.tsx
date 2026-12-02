@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-02；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
 
 'use client'
@@ -448,6 +448,7 @@ function EditableSite({
                 referenceOrigin={referenceOrigin}
                 referenceRotation={referenceRotation}
                 cameraOffset={[0, 20, 14]}
+                atmosphereDate={Date.parse(`2026-11-26T${time}:00+08:00`)}
                 groundColor={belowSite ? undefined : palette?.groundColor}
                 navigation={navigation.scene}
                 navigationBlocked={drag.draft !== null}

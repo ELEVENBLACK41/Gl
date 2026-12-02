@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-02；Edit By 性感蟑螂-Sliye */
 /** 管理三维编辑画布、相机导航与工作面输入 */
 
 'use client'
@@ -16,6 +16,7 @@ interface ViewerProps {
   referenceOrigin: [number, number, number]
   referenceRotation: number
   cameraOffset?: [number, number, number]
+  atmosphereDate?: number
   groundColor?: string
   navigation?: PlanNavigation
   navigationBlocked?: boolean
@@ -119,6 +120,7 @@ function ReferenceOrbitControls({
 
 /*
  * 以 referenceOrigin 和 referenceRotation 定位观察基准，cameraOffset 指定初始相机相对参考点的偏移
+ * atmosphereDate 指定天空预览的毫秒时间戳
  * groundColor 控制场景基准面颜色，children 由宿主提供场景内容
  * navigation 可接入取景同步，navigationBlocked 在手柄使用投影时暂停导航
  * scopeId 与 layoutRevision 标识拾取范围，变化时结束旧输入
@@ -130,6 +132,7 @@ export function Viewer({
   referenceRotation,
   cameraOffset,
   groundColor,
+  atmosphereDate,
   navigation,
   navigationBlocked,
   scopeId,
@@ -222,7 +225,8 @@ export function Viewer({
       fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
     >
       {/* 晴空背景使用独立于楼层的固定示例场址 */}
-      <Scene />
+      {/* 大气组件按宿主提供的时刻绘制北京天空 */}
+      <Scene date={atmosphereDate} />
       {/* 固定环境光让构件材质在编辑时可见 */}
       {/* <ambientLight intensity={1.25} /> */}
       {/* 固定编辑补光区分构件顶面与侧面，独立于环境面板 */}

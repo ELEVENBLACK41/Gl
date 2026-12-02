@@ -21,11 +21,19 @@ import {
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { SRGBColorSpace } from 'three'
 
-/* 秋分附近的 UTC 正午，便于在零度经线观察白天天空 */
-const previewDate = new Date('2026-11-20T12:00:00Z')
+/* 北京市中心参考点，按 WGS84 椭球面高 0 米建立北、上、东局部坐标系 */
+const longitude = 116.4074 * Math.PI / 180
+const latitude = 39.9042 * Math.PI / 180
+const sinLon = Math.sin(longitude)
+const cosLon = Math.cos(longitude)
+const sinLat = Math.sin(latitude)
+const cosLat = Math.cos(latitude)
+const flattening = 1 / 298.257223563
+const eccentricitySquared = flattening * (2 - flattening)
+const primeVerticalRadius = 6378137 / Math.sqrt(1 - eccentricitySquared * sinLat ** 2)
 
-/* 为按需视口准备大气纹理并组装天空与光源 */
-export const Scene = () => {
+/* date 为宿主提供的毫秒时间戳，独立视口默认显示北京示例日中午 */
+export const Scene = ({ date = Date.UTC(2026, 10, 26, 4) }: { date?: number }) => {
   const skyRef = useRef<React.ComponentRef<typeof Sky>>(null)
   const gl = useThree((state) => state.gl)
   const invalidate = useThree((state) => state.invalidate)
@@ -62,8 +70,13 @@ export const Scene = () => {
     (atmosphere: AtmosphereApi | null) => {
       if (!atmosphere) return
 
-      /* 本地 X 朝北、Y 朝上、Z 朝东；6378137 是 WGS84 赤道半径，单位为米 */
-      atmosphere.worldToECEFMatrix.set(0, 1, 0, 6378137, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1)
+      /* 三列分别为北、上、东单位向量，最后一列是北京参考点的地心坐标 */
+      atmosphere.worldToECEFMatrix.set(
+        -sinLat * cosLon, cosLat * cosLon, -sinLon, primeVerticalRadius * cosLat * cosLon,
+        -sinLat * sinLon, cosLat * sinLon, cosLon, primeVerticalRadius * cosLat * sinLon,
+        cosLat, sinLat, 0, primeVerticalRadius * (1 - eccentricitySquared) * sinLat,
+        0, 0, 0, 1,
+      )
       invalidate()
     },
     [invalidate],
@@ -112,21 +125,26 @@ export const Scene = () => {
     }
   }, [gl, invalidate, textures])
 
+  /* 面板更新时刻后，为按需画布请求一帧以显示新的日月方向 */
+  useEffect(() => {
+    invalidate()
+  }, [date, invalidate])
+
   if (!textures) return null
 
   return (
-    /* 大气上下文提供固定时刻的太阳方向与散射数据 */
+    /* 大气上下文提供所选时刻的太阳方向与散射数据 */
     <Atmosphere
       ref={setAtmosphere}
       textures={textures}
-      date={previewDate}
+      date={date}
       ground={false} //不需要绘制地面 默认底色为黑色
     >
       {/* 天空根据相机观察方向绘制大气背景 */}
       <Sky ref={skyRef} />
       <group>
-        <SkyLight intensity={7} />
-        <SunLight intensity={1.6} />
+        <SkyLight intensity={6} />
+        <SunLight intensity={1.8} />
       </group>
       {/* 将场景亮度转换为屏幕可显示的颜色 */}
       <EffectComposer>
