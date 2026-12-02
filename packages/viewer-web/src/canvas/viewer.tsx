@@ -240,7 +240,7 @@ export function Viewer({
         {groundColor && (
           <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
             {/* 默认场景地面 */}
-            <planeGeometry args={[1000, 1000]} />
+            {/* <planeGeometry args={[1000, 1000]} /> */}
             {/* 使用宿主提供的地面颜色 */}
             <meshLambertMaterial color={groundColor} />
           </mesh>

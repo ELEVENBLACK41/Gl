@@ -25,9 +25,9 @@ import { Matrix4, SRGBColorSpace } from 'three'
 
 /* 北京市中心参考点，按 WGS84 椭球面高 0 米建立北、上、东局部坐标系 */
 /* 东经决定北京所在的经线；乘 π/180 把角度换成 Math.sin、Math.cos 使用的弧度 */
-const longitude = 116.4074 * Math.PI / 180
+const longitude = (116.4074 * Math.PI) / 180
 /* 北纬决定北京在这条经线上的位置，同样换成弧度 */
-const latitude = 39.9042 * Math.PI / 180
+const latitude = (39.9042 * Math.PI) / 180
 /* 经度的正弦和余弦用于计算各个本地方向在赤道平面上的分量 */
 const sinLon = Math.sin(longitude)
 const cosLon = Math.cos(longitude)
@@ -192,7 +192,7 @@ export const Scene = ({ date = Date.UTC(2026, 10, 26, 4) }: { date?: number }) =
       </group>
       <group>
         <SkyLight intensity={6} />
-        <SunLight intensity={2} />
+        <SunLight intensity={5} />
       </group>
       {/* 将场景亮度转换为屏幕可显示的颜色 */}
       <EffectComposer>

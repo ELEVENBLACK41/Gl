@@ -1,5 +1,7 @@
-/* 最后修改时间：2026-11-26；Edit By 性感蟑螂-Sliye */
-// 此文件为拖动场地角点的编辑工具，提供轮廓预览、边长标注和合法性校验
+/**
+ * 绘制场地范围的填色与轮廓
+ * 最后修改时间：2026-12-02；Edit By 性感蟑螂-Sliye
+ */
 import { useMemo } from 'react'
 import { Shape, Vector2 } from 'three'
 import type { PlanPoint, PlanReference } from '../canvas/plan-reference'
@@ -42,11 +44,10 @@ export function PlanSurface({ points, reference, fillColor, edgeColor }: PlanSur
       rotation={reference ? [0, reference.rotation, 0] : undefined}
     >
       {fillColor && (
-        // receiveShadow 让地面投影落在场地内侧
         <mesh receiveShadow rotation={[-Math.PI / 2, 0, 0]}>
           <shapeGeometry args={[shape]} />
-          {/* 场地填面承接正式构件的投影 */}
-          <meshLambertMaterial color={fillColor} />
+          {/* 范围填色直接使用主题颜色，不参与场景光照 */}
+          <meshBasicMaterial color={fillColor} toneMapped={false} />
         </mesh>
       )}
       <lineLoop>
