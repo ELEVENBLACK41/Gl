@@ -1,6 +1,7 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/** 在主场景深度上合成悬停和选中轮廓
+ * 最后修改时间：2026-12-02；Edit By 性感蟑螂-Sliye */
 
-import { useFrame, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import { type RefObject, useLayoutEffect, useMemo } from 'react'
 import {
   DepthTexture,
@@ -93,6 +94,7 @@ export function SceneOutlines({
   hovered?: OutlineTarget
   selected?: OutlineTarget
 }) {
+  const scene = useThree((state) => state.scene)
   const resources = useMemo(createOutlineResources, [])
   const invalidate = useThree(
     /* 请求当前按需视口刷新 */
@@ -116,10 +118,13 @@ export function SceneOutlines({
     [resources, invalidate],
   )
 
-  useFrame(
-    /* 先绘制真实场景保留其深度，再逐个绘制目标子树，无需遍历其他节点来生成遮罩 */
-    ({ gl, scene, camera }) => {
-      gl.render(scene, camera)
+  useLayoutEffect(() => {
+    const previous = scene.onAfterRender
+    /* 在主场景完成颜色和深度绘制后，将目标轮廓写入相同的渲染缓冲 */
+    scene.onAfterRender = function (...args) {
+      previous.apply(this, args)
+      const [gl, , camera] = args
+      if (scene.overrideMaterial) return
       const { target, maskScene, material, depth } = resources
       const { bufferSize, radius } = resources.uniforms
       gl.getDrawingBufferSize(bufferSize.value)
@@ -155,8 +160,11 @@ export function SceneOutlines({
         gl.setRenderTarget(destination)
         gl.autoClear = autoClear
       }
-    },
-    1,
-  )
+    }
+    /* 卸载轮廓时恢复场景原有的渲染回调 */
+    return () => {
+      scene.onAfterRender = previous
+    }
+  }, [scene, resources, hovered, selected])
   return null
 }
