@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-02；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-03；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
 
 'use client'
@@ -449,6 +449,7 @@ function EditableSite({
                 referenceRotation={referenceRotation}
                 cameraOffset={[0, 20, 14]}
                 atmosphereDate={Date.parse(`2026-11-26T${time}:00+08:00`)}
+                cloudCoverage={cloudCover / 100}
                 shadowRadius={(drag.draft?.valid ? drag.draft.points : boundary)?.reduce(
                   /* radius 为已覆盖的半径，场地顶点使用以世界原点为基准的米制坐标 */
                   (radius, [x, z]) => Math.max(radius, Math.hypot(x, z)),

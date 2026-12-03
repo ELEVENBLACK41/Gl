@@ -18,6 +18,7 @@ interface ViewerProps {
   referenceRotation: number
   cameraOffset?: [number, number, number]
   atmosphereDate?: number
+  cloudCoverage?: number
   shadowRadius?: number
   groundColor?: string
   navigation?: PlanNavigation
@@ -123,6 +124,7 @@ function ReferenceOrbitControls({
 /*
  * 以 referenceOrigin 和 referenceRotation 定位观察基准，cameraOffset 指定初始相机相对参考点的偏移
  * atmosphereDate 指定天空预览的毫秒时间戳
+ * cloudCoverage 指定 0 到 1 的云层覆盖率
  * groundColor 控制场景基准面颜色，children 由宿主提供场景内容
  * navigation 可接入取景同步，navigationBlocked 在手柄使用投影时暂停导航
  * scopeId 与 layoutRevision 标识拾取范围，变化时结束旧输入
@@ -135,6 +137,7 @@ export function Viewer({
   cameraOffset,
   groundColor,
   atmosphereDate,
+  cloudCoverage,
   shadowRadius,
   navigation,
   navigationBlocked,
@@ -151,7 +154,7 @@ export function Viewer({
     /* Canvas 只用首次参考原点初始化相机，切层的位移交给现有轨道控制器 */
     () => {
       const position: [number, number, number] = [x + dx, y + dy, z + dz]
-      return { position, fov: 45, near: 0.1, far: 100 }
+      return { position, fov: 45, near: 0.1, far: 1000000 }
     },
   )
   const pointerOptions: ScenePointerOptions = {
@@ -224,7 +227,7 @@ export function Viewer({
         {...sceneInput.handlers}
         events={sceneInput.events}
         className="bg-background"
-        frameloop="demand"
+        frameloop="always"
         shadows="percentage"
         dpr={[1, 2]}
         camera={cameraOptions}
@@ -233,7 +236,12 @@ export function Viewer({
       >
         {/* 晴空背景使用独立于楼层的固定示例场址 */}
         {/* 大气组件按宿主提供的时刻绘制北京天空 */}
-        <Scene date={atmosphereDate} shadowRadius={shadowRadius} groundColor={groundColor} />
+        <Scene
+          date={atmosphereDate}
+          cloudCoverage={cloudCoverage}
+          shadowRadius={shadowRadius}
+          groundColor={groundColor}
+        />
         {/* 从当前三维相机同步方位和位置 */}
         <CameraOrientation output={orientationOutput} />
         {/* 固定环境光让构件材质在编辑时可见 */}

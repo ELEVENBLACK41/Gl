@@ -12,12 +12,12 @@ import {
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { formatTime, SunTimeArc } from './sun-time-arc'
 
-const cloudLevels = [0, 45, 70, 90] as const
+const cloudLevels = [0, 20, 45, 90] as const
 export type CloudCover = (typeof cloudLevels)[number]
 const cloudPresets = {
   0: { label: '晴朗', icon: SunIcon },
-  45: { label: '少云', icon: CloudSunIcon },
-  70: { label: '多云', icon: CloudyIcon },
+  20: { label: '少云', icon: CloudSunIcon },
+  45: { label: '多云', icon: CloudyIcon },
   90: { label: '阴天', icon: CloudIcon },
 }
 

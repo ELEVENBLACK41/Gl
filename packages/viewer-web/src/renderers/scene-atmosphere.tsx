@@ -13,6 +13,7 @@ import {
   StarsMaterial,
 } from '@takram/three-atmosphere'
 import {
+  AerialPerspective,
   Atmosphere,
   type AtmosphereApi,
   Sky,
@@ -20,6 +21,7 @@ import {
   Stars,
   SunLight,
 } from '@takram/three-atmosphere/r3f'
+import { Clouds } from '@takram/three-clouds/r3f'
 import { LensFlare } from '@takram/three-geospatial-effects/r3f'
 import { ToneMappingMode } from 'postprocessing'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -328,7 +330,13 @@ export const Scene = ({
         <directionalLight ref={fillRef} position={[-3, 5, 2.5]} intensity={0} />
       </group>
       {/* 天空独占半浮点颜色缓冲，前景继续直接写入画布 */}
-      <EffectComposer scene={skyScene} multisampling={0}>
+      <EffectComposer enableNormalPass scene={skyScene} multisampling={0}>
+        {/* 体积云 */}
+        <Clouds qualityPreset="high" coverage={0.2} />
+
+        {/* 空气透视，将体积云合成到现有天空 */}
+        <AerialPerspective sky={false} />
+
         {/* 从天空的高亮区域生成镜头辉光 */}
         <LensFlare intensity={0.002} />
         {/* 辉光叠加后使用 AgX 压缩天空高光 */}
