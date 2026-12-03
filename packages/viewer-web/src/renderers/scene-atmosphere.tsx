@@ -35,6 +35,9 @@ import {
   Vector3,
 } from 'three'
 
+/* 远景地表与天空共用地平线上下 3° 的底光过渡范围 */
+const twilightSine = Math.sin(MathUtils.degToRad(3))
+
 /* 北京市中心参考点，按 WGS84 椭球面高 0 米建立北、上、东局部坐标系 */
 /* 东经决定北京所在的经线；乘 π/180 把角度换成 Math.sin、Math.cos 使用的弧度 */
 const longitude = (116.4074 * Math.PI) / 180
@@ -99,6 +102,7 @@ export const Scene = ({
   const sunRef = useRef<React.ComponentRef<typeof SunLight>>(null)
   const moonRef = useRef<DirectionalLight>(null)
   const ambientRef = useRef<AmbientLight>(null)
+  const fillRef = useRef<DirectionalLight>(null)
   const [bounds] = useState(() => new Sphere())
   /* 在按需绘制前同步日月交接，月升和暮光在地平线附近连续变化 */
   useFrame(({ scene }) => {
@@ -106,7 +110,8 @@ export const Scene = ({
     const moon = moonRef.current
     const sun = sunRef.current
     const ambient = ambientRef.current
-    if (!atmosphere || !moon || !sun || !ambient) return
+    const fill = fillRef.current
+    if (!atmosphere || !moon || !sun || !ambient || !fill) return
     let extent = Math.max(16, shadowRadius + 8)
     /* object 为可见场景对象，高楼层的投影构件也须纳入阴影相机 */
     scene.traverseVisible((object) => {
@@ -123,11 +128,17 @@ export const Scene = ({
     const sunHeight = localUpECEF.dot(atmosphere.sunDirection)
     const night = 1 - MathUtils.smoothstep(sunHeight, -0.105, 0)
     moon.position.copy(atmosphere.moonDirection).transformDirection(starsFrame)
-    moon.intensity = 0.55 * night * MathUtils.smoothstep(moon.position.y, 0, 0.09)
+    const moonWeight = night * MathUtils.smoothstep(moon.position.y, 0, 0.09)
+    moon.intensity = 0.55 * moonWeight
     moon.position.multiplyScalar(extent * 2)
     moon.castShadow = moon.intensity > 0
     sun.castShadow = sunHeight > 0
-    ambient.intensity = 0.18 * night
+    /* 太阳从 6° 降到地平线时逐渐补光，月光接替后回到夜间基础亮度 */
+    const lowSun = 1 - MathUtils.smoothstep(sunHeight, 0, 0.105)
+    // 无月光环境补光 0.35  有则0.5  更亮一点
+    ambient.intensity = lowSun * MathUtils.lerp(0.35, 0.5, moonWeight)
+    /* 无月光时以弱侧光区分构件朝向，避免各个面只有一样的环境光 */
+    fill.intensity = 0.3 * lowSun * (1 - moonWeight)
   }, -1)
   /* 独立天空场景只收集天体，主场景保留原有深度和工具颜色 */
   const [skyScene] = useState(() => new ThreeScene())
@@ -183,19 +194,41 @@ export const Scene = ({
       const originalCompile = material.onBeforeCompile
       /* parameters 提供线性输出着色器，renderer 交给大气库适配渲染目标 */
       material.onBeforeCompile = function (parameters, renderer) {
-        parameters.fragmentShader = parameters.fragmentShader.replace(
-          '#include <mrt_output>',
-          /* 半浮点通道最多容纳 65504，给正午日盘的辉光合成留出余量 */
-          'outputColor.rgb = min(outputColor.rgb * 10.0, vec3(60000.0));\n#include <mrt_output>',
-        )
-        /* 以当地太阳高度控制暮光，太阳从地平线落到 -12° 时逐渐显出完整星光 */
+        /* 底光在太阳从 +3° 落到 -3° 期间接替日光，星点仍在 -12° 完全显现 */
+        parameters.fragmentShader = parameters.fragmentShader
+          .replace(
+            'void main() {',
+            `void main() {
+              vec3 localUp = normalize(vCameraPosition);
+              float sunHeight = dot(localUp, sunDirection);`,
+          )
+          .replace(
+            '#include <mrt_output>',
+            /* 沿用大气的瑞利散射色，天空按仰角渐变，地表按主题反照率接收底光 */
+            `float fillWeight = 1.0 - smoothstep(-${twilightSine}, ${twilightSine}, sunHeight);
+             if (fillWeight > 0.0) {
+               float cameraRadius = length(vCameraPosition);
+               float atmosphereWeight = 1.0 - smoothstep(ATMOSPHERE.bottom_radius, ATMOSPHERE.top_radius, cameraRadius);
+               vec3 nightTint = mix(vec3(1.0), normalize(ATMOSPHERE.rayleigh_scattering), 0.6);
+               float viewHeight = dot(localUp, normalize(vRayDirection));
+               vec3 fill = nightTint * mix(0.00295, 0.0017, sqrt(max(viewHeight, 0.0)));
+               #ifdef GROUND_ALBEDO
+                 if (intersectsGround) fill = nightTint * groundAlbedo * 0.0075;
+               #else
+                 if (RayIntersectsGround(ATMOSPHERE, cameraRadius, viewHeight)) fill = vec3(0.0);
+               #endif
+               outputColor.rgb += fill * fillWeight * atmosphereWeight;
+             }
+             /* 半浮点通道最多容纳 65504，给正午日盘的辉光合成留出余量 */
+             outputColor.rgb = min(outputColor.rgb * 10.0, vec3(60000.0));
+             #include <mrt_output>`,
+          )
         if (material instanceof StarsMaterial) {
           parameters.fragmentShader = parameters.fragmentShader.replace(
             'radiance += transmittance * vColor;',
-            `float sunAltitudeSine = dot(normalize(vCameraPosition), sunDirection);
-             float visibility = 1.0 - smoothstep(sin(radians(-12.0)), 0.0, sunAltitudeSine);
-             if (visibility == 0.0) discard;
-             radiance += transmittance * vColor * visibility;`,
+            `float nightWeight = 1.0 - smoothstep(sin(radians(-12.0)), 0.0, sunHeight);
+             if (nightWeight == 0.0) discard;
+             radiance += transmittance * vColor * nightWeight;`,
           )
         }
         originalCompile.call(this, parameters, renderer)
@@ -251,11 +284,22 @@ export const Scene = ({
         <>
           {/* 天空根据相机观察方向绘制大气背景 */}
           {/* 月盘放大 20%，按半径倍率的平方补偿月面亮度 */}
-          <Sky ref={skyRef} moonAngularRadius={0.0054} lunarRadianceScale={3.6} groundAlbedo={groundAlbedo} />
+          <Sky
+            ref={skyRef}
+            moonAngularRadius={0.0054}
+            lunarRadianceScale={3.6}
+            groundAlbedo={groundAlbedo}
+          />
           {/* 把随时间旋转的星表方向转换为北京本地的北、上、东坐标 */}
           <group matrix={starsFrame} matrixAutoUpdate={false}>
             {/* 星表与天空共用时间、大气纹理和光照方向 */}
-            <Stars ref={setStars} data={starsDataUrl} pointSize={1.7} intensity={20} renderOrder={1} />
+            <Stars
+              ref={setStars}
+              data={starsDataUrl}
+              pointSize={1.7}
+              intensity={20}
+              renderOrder={1}
+            />
           </group>
         </>,
         skyScene,
@@ -264,8 +308,14 @@ export const Scene = ({
         {/* 天空散射照亮日间的背光面 */}
         <SkyLight intensity={10} />
         {/* 太阳灯随当地太阳方向投射日影 */}
-        <SunLight ref={sunRef} intensity={4} />
-        {/* 月光方向跟随月盘，月相不参与强度计算 */}
+        <SunLight
+          ref={sunRef}
+          intensity={4}
+          shadow-mapSize={[2048, 2048]} //阴影分辨率，越高越精细
+          shadow-normalBias={0.015} //	缓解表面阴影条纹、自阴影问题
+          shadow-radius={2} //阴影边缘柔和程度，越大越模糊
+        />
+        {/* 月光方向跟随月盘，月相不参与强度计算 因为这个库就没有月光 只能给个直光模拟*/}
         <directionalLight
           ref={moonRef}
           intensity={0}
@@ -274,13 +324,15 @@ export const Scene = ({
         />
         {/* 夜间底光保留背光面与无月时的建筑轮廓 */}
         <ambientLight ref={ambientRef} intensity={0} />
+        {/* 暮光和无月夜间的编辑补光，仅为构件提供明暗层次 */}
+        <directionalLight ref={fillRef} position={[-3, 5, 2.5]} intensity={0} />
       </group>
       {/* 天空独占半浮点颜色缓冲，前景继续直接写入画布 */}
       <EffectComposer scene={skyScene} multisampling={0}>
         {/* 从天空的高亮区域生成镜头辉光 */}
         <LensFlare intensity={0.002} />
         {/* 辉光叠加后使用 AgX 压缩天空高光 */}
-         {/* LINEAR,
+        {/* LINEAR,
             REINHARD,
             REINHARD2,
             REINHARD2_ADAPTIVE,
