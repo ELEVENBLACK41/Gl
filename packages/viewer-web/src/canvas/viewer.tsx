@@ -227,7 +227,7 @@ export function Viewer({
         {...sceneInput.handlers}
         events={sceneInput.events}
         className="bg-background"
-        frameloop="always"
+        frameloop="demand"
         shadows="percentage"
         dpr={[1, 2]}
         camera={cameraOptions}

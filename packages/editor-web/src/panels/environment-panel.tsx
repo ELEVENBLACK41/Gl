@@ -12,13 +12,13 @@ import {
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { formatTime, SunTimeArc } from './sun-time-arc'
 
-const cloudLevels = [0, 20, 45, 90] as const
+const cloudLevels = [0, 20, 30, 70] as const
 export type CloudCover = (typeof cloudLevels)[number]
 const cloudPresets = {
   0: { label: '晴朗', icon: SunIcon },
   20: { label: '少云', icon: CloudSunIcon },
-  45: { label: '多云', icon: CloudyIcon },
-  90: { label: '阴天', icon: CloudIcon },
+  30: { label: '多云', icon: CloudyIcon },
+  70: { label: '阴天', icon: CloudIcon },
 }
 
 /* cloudCover 与 onCloudCoverChange 管理云量，daylight 提供示例场址、时刻与切换回调 */

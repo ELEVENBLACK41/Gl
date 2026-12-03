@@ -2,7 +2,7 @@
 
 /**
  * 最后修改时间：2026-12-03；Edit By 性感蟑螂-Sliye
- * 按北京当地时刻绘制天空、恒星和场景光照
+ * 按北京当地时刻绘制天空、体积云、恒星和场景光照
  */
 import { createPortal, useFrame, useThree } from '@react-three/fiber'
 import { EffectComposer, ToneMapping } from '@react-three/postprocessing'
@@ -28,17 +28,50 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type AmbientLight,
   Color,
+  type DataArrayTexture,
   type DirectionalLight,
   MathUtils,
   Matrix4,
   Mesh,
   Sphere,
   Scene as ThreeScene,
+  Uniform,
   Vector3,
 } from 'three'
 
 /* 远景地表与天空共用地平线上下 3° 的底光过渡范围 */
 const twilightSine = Math.sin(MathUtils.degToRad(3))
+
+/* 日盘、星点和云先在线性空间合成，统一交给 AgX 曝光 */
+const skyExposure = 10
+
+/* worldPosition 为地表交点的本地米坐标，按从近到远的顺序采样云库的级联阴影 */
+const groundCloudShadow = `
+  uniform mat4 inverseViewMatrix;
+  uniform mat4 worldToECEFMatrix;
+  uniform highp sampler2DArray cloudShadowMap;
+  uniform mat4 cloudShadowMatrices[4];
+  uniform int cloudShadowCount;
+
+  /* 地表位于云底以下，蓝通道记录阳光穿过整层云的光学厚度 */
+  float groundSunTransmittance(vec3 worldPosition) {
+    float transmittance = 1.0;
+    float remaining = 1.0;
+    for (int i = 0; i < cloudShadowCount; ++i) {
+      vec4 clip = cloudShadowMatrices[i] * vec4(worldPosition, 1.0);
+      vec2 ndc = clip.xy / clip.w;
+      float edge = max(abs(ndc.x), abs(ndc.y));
+      if (edge >= 1.0) continue;
+      /* 在贴图边缘平滑交给下一级，避免出现方形阴影边界 */
+      float weight = remaining * (1.0 - smoothstep(0.85, 1.0, edge));
+      float depth = texture(cloudShadowMap, vec3(ndc * 0.5 + 0.5, float(i))).b;
+      transmittance -= weight * (1.0 - exp(-depth));
+      remaining -= weight;
+      if (remaining <= 0.0) break;
+    }
+    return transmittance;
+  }
+`
 
 /* 北京市中心参考点，按 WGS84 椭球面高 0 米建立北、上、东局部坐标系 */
 /* 东经决定北京所在的经线；乘 π/180 把角度换成 Math.sin、Math.cos 使用的弧度 */
@@ -89,12 +122,13 @@ function fitShadowCamera(light: DirectionalLight, extent: number) {
   camera.updateProjectionMatrix()
 }
 
-/* date 为宿主时间戳，shadowRadius 为阴影覆盖半径，groundColor 为远景地表的主题色 */
+/* date 为宿主时间戳，cloudCoverage 为云量比例，shadowRadius 为阴影覆盖半径，groundColor 为远景地表的主题色 */
 export const Scene = ({
   date = Date.UTC(2026, 10, 26, 4),
+  cloudCoverage = 0.2,
   shadowRadius = 0,
   groundColor,
-}: { date?: number; shadowRadius?: number; groundColor?: string }) => {
+}: { date?: number; cloudCoverage?: number; shadowRadius?: number; groundColor?: string }) => {
   const groundAlbedo = useMemo(
     /* 将主题色转为线性反照率，宿主隐藏地表时使用零反射 */
     () => new Color(groundColor || 0),
@@ -142,13 +176,21 @@ export const Scene = ({
     /* 无月光时以弱侧光区分构件朝向，避免各个面只有一样的环境光 */
     fill.intensity = 0.3 * lowSun * (1 - moonWeight)
   }, -1)
-  /* 独立天空场景只收集天体，主场景保留原有深度和工具颜色 */
+  /* 独立天空场景绘制天体和球面地表，主场景保留原有深度和工具颜色 */
   const [skyScene] = useState(() => new ThreeScene())
   const skyRef = useRef<React.ComponentRef<typeof Sky>>(null)
   const [stars, setStars] = useState<React.ComponentRef<typeof Stars> | null>(null)
   const gl = useThree((state) => state.gl)
   const invalidate = useThree((state) => state.invalidate)
   const [textures, setTextures] = useState<PrecomputedTextures>()
+  const hasClouds = cloudCoverage > 0
+  const cloudsRef = useRef<React.ComponentRef<typeof Clouds>>(null)
+  /* 云库为最多四级阴影预留矩阵，天空与光束共用上一帧完成的贴图 */
+  const [groundShadow] = useState(() => ({
+    cloudShadowMap: new Uniform<DataArrayTexture | null>(null),
+    cloudShadowMatrices: new Uniform([new Matrix4(), new Matrix4(), new Matrix4(), new Matrix4()]),
+    cloudShadowCount: new Uniform(0),
+  }))
 
   /* 让天空与合成器共用生成器的纹理，光照数据读回后刷新静止的视口 */
   useEffect(() => {
@@ -191,7 +233,10 @@ export const Scene = ({
 
   /* 天空与星点保留线性高光，由天空通道统一处理辉光和显示颜色 */
   useEffect(() => {
-    /* material 为天空或星点材质，曝光倍率仅作用于天体辐亮度 */
+    /* 由天空合成器的 AgX 统一曝光，云层与天体以相同的线性亮度参与合成 */
+    const previousExposure = gl.toneMappingExposure
+    gl.toneMappingExposure = skyExposure
+    /* material 为天空或星点材质，保留暮光和半浮点高光保护 */
     function installToneMapping(material: SkyMaterial | StarsMaterial) {
       const originalCompile = material.onBeforeCompile
       /* parameters 提供线性输出着色器，renderer 交给大气库适配渲染目标 */
@@ -222,9 +267,24 @@ export const Scene = ({
                outputColor.rgb += fill * fillWeight * atmosphereWeight;
              }
              /* 半浮点通道最多容纳 65504，给正午日盘的辉光合成留出余量 */
-             outputColor.rgb = min(outputColor.rgb * 10.0, vec3(60000.0));
+             outputColor.rgb = min(outputColor.rgb, vec3(60000.0));
              #include <mrt_output>`,
           )
+        if (material instanceof SkyMaterial) {
+          Object.assign(parameters.uniforms, groundShadow)
+          /* 大气交点距离换回米，沿相机射线求本地位置，避免地心大坐标相减损失精度 */
+          parameters.fragmentShader = parameters.fragmentShader
+            .replace('void main() {', `${groundCloudShadow}\nvoid main() {`)
+            .replace(
+              'vec3 radiance = groundAlbedo',
+              `vec3 localRay = transpose(mat3(worldToECEFMatrix)) * rayDirection;
+               vec3 localGround = inverseViewMatrix[3].xyz + localRay * (distanceToGround / METER_TO_LENGTH_UNIT);
+               /* 掠射角下单个像素跨越大片地表，让地平线附近的细碎云影渐隐 */
+               float visibility = smoothstep(0.0, 0.1, -dot(surfaceNormal, rayDirection));
+               sunIrradiance *= mix(1.0, groundSunTransmittance(localGround), visibility);
+               vec3 radiance = groundAlbedo`,
+            )
+        }
         if (material instanceof StarsMaterial) {
           parameters.fragmentShader = parameters.fragmentShader.replace(
             'radiance += transmittance * vColor;',
@@ -249,15 +309,16 @@ export const Scene = ({
     invalidate()
     /* 纹理或星表重新挂载时释放上一次材质配置 */
     return () => {
+      gl.toneMappingExposure = previousExposure
       restoreSky?.()
       restoreStars?.()
     }
-  }, [gl, invalidate, textures, stars])
+  }, [gl, groundShadow, invalidate, textures, stars])
 
-  /* 面板更新时刻后，为按需画布请求一帧以显示新的日月方向 */
+  /* 面板更新时刻或云量后唤醒按需画布 */
   useEffect(() => {
     invalidate()
-  }, [date, invalidate])
+  }, [date, cloudCoverage, invalidate])
 
   /* 天空合成器在优先级 1 输出背景，此后用主场景自己的深度绘制模型和工具 */
   useFrame(({ gl, scene, camera }) => {
@@ -270,6 +331,17 @@ export const Scene = ({
       gl.autoClear = autoClear
     }
   }, 2)
+
+  /* 天空合成前同步上一帧的云影贴图和级联矩阵 */
+  useFrame(() => {
+    const effect = cloudsRef.current
+    const shadow = effect?.atmosphereShadow
+    groundShadow.cloudShadowCount.value = shadow?.cascadeCount ?? 0
+    groundShadow.cloudShadowMap.value = shadow?.map ?? null
+    if (shadow) groundShadow.cloudShadowMatrices.value = shadow.matrices
+    /* 云层和云影随天气纹理连续移动，晴天卸载云效果后自动停止续帧 */
+    if (effect) invalidate()
+  })
 
   if (!textures) return null
 
@@ -330,15 +402,33 @@ export const Scene = ({
         <directionalLight ref={fillRef} position={[-3, 5, 2.5]} intensity={0} />
       </group>
       {/* 天空独占半浮点颜色缓冲，前景继续直接写入画布 */}
-      <EffectComposer enableNormalPass scene={skyScene} multisampling={0}>
-        {/* 体积云 */}
-        <Clouds qualityPreset="high" coverage={0.2} />
+      <EffectComposer scene={skyScene} multisampling={0}>
+        {/* 体积云沿用官方风速，按云层高度插值光照并简化地面反弹光，保留光束和湍流 */}
+        {hasClouds && (
+          <Clouds
+            ref={cloudsRef}
+            coverage={cloudCoverage}
+            localWeatherVelocity={[0.001, 0]}
+            temporalUpscale={true}  // 是否进行时间放大，也就是将云层中射线行进的纹素数量减少1/16  实测 性能杀手
+            lightShafts={true} //使用额外的光线行进来渲染光束（暮光） 增强了云与光交互的视觉效果，但计算成本较高 这个实测还行
+            haze={true} //
+            clouds-accurateSunSkyLight={false}
+            clouds-maxIterationCountToGround={1}
+            shadow-maxFar={100000}
+            shadow-mapSize={[256, 256]}
+            shadow-splitLambda={0.95}
+          />
+        )}
 
         {/* 空气透视，将体积云合成到现有天空 */}
-        <AerialPerspective sky={false} />
+        {hasClouds && <AerialPerspective sky={false} />}
 
-        {/* 从天空的高亮区域生成镜头辉光 */}
-        <LensFlare intensity={0.002} />
+        {/* 镜头辉光在 AgX 前提取亮部，将原有亮度阈值换算回曝光前的线性空间 */}
+        <LensFlare
+          intensity={0.002}
+          thresholdMaterial-thresholdLevel={10 / skyExposure}
+          thresholdMaterial-thresholdRange={1 / skyExposure}
+        />
         {/* 辉光叠加后使用 AgX 压缩天空高光 */}
         {/* LINEAR,
             REINHARD,
