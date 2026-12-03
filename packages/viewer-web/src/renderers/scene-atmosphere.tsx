@@ -4,8 +4,8 @@
  * 最后修改时间：2026-12-03；Edit By 性感蟑螂-Sliye
  * 按北京当地时刻绘制天空、恒星和场景光照
  */
-import { useFrame, useThree } from '@react-three/fiber'
-import { EffectComposer } from '@react-three/postprocessing'
+import { createPortal, useFrame, useThree } from '@react-three/fiber'
+import { EffectComposer, ToneMapping } from '@react-three/postprocessing'
 import {
   type PrecomputedTextures,
   PrecomputedTexturesGenerator,
@@ -20,6 +20,8 @@ import {
   Stars,
   SunLight,
 } from '@takram/three-atmosphere/r3f'
+import { LensFlare } from '@takram/three-geospatial-effects/r3f'
+import { ToneMappingMode } from 'postprocessing'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type AmbientLight,
@@ -29,7 +31,7 @@ import {
   Matrix4,
   Mesh,
   Sphere,
-  SRGBColorSpace,
+  Scene as ThreeScene,
   Vector3,
 } from 'three'
 
@@ -127,6 +129,8 @@ export const Scene = ({
     sun.castShadow = sunHeight > 0
     ambient.intensity = 0.18 * night
   }, -1)
+  /* 独立天空场景只收集天体，主场景保留原有深度和工具颜色 */
+  const [skyScene] = useState(() => new ThreeScene())
   const skyRef = useRef<React.ComponentRef<typeof Sky>>(null)
   const [stars, setStars] = useState<React.ComponentRef<typeof Stars> | null>(null)
   const gl = useThree((state) => state.gl)
@@ -172,35 +176,18 @@ export const Scene = ({
     [invalidate],
   )
 
-  /* 单独映射天空的高动态范围，为地平线保留从亮蓝到浅色的渐变 */
+  /* 天空与星点保留线性高光，由天空通道统一处理辉光和显示颜色 */
   useEffect(() => {
-    // 拿到了天空得ref,在onBeforeCompile回调里面接入色调映射函数，这个回调发生在天空着色器送去GPU绘制之前
-    // 所以可以把材质插入进去
-    /* material 为天空或星点材质，共用相同的曝光与输出色域 */
+    /* material 为天空或星点材质，曝光倍率仅作用于天体辐亮度 */
     function installToneMapping(material: SkyMaterial | StarsMaterial) {
       const originalCompile = material.onBeforeCompile
-      const originalCacheKey = material.customProgramCacheKey
-      /* RawShaderMaterial 需要区分屏幕输出与线性离屏输出的编译缓存 */
-      material.customProgramCacheKey = function () {
-        const target = gl.getRenderTarget()
-        const output = target === null ? gl.outputColorSpace : 'target/' + target.texture.colorSpace
-        return originalCacheKey.call(this) + '/' + output
-      }
-      /* parameters 提供当前输出色域，renderer 交给大气材质完成多渲染目标适配 */
+      /* parameters 提供线性输出着色器，renderer 交给大气库适配渲染目标 */
       material.onBeforeCompile = function (parameters, renderer) {
-        parameters.fragmentShader = parameters.fragmentShader
-          .replace(
-            'void main()',
-            `#include <tonemapping_pars_fragment>
-            #include <colorspace_pars_fragment>
-            void main()`,
-          )
-          .replace(
-            '#include <mrt_output>',`
-            outputColor.rgb = ACESFilmicToneMapping(outputColor.rgb * 10.0);
-            ${parameters.outputColorSpace === SRGBColorSpace ? 'outputColor = sRGBTransferOETF(outputColor);' : ''}
-            #include <mrt_output>`,
-          )
+        parameters.fragmentShader = parameters.fragmentShader.replace(
+          '#include <mrt_output>',
+          /* 半浮点通道最多容纳 65504，给正午日盘的辉光合成留出余量 */
+          'outputColor.rgb = min(outputColor.rgb * 10.0, vec3(60000.0));\n#include <mrt_output>',
+        )
         /* 以当地太阳高度控制暮光，太阳从地平线落到 -12° 时逐渐显出完整星光 */
         if (material instanceof StarsMaterial) {
           parameters.fragmentShader = parameters.fragmentShader.replace(
@@ -217,7 +204,6 @@ export const Scene = ({
 
       /* 卸载时恢复大气库的编译逻辑 */
       return () => {
-        material.customProgramCacheKey = originalCacheKey
         material.onBeforeCompile = originalCompile
         material.needsUpdate = true
       }
@@ -238,6 +224,18 @@ export const Scene = ({
     invalidate()
   }, [date, invalidate])
 
+  /* 天空合成器在优先级 1 输出背景，此后用主场景自己的深度绘制模型和工具 */
+  useFrame(({ gl, scene, camera }) => {
+    const autoClear = gl.autoClear
+    try {
+      if (textures) gl.clearDepth()
+      gl.autoClear = !textures
+      gl.render(scene, camera)
+    } finally {
+      gl.autoClear = autoClear
+    }
+  }, 2)
+
   if (!textures) return null
 
   return (
@@ -248,14 +246,20 @@ export const Scene = ({
       date={date}
       // ground={false} //不需要绘制地面 默认底色为黑色
     >
-      {/* 天空根据相机观察方向绘制大气背景 */}
-      {/* 月盘放大 20%，按半径倍率的平方补偿月面亮度 */}
-      <Sky ref={skyRef} moonAngularRadius={0.0054} lunarRadianceScale={3.6} groundAlbedo={groundAlbedo} />
-      {/* 把随时间旋转的星表方向转换为北京本地的北、上、东坐标 */}
-      <group matrix={starsFrame} matrixAutoUpdate={false}>
-        {/* 星表与天空共用时间、大气纹理和光照方向 */}
-        <Stars ref={setStars} data={starsDataUrl} pointSize={1.7} intensity={20} renderOrder={1} />
-      </group>
+      {/* 复用主相机和大气上下文，把天体挂到独立的天空场景 */}
+      {createPortal(
+        <>
+          {/* 天空根据相机观察方向绘制大气背景 */}
+          {/* 月盘放大 20%，按半径倍率的平方补偿月面亮度 */}
+          <Sky ref={skyRef} moonAngularRadius={0.0054} lunarRadianceScale={3.6} groundAlbedo={groundAlbedo} />
+          {/* 把随时间旋转的星表方向转换为北京本地的北、上、东坐标 */}
+          <group matrix={starsFrame} matrixAutoUpdate={false}>
+            {/* 星表与天空共用时间、大气纹理和光照方向 */}
+            <Stars ref={setStars} data={starsDataUrl} pointSize={1.7} intensity={20} renderOrder={1} />
+          </group>
+        </>,
+        skyScene,
+      )}
       <group>
         {/* 天空散射照亮日间的背光面 */}
         <SkyLight intensity={10} />
@@ -271,12 +275,12 @@ export const Scene = ({
         {/* 夜间底光保留背光面与无月时的建筑轮廓 */}
         <ambientLight ref={ambientRef} intensity={0} />
       </group>
-      {/* 将场景亮度转换为屏幕可显示的颜色 */}
-      <EffectComposer>
-        {/* 使用 AgX 色调映射保留天空渐变与太阳高光 */}
-        {/* 这里全屏EffectComposer会影响画面中得每一个颜色值，所有去掉，
-        小坑，在useEffect中单独给天空得大气颜色添加压缩 */}
-        {/* LINEAR,
+      {/* 天空独占半浮点颜色缓冲，前景继续直接写入画布 */}
+      <EffectComposer scene={skyScene} multisampling={0}>
+        {/* 从天空的高亮区域生成镜头辉光 */}
+        <LensFlare intensity={0.002} />
+        {/* 辉光叠加后使用 AgX 压缩天空高光 */}
+         {/* LINEAR,
             REINHARD,
             REINHARD2,
             REINHARD2_ADAPTIVE,
@@ -286,8 +290,7 @@ export const Scene = ({
             ACES_FILMIC,
             AGX,
             NEUTRAL */}
-        {/* <ToneMapping mode={ToneMappingMode.ACES_FILMIC} /> */}
-        {null}
+        <ToneMapping mode={ToneMappingMode.AGX} />
       </EffectComposer>
     </Atmosphere>
   )

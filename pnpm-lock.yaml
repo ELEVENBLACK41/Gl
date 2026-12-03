@@ -485,6 +485,9 @@ importers:
       '@takram/three-clouds':
         specifier: 0.7.6
         version: 0.7.6(@react-three/drei@10.7.9(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@types/react@19.3.0)(@types/three@0.186.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@react-three/postprocessing@3.2.2(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@types/three@0.186.0)(postprocessing@6.39.6(three@0.186.1))(react@19.3.0)(three@0.186.1))(postprocessing@6.39.6(three@0.186.1))(react@19.3.0)(three@0.186.1)
+      '@takram/three-geospatial-effects':
+        specifier: 0.6.4
+        version: 0.6.4(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@react-three/postprocessing@3.2.2(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@types/three@0.186.0)(postprocessing@6.39.6(three@0.186.1))(react@19.3.0)(three@0.186.1))(postprocessing@6.39.6(three@0.186.1))(react@19.3.0)(three@0.186.1)
       gsap:
         specifier: 'catalog:'
         version: 3.15.0
@@ -1931,6 +1934,22 @@ packages:
     peerDependenciesMeta:
       '@react-three/drei':
         optional: true
+      '@react-three/fiber':
+        optional: true
+      '@react-three/postprocessing':
+        optional: true
+      react:
+        optional: true
+
+  '@takram/three-geospatial-effects@0.6.4':
+    resolution: {integrity: sha512-Ufgap/N30j4Go5fyI9qdax9RiVK69OY+UuGCsYeuvGyihbfN5zh8ChHfu1c8vjIkz1Czz8zP8+6OvjD9+QxkMw==}
+    peerDependencies:
+      '@react-three/fiber': '>=9.0.4'
+      '@react-three/postprocessing': '>=3.0.4'
+      postprocessing: '>=6.36.4'
+      react: '>=19.0'
+      three: '>=0.170.0'
+    peerDependenciesMeta:
       '@react-three/fiber':
         optional: true
       '@react-three/postprocessing':
@@ -6293,6 +6312,16 @@ snapshots:
       type-fest: 5.10.0
     optionalDependencies:
       '@react-three/drei': 10.7.9(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@types/react@19.3.0)(@types/three@0.186.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1)
+      '@react-three/fiber': 9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1)
+      '@react-three/postprocessing': 3.2.2(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@types/three@0.186.0)(postprocessing@6.39.6(three@0.186.1))(react@19.3.0)(three@0.186.1)
+      react: 19.3.0
+
+  '@takram/three-geospatial-effects@0.6.4(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@react-three/postprocessing@3.2.2(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@types/three@0.186.0)(postprocessing@6.39.6(three@0.186.1))(react@19.3.0)(three@0.186.1))(postprocessing@6.39.6(three@0.186.1))(react@19.3.0)(three@0.186.1)':
+    dependencies:
+      '@takram/three-geospatial': 0.9.1(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(react@19.3.0)(three@0.186.1)
+      postprocessing: 6.39.6(three@0.186.1)
+      three: 0.186.1
+    optionalDependencies:
       '@react-three/fiber': 9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1)
       '@react-three/postprocessing': 3.2.2(@react-three/fiber@9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1))(@types/three@0.186.0)(postprocessing@6.39.6(three@0.186.1))(react@19.3.0)(three@0.186.1)
       react: 19.3.0
