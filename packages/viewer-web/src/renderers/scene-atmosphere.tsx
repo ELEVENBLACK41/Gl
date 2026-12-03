@@ -243,7 +243,12 @@ export const Scene = ({ date = Date.UTC(2026, 10, 26, 4), shadowRadius = 0 }: { 
         {/* 太阳灯随当地太阳方向投射日影 */}
         <SunLight ref={sunRef} intensity={4} />
         {/* 月光方向跟随月盘，月相不参与强度计算 */}
-        <directionalLight ref={moonRef} intensity={0} shadow-mapSize={[1024, 1024]} shadow-normalBias={0.015} />
+        <directionalLight
+          ref={moonRef}
+          intensity={0}
+          shadow-mapSize={[2048, 2048]} //光照阴影质量
+          shadow-normalBias={0.015}
+        />
         {/* 夜间底光保留背光面与无月时的建筑轮廓 */}
         <ambientLight ref={ambientRef} intensity={0} />
       </group>
