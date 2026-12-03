@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-02；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-03；Edit By 性感蟑螂-Sliye */
 /** 管理三维编辑画布、相机导航与工作面输入 */
 
 'use client'
@@ -96,7 +96,7 @@ function ReferenceOrbitControls({
     <>
       {/* 三维相机的轨道控制器以楼层为初始观察基准 */}
       <OrbitControls
-        ref={controlsRef}
+        // ref={controlsRef}
         makeDefault
         target={initialTarget}
         enabled={!navigationBlocked}
@@ -104,7 +104,7 @@ function ReferenceOrbitControls({
         screenSpacePanning={!navigation}
         enablePan={true}
         minDistance={2}
-        maxDistance={50}
+        // maxDistance={50}
         onStart={navigation ? beginNavigation : undefined}
         onEnd={navigation ? endNavigation : undefined}
         onChange={
@@ -233,7 +233,7 @@ export function Viewer({
       >
         {/* 晴空背景使用独立于楼层的固定示例场址 */}
         {/* 大气组件按宿主提供的时刻绘制北京天空 */}
-        <Scene date={atmosphereDate} shadowRadius={shadowRadius} />
+        <Scene date={atmosphereDate} shadowRadius={shadowRadius} groundColor={groundColor} />
         {/* 从当前三维相机同步方位和位置 */}
         <CameraOrientation output={orientationOutput} />
         {/* 固定环境光让构件材质在编辑时可见 */}

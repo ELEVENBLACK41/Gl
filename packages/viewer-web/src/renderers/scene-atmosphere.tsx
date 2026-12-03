@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 最后修改时间：2026-12-02；Edit By 性感蟑螂-Sliye
+ * 最后修改时间：2026-12-03；Edit By 性感蟑螂-Sliye
  * 按北京当地时刻绘制天空、恒星和场景光照
  */
 import { useFrame, useThree } from '@react-three/fiber'
@@ -20,8 +20,18 @@ import {
   Stars,
   SunLight,
 } from '@takram/three-atmosphere/r3f'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { type AmbientLight, type DirectionalLight, MathUtils, Matrix4, Mesh, Sphere, SRGBColorSpace, Vector3 } from 'three'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type AmbientLight,
+  Color,
+  type DirectionalLight,
+  MathUtils,
+  Matrix4,
+  Mesh,
+  Sphere,
+  SRGBColorSpace,
+  Vector3,
+} from 'three'
 
 /* 北京市中心参考点，按 WGS84 椭球面高 0 米建立北、上、东局部坐标系 */
 /* 东经决定北京所在的经线；乘 π/180 把角度换成 Math.sin、Math.cos 使用的弧度 */
@@ -72,8 +82,17 @@ function fitShadowCamera(light: DirectionalLight, extent: number) {
   camera.updateProjectionMatrix()
 }
 
-/* date 为宿主时间戳，shadowRadius 为场地覆盖半径，供日月共用阴影范围 */
-export const Scene = ({ date = Date.UTC(2026, 10, 26, 4), shadowRadius = 0 }: { date?: number; shadowRadius?: number }) => {
+/* date 为宿主时间戳，shadowRadius 为阴影覆盖半径，groundColor 为远景地表的主题色 */
+export const Scene = ({
+  date = Date.UTC(2026, 10, 26, 4),
+  shadowRadius = 0,
+  groundColor,
+}: { date?: number; shadowRadius?: number; groundColor?: string }) => {
+  const groundAlbedo = useMemo(
+    /* 将主题色转为线性反照率，宿主隐藏地表时使用零反射 */
+    () => new Color(groundColor || 0),
+    [groundColor],
+  )
   const atmosphereRef = useRef<AtmosphereApi | null>(null)
   const sunRef = useRef<React.ComponentRef<typeof SunLight>>(null)
   const moonRef = useRef<DirectionalLight>(null)
@@ -231,7 +250,7 @@ export const Scene = ({ date = Date.UTC(2026, 10, 26, 4), shadowRadius = 0 }: { 
     >
       {/* 天空根据相机观察方向绘制大气背景 */}
       {/* 月盘放大 20%，按半径倍率的平方补偿月面亮度 */}
-      <Sky ref={skyRef} moonAngularRadius={0.0054} lunarRadianceScale={3.6} />
+      <Sky ref={skyRef} moonAngularRadius={0.0054} lunarRadianceScale={3.6} groundAlbedo={groundAlbedo} />
       {/* 把随时间旋转的星表方向转换为北京本地的北、上、东坐标 */}
       <group matrix={starsFrame} matrixAutoUpdate={false}>
         {/* 星表与天空共用时间、大气纹理和光照方向 */}
