@@ -8,6 +8,7 @@ import { useProgress } from '@react-three/drei/core/Progress'
 import { createPortal, useFrame, useThree } from '@react-three/fiber'
 import { EffectComposer, EffectGroup, ToneMapping } from '@react-three/postprocessing'
 import {
+  AtmosphereParameters,
   type PrecomputedTextures,
   PrecomputedTexturesGenerator,
   SkyMaterial,
@@ -29,19 +30,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type AmbientLight,
   Color,
-  type DataArrayTexture,
   type DirectionalLight,
   MathUtils,
   Matrix4,
   Mesh,
+  type PlaneGeometry,
   Sphere,
   Texture,
   Scene as ThreeScene,
-  Uniform,
   Vector3,
 } from 'three'
 
-/* 远景地表与天空共用地平线上下 3° 的底光过渡范围 */
+/* 天空在地平线上下 3° 过渡，地表从日落开始接入底光 */
 const twilightSine = Math.sin(MathUtils.degToRad(3))
 
 /* 日盘、星点和云先在线性空间合成，统一交给 AgX 曝光 */
@@ -63,33 +63,25 @@ function cloudTexturesReady(effect: React.ComponentRef<typeof Clouds>) {
   return textures.every((texture) => texture instanceof Texture && texture.version > 0)
 }
 
-/* worldPosition 为地表交点的本地米坐标，按从近到远的顺序采样云库的级联阴影 */
-const groundCloudShadow = `
-  uniform mat4 inverseViewMatrix;
-  uniform mat4 worldToECEFMatrix;
-  uniform highp sampler2DArray cloudShadowMap;
-  uniform mat4 cloudShadowMatrices[4];
-  uniform int cloudShadowCount;
+/* 与大气模型共用球面半径，覆盖相机升至 5000 米时约 253 公里外的地平线 */
+const groundRadius = AtmosphereParameters.DEFAULT.bottomRadius
+const groundExtent = 280_000
 
-  /* 地表位于云底以下，蓝通道记录阳光穿过整层云的光学厚度 */
-  float groundSunTransmittance(vec3 worldPosition) {
-    float transmittance = 1.0;
-    float remaining = 1.0;
-    for (int i = 0; i < cloudShadowCount; ++i) {
-      vec4 clip = cloudShadowMatrices[i] * vec4(worldPosition, 1.0);
-      vec2 ndc = clip.xy / clip.w;
-      float edge = max(abs(ndc.x), abs(ndc.y));
-      if (edge >= 1.0) continue;
-      /* 在贴图边缘平滑交给下一级，避免出现方形阴影边界 */
-      float weight = remaining * (1.0 - smoothstep(0.85, 1.0, edge));
-      float depth = texture(cloudShadowMap, vec3(ndc * 0.5 + 0.5, float(i))).b;
-      transmittance -= weight * (1.0 - exp(-depth));
-      remaining -= weight;
-      if (remaining <= 0.0) break;
-    }
-    return transmittance;
+/* 将规则网格 geometry 弯成球面，按立方分布把更多顶点留给场地附近 */
+function localizeGround(geometry: PlaneGeometry) {
+  const position = geometry.getAttribute('position')
+  const uv = geometry.getAttribute('uv')
+  for (let i = 0; i < position.count; i++) {
+    const x = (2 * uv.getX(i) - 1) ** 3 * groundExtent
+    const z = (1 - 2 * uv.getY(i)) ** 3 * groundExtent
+    /* 相对场地切点计算高度，避免在 GPU 上用两个地球半径相减 */
+    const distanceSquared = x * x + z * z
+    const height = -distanceSquared / (groundRadius + Math.sqrt(groundRadius ** 2 - distanceSquared))
+    position.setXYZ(i, x, height, z)
   }
-`
+  position.needsUpdate = true
+  geometry.computeBoundingSphere()
+}
 
 /* 北京市中心参考点，按 WGS84 椭球面高 0 米建立北、上、东局部坐标系 */
 /* 东经决定北京所在的经线；乘 π/180 把角度换成 Math.sin、Math.cos 使用的弧度 */
@@ -214,12 +206,7 @@ export const Scene = ({
   const warmupFrames = useRef(4)
   const size = useThree((state) => state.size)
   const dpr = useThree((state) => state.viewport.dpr)
-  /* 云库为最多四级阴影预留矩阵，天空与光束共用上一帧完成的贴图 */
-  const [groundShadow] = useState(() => ({
-    cloudShadowMap: new Uniform<DataArrayTexture | null>(null),
-    cloudShadowMatrices: new Uniform([new Matrix4(), new Matrix4(), new Matrix4(), new Matrix4()]),
-    cloudShadowCount: new Uniform(0),
-  }))
+  const groundRef = useRef<Mesh>(null)
 
   /* 让天空与合成器共用生成器的纹理，光照数据读回后刷新静止的视口 */
   useEffect(() => {
@@ -268,6 +255,9 @@ export const Scene = ({
     /* material 为天空或星点材质，保留暮光和半浮点高光保护 */
     function installToneMapping(material: SkyMaterial | StarsMaterial) {
       const originalCompile = material.onBeforeCompile
+      /* 星点保留深度测试，避免空气透视把星点当作地面重新打光 */
+      const originalDepthWrite = material.depthWrite
+      if (material instanceof StarsMaterial) material.depthWrite = false
       /* parameters 提供线性输出着色器，renderer 交给大气库适配渲染目标 */
       material.onBeforeCompile = function (parameters, renderer) {
         /* 底光在太阳从 +3° 落到 -3° 期间接替日光，星点仍在 -12° 完全显现 */
@@ -289,7 +279,11 @@ export const Scene = ({
                float viewHeight = dot(localUp, normalize(vRayDirection));
                vec3 fill = nightTint * mix(0.00295, 0.0017, sqrt(max(viewHeight, 0.0)));
                #ifdef GROUND_ALBEDO
-                 if (intersectsGround) fill = nightTint * groundAlbedo * 0.0075;
+                 if (intersectsGround) {
+                   /* 直射光退场后再接入地表底光，避免切换接影曲面时亮度突变 */
+                   fillWeight = 1.0 - smoothstep(-${twilightSine}, 0.0, sunHeight);
+                   fill = nightTint * groundAlbedo * 0.0075;
+                 }
                #else
                  if (RayIntersectsGround(ATMOSPHERE, cameraRadius, viewHeight)) fill = vec3(0.0);
                #endif
@@ -299,21 +293,6 @@ export const Scene = ({
              outputColor.rgb = min(outputColor.rgb, vec3(60000.0));
              #include <mrt_output>`,
           )
-        if (material instanceof SkyMaterial) {
-          Object.assign(parameters.uniforms, groundShadow)
-          /* 大气交点距离换回米，沿相机射线求本地位置，避免地心大坐标相减损失精度 */
-          parameters.fragmentShader = parameters.fragmentShader
-            .replace('void main() {', `${groundCloudShadow}\nvoid main() {`)
-            .replace(
-              'vec3 radiance = groundAlbedo',
-              `vec3 localRay = transpose(mat3(worldToECEFMatrix)) * rayDirection;
-               vec3 localGround = inverseViewMatrix[3].xyz + localRay * (distanceToGround / METER_TO_LENGTH_UNIT);
-               /* 掠射角下单个像素跨越大片地表，让地平线附近的细碎云影渐隐 */
-               float visibility = smoothstep(0.0, 0.1, -dot(surfaceNormal, rayDirection));
-               sunIrradiance *= mix(1.0, groundSunTransmittance(localGround), visibility);
-               vec3 radiance = groundAlbedo`,
-            )
-        }
         if (material instanceof StarsMaterial) {
           parameters.fragmentShader = parameters.fragmentShader.replace(
             'radiance += transmittance * vColor;',
@@ -329,6 +308,7 @@ export const Scene = ({
       /* 卸载时恢复大气库的编译逻辑 */
       return () => {
         material.onBeforeCompile = originalCompile
+        material.depthWrite = originalDepthWrite
         material.needsUpdate = true
       }
     }
@@ -342,7 +322,7 @@ export const Scene = ({
       restoreSky?.()
       restoreStars?.()
     }
-  }, [gl, groundShadow, invalidate, textures, stars])
+  }, [gl, invalidate, textures, stars])
 
   /* 资源请求结束后仍缺少纹理时，在用户下次选择有云天气时重试 */
   const retryCloudTextures = React.useEffectEvent(() => {
@@ -413,10 +393,11 @@ export const Scene = ({
       clouds.coverage = MathUtils.lerp(change.from, change.target, progress)
     }
     pass.enabled = cloudCoverage > 0 || clouds.coverage > 0
-    const shadow = pass.enabled ? clouds.atmosphereShadow : null
-    groundShadow.cloudShadowCount.value = shadow?.cascadeCount ?? 0
-    groundShadow.cloudShadowMap.value = shadow?.map ?? null
-    if (shadow) groundShadow.cloudShadowMatrices.value = shadow.matrices
+    /* 只有白天的云影需要地表深度，暮光和夜间继续使用天空材质的地表补光 */
+    if (groundRef.current) {
+      const sunHeight = atmosphereRef.current?.sunDirection.dot(localUpECEF) ?? 0
+      groundRef.current.visible = clouds.coverage > 0 && sunHeight > 0
+    }
     /* 晴天保留加载好的资源，关闭云层通道并停止续帧 */
     if (pass.enabled) invalidate()
   })
@@ -442,6 +423,15 @@ export const Scene = ({
             lunarRadianceScale={3.6}
             groundAlbedo={groundAlbedo}
           />
+          {/* 球冠顶点贴近场地原点，仅向天空合成器提供地表深度和反照率 */}
+          {groundColor && (
+            <mesh ref={groundRef} visible={false} position={[0, -0.02, 0]} renderOrder={-1}>
+              {/* 局部球面提供真实深度，近处采用更密的网格 */}
+              <planeGeometry args={[1, 1, 128, 128]} onUpdate={localizeGround} />
+              {/* 太阳光、天空散射光和云影由空气透视统一计算 */}
+              <meshBasicMaterial color={groundAlbedo} />
+            </mesh>
+          )}
           {/* 把随时间旋转的星表方向转换为北京本地的北、上、东坐标 */}
           <group matrix={starsFrame} matrixAutoUpdate={false}>
             {/* 星表与天空共用时间、大气纹理和光照方向 */}
@@ -495,10 +485,15 @@ export const Scene = ({
             clouds-maxIterationCountToGround={1}
             shadow-maxFar={100000}
             shadow-mapSize={[256, 256]}
-            shadow-splitLambda={0.95}
           />
-          {/* 空气透视，将体积云合成到现有天空 */}
-          <AerialPerspective sky={false} stbnTexture={clouds?.stbnTexture ?? undefined} />
+          {/* 空气透视使用球面法线计算地表光照，近处云影滤波半径限制为一个纹素 */}
+          <AerialPerspective
+            sky={false}
+            sunLight
+            skyLight
+            shadowRadius={1} //云影滤波半径 越大越模糊
+            stbnTexture={clouds?.stbnTexture ?? undefined}
+          />
         </EffectGroup>
 
         {/* 镜头辉光在 AgX 前提取亮部，将原有亮度阈值换算回曝光前的线性空间 */}
