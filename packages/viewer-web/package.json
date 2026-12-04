@@ -17,6 +17,7 @@
     "@react-three/postprocessing": "3.2.2",
     "@takram/three-atmosphere": "0.19.1",
     "@takram/three-clouds": "0.7.6",
+    "@takram/three-geospatial": "0.9.1",
     "@takram/three-geospatial-effects": "0.6.4",
     "gsap": "catalog:",
     "postprocessing": "6.39.6",

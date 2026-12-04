@@ -7,7 +7,7 @@ import { OrbitControls } from '@react-three/drei/core/OrbitControls'
 import { Canvas, type RootState, type RootStore, useFrame, useThree } from '@react-three/fiber'
 import { type ComponentRef, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { trackShortClicks } from '../interaction/short-click'
-import { Scene } from '../renderers/scene-atmosphere'
+import { Scene } from '../renderers/sky'
 import { CameraOrientation, CameraOrientationReadout } from './camera-orientation'
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
@@ -235,7 +235,7 @@ export function Viewer({
         fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
       >
         {/* 晴空背景使用独立于楼层的固定示例场址 */}
-        {/* 大气组件按宿主提供的时刻绘制北京天空 */}
+        {/* 大气，云 ，天空 环境组件 */}
         <Scene
           date={atmosphereDate}
           cloudCoverage={cloudCoverage}
@@ -248,14 +248,6 @@ export function Viewer({
         {/* <ambientLight intensity={1.25} /> */}
         {/* 固定编辑补光区分构件顶面与侧面，独立于环境面板 */}
         {/* <directionalLight position={[3, 5, 2]} intensity={1.1} /> */}
-        {groundColor && (
-          <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            {/* 默认场景地面 */}
-            {/* <planeGeometry args={[1000, 1000]} /> */}
-            {/* 使用宿主提供的地面颜色 */}
-            <meshLambertMaterial color={groundColor} />
-          </mesh>
-        )}
         {children}
 
         {/* 将三维观察基准随楼层参考面平移 */}
@@ -267,7 +259,7 @@ export function Viewer({
           navigationBlocked={navigationBlocked}
         />
       </Canvas>
-      {/* 屏幕角落的只读坐标与方位说明 */}
+      {/* 屏幕角落的只读坐标与方位工具 */}
       <CameraOrientationReadout output={orientationOutput} />
     </div>
   )
