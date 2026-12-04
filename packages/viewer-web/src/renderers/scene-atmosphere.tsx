@@ -1,11 +1,12 @@
 'use client'
 
 /**
- * 最后修改时间：2026-12-03；Edit By 性感蟑螂-Sliye
+ * 最后修改时间：2026-12-04；Edit By 性感蟑螂-Sliye
  * 按北京当地时刻绘制天空、体积云、恒星和场景光照
  */
+import { useProgress } from '@react-three/drei/core/Progress'
 import { createPortal, useFrame, useThree } from '@react-three/fiber'
-import { EffectComposer, ToneMapping } from '@react-three/postprocessing'
+import { EffectComposer, EffectGroup, ToneMapping } from '@react-three/postprocessing'
 import {
   type PrecomputedTextures,
   PrecomputedTexturesGenerator,
@@ -34,6 +35,7 @@ import {
   Matrix4,
   Mesh,
   Sphere,
+  Texture,
   Scene as ThreeScene,
   Uniform,
   Vector3,
@@ -44,6 +46,22 @@ const twilightSine = Math.sin(MathUtils.degToRad(3))
 
 /* 日盘、星点和云先在线性空间合成，统一交给 AgX 曝光 */
 const skyExposure = 10
+
+/* 每次切换云量用0.8秒从当前画面过渡到新档位 */
+const cloudTransitionSeconds = 0.8
+
+/* effect 的默认纹理先返回空对象，加载器填入数据后才会更新版本 */
+function cloudTexturesReady(effect: React.ComponentRef<typeof Clouds>) {
+  const textures = [
+    effect.localWeatherTexture,
+    effect.shapeTexture,
+    effect.shapeDetailTexture,
+    effect.turbulenceTexture,
+    effect.stbnTexture,
+  ]
+  /* texture 是云库加载的天气、形状、扰动或蓝噪声纹理 */
+  return textures.every((texture) => texture instanceof Texture && texture.version > 0)
+}
 
 /* worldPosition 为地表交点的本地米坐标，按从近到远的顺序采样云库的级联阴影 */
 const groundCloudShadow = `
@@ -128,7 +146,12 @@ export const Scene = ({
   cloudCoverage = 0.2,
   shadowRadius = 0,
   groundColor,
-}: { date?: number; cloudCoverage?: number; shadowRadius?: number; groundColor?: string }) => {
+}: {
+  date?: number
+  cloudCoverage?: number
+  shadowRadius?: number
+  groundColor?: string
+}) => {
   const groundAlbedo = useMemo(
     /* 将主题色转为线性反照率，宿主隐藏地表时使用零反射 */
     () => new Color(groundColor || 0),
@@ -183,8 +206,14 @@ export const Scene = ({
   const gl = useThree((state) => state.gl)
   const invalidate = useThree((state) => state.invalidate)
   const [textures, setTextures] = useState<PrecomputedTextures>()
-  const hasClouds = cloudCoverage > 0
-  const cloudsRef = useRef<React.ComponentRef<typeof Clouds>>(null)
+  const [clouds, setClouds] = useState<React.ComponentRef<typeof Clouds> | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const cloudPass = useRef<React.ComponentRef<typeof EffectGroup>>(null)
+  const transition = useRef({ from: 0, target: 0, startedAt: 0 })
+  /* 云库依次建立缓冲、启用叠加、云影和光束，每帧完成一个阶段 */
+  const warmupFrames = useRef(4)
+  const size = useThree((state) => state.size)
+  const dpr = useThree((state) => state.viewport.dpr)
   /* 云库为最多四级阴影预留矩阵，天空与光束共用上一帧完成的贴图 */
   const [groundShadow] = useState(() => ({
     cloudShadowMap: new Uniform<DataArrayTexture | null>(null),
@@ -315,10 +344,37 @@ export const Scene = ({
     }
   }, [gl, groundShadow, invalidate, textures, stars])
 
-  /* 面板更新时刻或云量后唤醒按需画布 */
+  /* 资源请求结束后仍缺少纹理时，在用户下次选择有云天气时重试 */
+  const retryCloudTextures = React.useEffectEvent(() => {
+    if (clouds && !useProgress.getState().active && !cloudTexturesReady(clouds)) {
+      setLoadAttempt(loadAttempt + 1)
+    }
+  })
+
+  /* 面板更新云量后唤醒按需画布 */
+  useEffect(() => {
+    if (cloudCoverage > 0) retryCloudTextures()
+    invalidate()
+  }, [cloudCoverage, invalidate])
+
+  /* 晴天调整视口尺寸后，提前为新尺寸分配一帧云层缓冲 */
+  useEffect(() => {
+    if (!cloudPass.current?.enabled) warmupFrames.current = Math.max(1, warmupFrames.current)
+    invalidate()
+  }, [size.width, size.height, dpr, invalidate])
+
+  /* 日月方向变化时刷新静止的晴天 */
   useEffect(() => {
     invalidate()
-  }, [date, cloudCoverage, invalidate])
+  }, [date, invalidate])
+
+  /* 加载器写入纹理后唤醒按需画布，晴天无需持续轮询加载状态 */
+  useEffect(() => {
+    /* loaded 和 previous.loaded 分别为本次和上次通知时已完成的资源数 */
+    return useProgress.subscribe(({ loaded }, previous) => {
+      if (warmupFrames.current && loaded > previous.loaded) invalidate()
+    })
+  }, [invalidate])
 
   /* 天空合成器在优先级 1 输出背景，此后用主场景自己的深度绘制模型和工具 */
   useFrame(({ gl, scene, camera }) => {
@@ -332,15 +388,37 @@ export const Scene = ({
     }
   }, 2)
 
-  /* 天空合成前同步上一帧的云影贴图和级联矩阵 */
-  useFrame(() => {
-    const effect = cloudsRef.current
-    const shadow = effect?.atmosphereShadow
+  /* clock 提供单调递增的秒数，低帧率下也按相同的时长过渡 */
+  useFrame(({ clock }) => {
+    const pass = cloudPass.current
+    if (!clouds || !pass) return
+    if (warmupFrames.current > 0) {
+      if (!cloudTexturesReady(clouds)) return
+      pass.enabled = true
+      warmupFrames.current -= 1
+      invalidate()
+      return
+    }
+
+    /* 快速改档时从当前画面接续，避免跳回上一次选择的目标云量 */
+    const change = transition.current
+    if (change.target !== cloudCoverage) {
+      change.from = clouds.coverage
+      change.target = cloudCoverage
+      change.startedAt = clock.elapsedTime
+    }
+    if (clouds.coverage !== cloudCoverage) {
+      const elapsed = clock.elapsedTime - change.startedAt
+      const progress = MathUtils.smoothstep(elapsed, 0, cloudTransitionSeconds)
+      clouds.coverage = MathUtils.lerp(change.from, change.target, progress)
+    }
+    pass.enabled = cloudCoverage > 0 || clouds.coverage > 0
+    const shadow = pass.enabled ? clouds.atmosphereShadow : null
     groundShadow.cloudShadowCount.value = shadow?.cascadeCount ?? 0
     groundShadow.cloudShadowMap.value = shadow?.map ?? null
     if (shadow) groundShadow.cloudShadowMatrices.value = shadow.matrices
-    /* 云层和云影随天气纹理连续移动，晴天卸载云效果后自动停止续帧 */
-    if (effect) invalidate()
+    /* 晴天保留加载好的资源，关闭云层通道并停止续帧 */
+    if (pass.enabled) invalidate()
   })
 
   if (!textures) return null
@@ -403,13 +481,14 @@ export const Scene = ({
       </group>
       {/* 天空独占半浮点颜色缓冲，前景继续直接写入画布 */}
       <EffectComposer scene={skyScene} multisampling={0}>
-        {/* 体积云沿用官方风速，按云层高度插值光照并简化地面反弹光，保留光束和湍流 */}
-        {hasClouds && (
+        {/* 常驻的云层通道复用纹理和着色器，启停与渐变由渲染帧控制 */}
+        <EffectGroup key={loadAttempt} ref={cloudPass} enabled={false}>
+          {/* 体积云沿用官方风速，按云层高度插值光照并简化地面反弹光，保留光束和湍流 */}
           <Clouds
-            ref={cloudsRef}
-            coverage={cloudCoverage}
+            ref={setClouds}
+            coverage={0}
             localWeatherVelocity={[0.001, 0]}
-            temporalUpscale={true}  // 是否进行时间放大，也就是将云层中射线行进的纹素数量减少1/16  实测 性能杀手
+            temporalUpscale={true} // 是否进行时间放大，也就是将云层中射线行进的纹素数量减少1/16  实测 性能杀手
             lightShafts={true} //使用额外的光线行进来渲染光束（暮光） 增强了云与光交互的视觉效果，但计算成本较高 这个实测还行
             haze={true} //
             clouds-accurateSunSkyLight={false}
@@ -418,10 +497,9 @@ export const Scene = ({
             shadow-mapSize={[256, 256]}
             shadow-splitLambda={0.95}
           />
-        )}
-
-        {/* 空气透视，将体积云合成到现有天空 */}
-        {hasClouds && <AerialPerspective sky={false} />}
+          {/* 空气透视，将体积云合成到现有天空 */}
+          <AerialPerspective sky={false} stbnTexture={clouds?.stbnTexture ?? undefined} />
+        </EffectGroup>
 
         {/* 镜头辉光在 AgX 前提取亮部，将原有亮度阈值换算回曝光前的线性空间 */}
         <LensFlare
