@@ -14,7 +14,7 @@ const twilightSine = Math.sin(MathUtils.degToRad(3))
 /* 日盘、星点和云先在线性空间合成，统一交给 AgX 曝光 */
 export const skyExposure = 10
 
-/* 星表随 Viewer 构建，资源地址由宿主打包器解析 */
+/* 星表 */
 const starsDataUrl = new URL('../../renderers/stars.bin', import.meta.url).href
 
 /* groundAlbedo 为地表反照率，starsFrame 转换星表方向，textures 更新时重新绑定天空材质 */
@@ -34,7 +34,7 @@ export function AtmosphereSky({
 
   /* 天空与星点保留线性高光，由天空通道统一处理辉光和显示颜色 */
   useEffect(() => {
-    /* 由天空合成器的 AgX 统一曝光，云层与天体以相同的线性亮度参与合成 */
+    // 拿到旧的材质引用，再设成 10
     const previousExposure = gl.toneMappingExposure
     gl.toneMappingExposure = skyExposure
     /* material 为天空或星点材质，保留暮光和半浮点高光保护 */
@@ -45,7 +45,11 @@ export function AtmosphereSky({
       if (material instanceof StarsMaterial) material.depthWrite = false
       /* parameters 提供线性输出着色器，renderer 交给大气库适配渲染目标 */
       material.onBeforeCompile = function (parameters, renderer) {
-        /* 底光在太阳从 +3° 落到 -3° 期间接替日光，星点仍在 -12° 完全显现 */
+        /* 底光在太阳从 +3° 落到 -3° 期间接替日光，星点仍在 -12° 完全显现
+        *  大气得shader使用地心坐标，vCameraPosition从地心指向相机，归一化后得到相机所在位置得近似得向上坐标
+        *  把他和太阳得方向做点积，就能知道太阳在地平线得上方还是下方
+        *
+        */
         parameters.fragmentShader = parameters.fragmentShader
           .replace(
             'void main() {',
@@ -53,6 +57,9 @@ export function AtmosphereSky({
               vec3 localUp = normalize(vCameraPosition);
               float sunHeight = dot(localUp, sunDirection);`,
           )
+          /**
+           * 给天空和地表加夜间底色
+           */
           .replace(
             '#include <mrt_output>',
             /* 沿用大气的瑞利散射色，天空按仰角渐变，地表按主题反照率接收底光 */
@@ -78,6 +85,9 @@ export function AtmosphereSky({
              outputColor.rgb = min(outputColor.rgb, vec3(60000.0));
              #include <mrt_output>`,
           )
+          /**
+           * 对星星做日夜淡出
+           */
         if (material instanceof StarsMaterial) {
           parameters.fragmentShader = parameters.fragmentShader.replace(
             'radiance += transmittance * vColor;',
@@ -98,10 +108,8 @@ export function AtmosphereSky({
       }
     }
     const skyMaterial = skyRef.current?.material
-    const restoreSky =
-      skyMaterial instanceof SkyMaterial ? installToneMapping(skyMaterial) : undefined
-    const restoreStars =
-      stars?.material instanceof StarsMaterial ? installToneMapping(stars.material) : undefined
+    const restoreSky = skyMaterial instanceof SkyMaterial ? installToneMapping(skyMaterial) : undefined
+    const restoreStars = stars?.material instanceof StarsMaterial ? installToneMapping(stars.material) : undefined
     invalidate()
     /* 纹理或星表重新挂载时释放上一次材质配置 */
     return () => {
@@ -117,9 +125,9 @@ export function AtmosphereSky({
       {/* 月盘放大 20%，按半径倍率的平方补偿月面亮度 */}
       <Sky
         ref={skyRef}
-        moonAngularRadius={0.0054}
-        lunarRadianceScale={3.6}
-        groundAlbedo={groundAlbedo}
+        moonAngularRadius={0.0054} //月亮得角半径
+        lunarRadianceScale={3.6}  //月面辐射亮度倍率
+        groundAlbedo={groundAlbedo} //地表反照率 用它来画远处得地表
       />
       {/* 把随时间旋转的星表方向转换为北京本地的北、上、东坐标 */}
       <group matrix={starsFrame} matrixAutoUpdate={false}>

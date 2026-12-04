@@ -126,6 +126,7 @@ export const Scene = ({
         </>,
         skyScene,
       )}
+      
       {/* 场景光照根据北京当地的日月方向更新构件阴影和夜间补光 */}
       <Lighting
         atmosphereRef={atmosphereRef}
