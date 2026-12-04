@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-03；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-04；Edit By 性感蟑螂-Sliye */
 /** 管理三维编辑画布、相机导航与工作面输入 */
 
 'use client'
@@ -11,7 +11,7 @@ import { Scene } from '../renderers/scene-atmosphere'
 import { CameraOrientation, CameraOrientationReadout } from './camera-orientation'
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
-import { type PlanNavigation, useOrbitNavigation } from './use-orbit-navigation'
+import { maxOrbitDistance, type PlanNavigation, useOrbitNavigation } from './use-orbit-navigation'
 
 interface ViewerProps {
   referenceOrigin: [number, number, number]
@@ -97,7 +97,7 @@ function ReferenceOrbitControls({
     <>
       {/* 三维相机的轨道控制器以楼层为初始观察基准 */}
       <OrbitControls
-        // ref={controlsRef}
+        ref={controlsRef}
         makeDefault
         target={initialTarget}
         enabled={!navigationBlocked}
@@ -105,7 +105,7 @@ function ReferenceOrbitControls({
         screenSpacePanning={!navigation}
         enablePan={true}
         minDistance={2}
-        // maxDistance={50}
+        maxDistance={maxOrbitDistance}
         onStart={navigation ? beginNavigation : undefined}
         onEnd={navigation ? endNavigation : undefined}
         onChange={

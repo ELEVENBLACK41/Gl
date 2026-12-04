@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-04；Edit By 性感蟑螂-Sliye */
+/** 在三维轨道相机和楼层平面之间同步焦点、朝向与短边跨度 */
 
 import type { OrbitControls } from '@react-three/drei/core/OrbitControls'
 import { useThree } from '@react-three/fiber'
@@ -18,9 +19,14 @@ export interface PlanNavigation {
   readonly publish: (pose: PlanNavigationPose) => void
   readonly minSpan: number
   readonly maxSpan: number
+  /* maxSpan 为三维相机在当前视口下能显示的最大短边跨度，单位为米 */
+  readonly setMaxSpan?: (maxSpan: number) => void
 }
 
 type OrbitControl = ComponentRef<typeof OrbitControls>
+
+/* 轨道相机距目标点的最远距离，单位为米 */
+export const maxOrbitDistance = 5000
 
 /* 按 width、height 与 camera 的有效视场角换算单位目标距离对应的短边跨度 */
 function getSpanFactor(camera: PerspectiveCamera, width: number, height: number) {
@@ -60,8 +66,10 @@ export function useOrbitNavigation(
       if (!controls || !camera?.isPerspectiveCamera || !navigation || blocked || !width || !height)
         return
 
-      const pose = navigation.getPose()
       const spanFactor = getSpanFactor(camera, width, height)
+      /* 平面缩放先按相机的实际取景上限约束跨度，再计算指针锚点 */
+      navigation.setMaxSpan?.(maxOrbitDistance * spanFactor)
+      const pose = navigation.getPose()
       const distance = pose.span / spanFactor
       const polar = Math.atan2(
         Math.hypot(camera.position.x - controls.target.x, camera.position.z - controls.target.z),
@@ -72,12 +80,8 @@ export function useOrbitNavigation(
       const [targetX, targetY, targetZ] = planToWorld(reference, pose.center)
 
       controls.minDistance = navigation.minSpan / spanFactor
-      controls.maxDistance = navigation.maxSpan / spanFactor
-      const far = Math.max(100, controls.maxDistance * 2)
-      if (camera.far !== far) {
-        camera.far = far
-        camera.updateProjectionMatrix()
-      }
+      /* 自带固定跨度限制的导航入口也需遵守相机上限 */
+      controls.maxDistance = Math.min(maxOrbitDistance, navigation.maxSpan / spanFactor)
 
       applying.current = true
       controls.target.set(targetX, targetY, targetZ)

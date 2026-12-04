@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-04；Edit By 性感蟑螂-Sliye */
+/** 管理双视口共享的楼层取景和缩放范围 */
 
 import type { PlanNavigation, PlanNavigationPose, PlanPoint, PlanReference } from '@gl/viewer-web'
 import { createStore } from 'zustand/vanilla'
@@ -35,7 +36,7 @@ export function createViewportNavigation(
   boundary: readonly PlanPoint[] | undefined,
 ) {
   const frame = frameBoundary(boundary)
-  const maxSpan = frame.span * 10
+  let maxSpan: number | undefined
   const store = createStore<{ pose: PlanNavigationPose; source: NavigationSource }>()(
     /* 保存初始楼层局部焦点、朝向和短边跨度 */
     () => ({
@@ -69,12 +70,25 @@ export function createViewportNavigation(
     store.setState({ pose, source })
   }
 
+  /* nextMaxSpan 随视口宽高比变化，已拉到最远时保持最远距离，其余取景仅在超限时收拢 */
+  function setMaxSpan(nextMaxSpan: number) {
+    if (maxSpan === nextMaxSpan) return
+    const pose = getPose()
+    const atLimit = maxSpan !== undefined && Math.abs(pose.span - maxSpan) < poseTolerance
+    maxSpan = nextMaxSpan
+    if (atLimit || pose.span > maxSpan) publish('scene', { ...pose, span: maxSpan })
+  }
+
   /* 给 source 建立取景入口，订阅者可以区分本地输入与另一侧接管 */
   function bind(source: NavigationSource): PlanNavigation {
     return {
       getPose,
       minSpan,
-      maxSpan,
+      /* 两侧共用相机换算的上限，尚未挂载三维视口时沿用平面场地范围 */
+      get maxSpan() {
+        return maxSpan ?? frame.span * 10
+      },
+      setMaxSpan,
       /* notify 接收本次取景是否来自另一侧，视口再按需要读取最新快照 */
       subscribe(notify) {
         return store.subscribe(
