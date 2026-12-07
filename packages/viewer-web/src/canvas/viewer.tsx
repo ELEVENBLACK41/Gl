@@ -1,5 +1,6 @@
-/* 最后修改时间：2026-12-04；Edit By 性感蟑螂-Sliye */
-/** 管理三维编辑画布、相机导航与工作面输入 */
+/** 管理三维编辑画布、相机导航与工作面输入
+ * 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye
+ */
 
 'use client'
 
@@ -12,6 +13,7 @@ import { CameraOrientation, CameraOrientationReadout } from './camera-orientatio
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
 import { maxOrbitDistance, type PlanNavigation, useOrbitNavigation } from './use-orbit-navigation'
+import Loader from './viewer-loader'
 
 interface ViewerProps {
   referenceOrigin: [number, number, number]
@@ -147,6 +149,7 @@ export function Viewer({
   planPointer,
   children,
 }: ViewerProps) {
+  const [startup, setStartup] = useState<'ready' | 'error'>()
   const orientationOutput = useRef<HTMLOutputElement>(null)
   const [x, y, z] = referenceOrigin
   const [dx, dy, dz] = cameraOffset ?? [4, 3, 5]
@@ -221,22 +224,23 @@ export function Viewer({
 
   return (
     /* 读数与所属画布共享定位范围，分屏时随视口缩放 */
-    <div className="relative size-full min-h-0 min-w-0">
+    <div className="relative size-full min-h-0 min-w-0 bg-background">
       {/* R3F 画布持有相机、渲染循环与拾取状态 */}
       <Canvas
         {...sceneInput.handlers}
         events={sceneInput.events}
-        className="bg-background"
+        className={startup ? undefined : 'invisible'}
         frameloop="demand"
         shadows="percentage"
         dpr={[1, 2]}
         camera={cameraOptions}
         onCreated={cameraOffset && !navigation ? frameInitialView : undefined}
-        fallback={<p>当前浏览器无法显示三维场景，请启用 WebGL。</p>}
+        fallback={<p className="visible">当前浏览器无法显示三维场景，请启用 WebGL。</p>}
       >
         {/* 晴空背景使用独立于楼层的固定示例场址 */}
         {/* 大气，云 ，天空 环境组件 */}
         <Scene
+          onFirstFrame={startup ? undefined : setStartup}
           date={atmosphereDate}
           cloudCoverage={cloudCoverage}
           shadowRadius={shadowRadius}
@@ -259,6 +263,13 @@ export function Viewer({
           navigationBlocked={navigationBlocked}
         />
       </Canvas>
+      {/* 等待三维首帧，正常画面和基础照明画面就绪后都移除加载动画 */}
+      {!startup && <Loader />}
+      {startup === 'error' && (
+        <p role="status" className="pointer-events-none absolute inset-x-0 top-2 text-center text-sm text-foreground">
+          天空光照加载失败，已使用基础照明
+        </p>
+      )}
       {/* 屏幕角落的只读坐标与方位工具 */}
       <CameraOrientationReadout output={orientationOutput} />
     </div>

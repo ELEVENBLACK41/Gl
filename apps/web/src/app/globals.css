@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-03；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
 /** 定义编辑器主题与面板样式变量 */
 
 @import "@gl/ui-web/styles.css";
@@ -6,7 +6,32 @@
 @source "../../../../packages/editor-web/src";
 @source "../../../../packages/viewer-web/src";
 
+@keyframes viewer-cube {
+  to {
+    transform: scale3d(0.2, 0.2, 0.2);
+  }
+}
+
 :root {
+  /* 三维加载方块的正面、顶面和侧面沿用各自的明暗层次 */
+  --editor-loader-1: #fe1e52;
+  --editor-loader-1-top: #ff6488;
+  --editor-loader-1-side: #ff416d;
+  --editor-loader-2: #fe4252;
+  --editor-loader-2-top: #ff8892;
+  --editor-loader-2-side: #ff6572;
+  --editor-loader-3: #fe6553;
+  --editor-loader-3-top: #ffa499;
+  --editor-loader-3-side: #ff8476;
+  --editor-loader-4: #fe8953;
+  --editor-loader-4-top: #ffb999;
+  --editor-loader-4-side: #ffa176;
+  --editor-loader-5: #feac54;
+  --editor-loader-5-top: #ffce9a;
+  --editor-loader-5-side: #ffbd77;
+  --editor-loader-6: #fed054;
+  --editor-loader-6-top: #ffe49a;
+  --editor-loader-6-side: #ffda77;
   /* 时间面板的日夜轨迹、地平线和可拖动的太阳标记 */
   --editor-arc-day: #76a9dd;
   --editor-arc-night: #34476c;

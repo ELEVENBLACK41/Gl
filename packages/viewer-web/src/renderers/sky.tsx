@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 最后修改时间：2026-12-04；Edit By 性感蟑螂-Sliye
+ * 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye
  * 按北京当地时刻绘制天空、体积云、恒星和场景光照
  */
 import { createPortal, useFrame, useThree } from '@react-three/fiber'
@@ -10,7 +10,7 @@ import { type PrecomputedTextures, PrecomputedTexturesGenerator } from '@takram/
 import { Atmosphere, type AtmosphereApi } from '@takram/three-atmosphere/r3f'
 import { Ellipsoid, Geodetic } from '@takram/three-geospatial'
 import { LensFlare } from '@takram/three-geospatial-effects/r3f'
-import { ToneMappingMode } from 'postprocessing'
+import { type EffectComposer as SkyComposer, ToneMappingMode } from 'postprocessing'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Color, MathUtils, Matrix4, type Mesh, Scene as ThreeScene, Vector3 } from 'three'
 import { AtmosphereSky, skyExposure } from '../systems/environment_sys/atmosphere'
@@ -25,17 +25,21 @@ const beijingFrame = Ellipsoid.WGS84.getNorthUpEastFrame(beijingOrigin)
 const starsFrame = new Matrix4().extractRotation(beijingFrame).transpose()
 const localUpECEF = new Vector3().setFromMatrixColumn(beijingFrame, 1)
 
-/* date 为宿主时间戳，cloudCoverage 为云量比例，shadowRadius 为阴影覆盖半径，groundColor 为远景地表的主题色 */
+/* date 为宿主时间戳，cloudCoverage 为云量比例，shadowRadius 为阴影覆盖半径，groundColor 为远景地表的主题色
+ * onFirstFrame 在光照就绪或切到基础照明后通知视口显示画布
+ */
 export const Scene = ({
   date = Date.UTC(2026, 10, 26, 4),
   cloudCoverage = 0.2,
   shadowRadius = 0,
   groundColor,
+  onFirstFrame,
 }: {
   date?: number
   cloudCoverage?: number
   shadowRadius?: number
   groundColor?: string
+  onFirstFrame?: (status: 'ready' | 'error') => void
 }) => {
   const groundAlbedo = useMemo(
     /* 将主题色转为线性反照率，宿主隐藏地表时使用零反射 */
@@ -47,7 +51,10 @@ export const Scene = ({
   const [skyScene] = useState(() => new ThreeScene())
   const gl = useThree((state) => state.gl)
   const invalidate = useThree((state) => state.invalidate)
-  const [textures, setTextures] = useState<PrecomputedTextures>()
+  const composerRef = useRef<SkyComposer>(null)
+  const lightReady = useRef(false)
+  /* undefined 等待初始化，null 使用基础照明 */
+  const [textures, setTextures] = useState<PrecomputedTextures | null>()
   const groundRef = useRef<Mesh>(null)
 
   /* 让天空与合成器共用生成器的纹理，光照数据读回后刷新静止的视口 */
@@ -62,16 +69,24 @@ export const Scene = ({
       const autoClear = gl.autoClear
       try {
         await generator.update()
-        if (active) invalidate()
+        if (!active) return
+        lightReady.current = true
+        invalidate()
       } catch (error) {
         gl.autoClear = autoClear
-        if (active) console.error(error)
+        if (!active) return
+        /* 预计算可能在离屏绘制期间中断，恢复画布后再绘制降级帧 */
+        gl.setRenderTarget(null)
+        setTextures(null)
+        console.error(error)
+        invalidate()
       }
     }
     void prepareTextures()
     /* 卸载后由生成器释放纹理，迟到的结果无需提交 */
     return () => {
       active = false
+      lightReady.current = false
       generator.dispose()
     }
   }, [gl, invalidate])
@@ -101,11 +116,16 @@ export const Scene = ({
       if (textures) gl.clearDepth()
       gl.autoClear = !textures
       gl.render(scene, camera)
+      /* 天空合成和前景绘制都完成后，视口才可以显示这一帧 */
+      if (textures === null) onFirstFrame?.('error')
+      else if (lightReady.current && composerRef.current) onFirstFrame?.('ready')
     } finally {
       gl.autoClear = autoClear
     }
   }, 2)
 
+  /* 大气预计算失败时仍能看清场地和构件 */
+  if (textures === null) return <ambientLight />
   if (!textures) return null
 
   return (
@@ -135,7 +155,7 @@ export const Scene = ({
         shadowRadius={shadowRadius}
       />
       {/* 天空独占半浮点颜色缓冲，前景继续直接写入画布 */}
-      <EffectComposer scene={skyScene} multisampling={0}>
+      <EffectComposer ref={composerRef} scene={skyScene} multisampling={0}>
         {/* 常驻的云层通道复用纹理和着色器，启停与渐变由渲染帧控制 */}
         <CloudEffects
           cloudCoverage={cloudCoverage}
