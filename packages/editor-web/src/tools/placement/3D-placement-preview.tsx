@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/** 在三维视口中显示摆放候选、局部网格、占用体和对齐标注 */
 
 import {
   PlacementAlignmentGuides,

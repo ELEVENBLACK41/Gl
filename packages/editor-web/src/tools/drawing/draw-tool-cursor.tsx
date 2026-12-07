@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
 /**
  * 此文件为 DrawToolCursor 组件及其状态管理的实现，提供绘制工具的光标显示和网格吸附功能。
  */
@@ -8,7 +8,7 @@ import type { ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 
-import { getNextGridStep, listenForSnappingShortcuts } from './use-node-placement'
+import { getNextGridStep, listenForSnappingShortcuts } from '../snapping/snapping-shortcuts'
 
 const stemHeight = 2.5
 
@@ -33,7 +33,7 @@ export function createDrawToolCursor(step: number) {
     store.setState({ point: snapped })
   }
 
-  /* 使用 Box 的快捷键判定，在一次更新内切换格距和落点 */
+  /* 复用吸附快捷键判定，在一次更新内切换格距和落点 */
   function listenForGridStep() {
     return listenForSnappingShortcuts(
       /* key 是单独轻按后释放的修饰键 */

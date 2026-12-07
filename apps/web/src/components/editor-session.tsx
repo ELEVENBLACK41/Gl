@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-03；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
 
 'use client'
@@ -20,7 +20,6 @@ import {
 import type { SceneDocument } from '@gl/core/schema'
 import {
   type CloudCover,
-  createDrawToolCursor,
   createViewportNavigation,
   DrawToolCursor,
   EditorViewports,
@@ -34,9 +33,9 @@ import {
   resolveFloorMove,
   SiteBoundaryEditor,
   SitePlanView,
-  useNodePlacement,
   useNodeSelection,
   useSiteBoundaryDrag,
+  useToolSession,
 } from '@gl/editor-web'
 import { MoveIcon } from '@gl/ui-web'
 import {
@@ -47,7 +46,6 @@ import {
   Viewer,
 } from '@gl/viewer-web'
 import {
-  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -175,53 +173,19 @@ function EditableSite({
     [buildingId, navigation],
   )
   const [layoutRevision, setLayoutRevision] = useState(0)
-  const placement = useNodePlacement(onPlaceNode, validatePlacement, registry)
-  // 记录当前得选中得绘制工具
-  const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
-  const cursor = useMemo(
-    /* 每次激活工具使用独立的悬停预览 */
-    () => drawTool && createDrawToolCursor(drawTool.gridStep),
-    [drawTool],
+  const toolSession = useToolSession<DrawTool>(
+    { reference, planRenderers, sceneRenderers },
+    onPlaceNode,
+    validatePlacement,
+    registry,
   )
-  const gridStep = useSyncExternalStore(
-    /* 工具未激活时无需订阅，step 相同时 React 跳过更新 */
-    (notify) => cursor?.store.subscribe(notify) ?? (() => {}),
-    /* 光标连续移动时，宿主只读取当前格距 */
-    () => cursor?.store.getState().step,
-    /* 服务端初始没有绘制会话 */
-    () => undefined,
-  )
-  useEffect(
-    /* 仅当前绘制工具接收自己的网格快捷键 */
-    () => cursor?.listenForGridStep(),
-    [cursor],
-  )
-  const buildToolActive = placement.active || drawTool !== null
-
-  useEffect(
-    /* 绘制工具共用退出键 */
-    () => {
-      if (!drawTool) return
-      const controller = new AbortController()
-      window.addEventListener(
-        'keydown',
-        /* event 提供按键，已由面板处理的 Esc 留给面板 */
-        (event) => {
-          if (event.key === 'Escape' && !event.defaultPrevented) setDrawTool(null)
-        },
-        { signal: controller.signal },
-      )
-      /* 退出工具或卸载会话时释放监听 */
-      return () => controller.abort()
-    },
-    [drawTool],
-  )
+  const { placement, drawTool, cursor, planPointer, scenePointer } = toolSession
 
   const drag = useSiteBoundaryDrag(
     boundary,
     isSiteBoundaryValid,
     onCommit,
-    !buildToolActive,
+    !toolSession.active,
     /* 场地选边或手柄接管后，退出共用构件单选 */
     () => setSelectedNodeId(null),
   )
@@ -229,7 +193,7 @@ function EditableSite({
   const [cloudCover, setCloudCover] = useState<CloudCover>(0)
   const [time, setTime] = useState<string>(daylightPreview.times[1])
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
-  const selectionEnabled = !buildToolActive && drag.draft === null
+  const selectionEnabled = !toolSession.active && drag.draft === null
   const { hoveredNodeId, selectedNodeId, setHoveredNodeId, clearHoveredNodeId, setSelectedNodeId } =
     useNodeSelection(selectionEnabled)
   const moveTarget = selectionEnabled
@@ -244,8 +208,6 @@ function EditableSite({
 
   const moveInPlan = moveTarget ? planRenderers.has(moveTarget.node.type) : false
   const moveInScene = moveTarget ? sceneRenderers.has(moveTarget.node.type) : false
-  const placementInPlan = placement.activeType !== null && planRenderers.has(placement.activeType)
-  const placementInScene = placement.activeType !== null && sceneRenderers.has(placement.activeType)
 
   /* 空白短点击清除构件选择和两侧共享的场地选边 */
   function clearSelection() {
@@ -271,8 +233,7 @@ function EditableSite({
   /* 布局变化后等待当前视口重新提供悬停命中和摆放落点 */
   function clearViewportInput() {
     clearHoveredNodeId()
-    cursor?.onMove(null)
-    placement.clearPoint()
+    toolSession.clearPoint()
     /* 用 revision 通知两个视口丢弃换位前尚未完成的手势 */
     setLayoutRevision((revision) => revision + 1)
   }
@@ -280,8 +241,7 @@ function EditableSite({
   const resetLevelInteraction = useEffectEvent(
     /* 取消旧楼层的草稿、指针捕获与两侧命中 */
     () => {
-      setDrawTool(null)
-      placement.cancelPlacement()
+      toolSession.cancel()
       drag.resetBoundaryInteraction()
       clearHoveredNodeId()
       setSelectedNodeId(null)
@@ -294,7 +254,7 @@ function EditableSite({
   /* 用选中构件建立移动草稿，确认时只把候选位置交给宿主 */
   function startSelectedMove() {
     if (!moveTarget) return
-    placement.startPlacement(
+    toolSession.startPlacement(
       moveTarget.node,
       /* 将 candidate 的坐标应用到开始操作时选中的构件 */
       (candidate) => onMoveNode(moveTarget, candidate.position),
@@ -339,27 +299,15 @@ function EditableSite({
       {/* Build 面板提供构件入口和预览内容 */}
       <BuildPalette
         levelId={activeLevelId}
-        activeToolId={drawTool?.id ?? (placement.intent === 'create' ? placement.activeType : null)}
+        activeToolId={toolSession.activeToolId}
         disabled={drag.draft !== null}
-        onDraw={
-          /* tool 提供卡片选定的绘制工具，切换前释放摆放草稿 */
-          (tool) => {
-            placement.cancelPlacement()
-            setDrawTool(tool)
-          }
-        }
-        onStart={
-          /* node 是待摆放模板，切换时释放绘制工具 */
-          (node) => {
-            setDrawTool(null)
-            placement.startPlacement(node)
-          }
-        }
+        onDraw={toolSession.startDrawing}
+        onStart={toolSession.startPlacement}
       />
       {/* 编辑器主视口，负责排布二维和三维内容 */}
       <EditorViewports
         isEditing={drag.draft !== null}
-        feedback={drawTool ? `${drawTool.hint} · Ctrl 切换网格：${gridStep} m` : placement.feedback}
+        feedback={toolSession.feedback}
         snapping={placement.snapping}
         selectionActions={{
           scene: !moveInPlan && moveInScene ? selectedOverlay : undefined,
@@ -392,23 +340,7 @@ function EditableSite({
                     }
                   : undefined
               }
-              planPointer={
-                placementInPlan && placement.activeNodeId !== null
-                  ? {
-                      nodeId: placement.activeNodeId,
-                      /* point 已换算到楼层局部平面，交给同一个摆放会话 */
-                      onMove: (point) => placement.updatePoint(point, '2d'),
-                      /* 用 point 的最终点击位置重新计算并确认候选 */
-                      onClick: (point) => placement.confirmPlacement(point, '2d'),
-                    }
-                  : cursor && drawTool
-                    ? {
-                        nodeId: drawTool.id,
-                        /* point 已由平面视口投影至活动楼层 */
-                        onMove: (point) => cursor.onMove(point, '2d'),
-                      }
-                    : undefined
-              }
+              planPointer={planPointer}
               renderFloor={
                 /* 两个平面层都使用活动楼层的局部坐标 */
                 ({ pixelsPerMeter, heading, center, width, height }) => (
@@ -461,31 +393,7 @@ function EditableSite({
                 scopeId={activeLevelId}
                 layoutRevision={layoutRevision}
                 onPointerMissed={selectionEnabled ? clearSelection : undefined}
-                planPointer={
-                  placementInScene
-                    ? {
-                        reference: {
-                          origin: [
-                            referenceOrigin[0],
-                            referenceOrigin[1] + placement.referenceHeight,
-                            referenceOrigin[2],
-                          ],
-                          rotation: referenceRotation,
-                        },
-                        nodeId: placement.activeNodeId ?? undefined,
-                        /* point 来自三维参考面，交给同一个摆放会话 */
-                        onMove: (point) => placement.updatePoint(point, '3d'),
-                        /* 用 point 的最终点击位置重新计算并确认候选 */
-                        onClick: (point) => placement.confirmPlacement(point, '3d'),
-                      }
-                    : cursor && drawTool
-                      ? {
-                          nodeId: drawTool.id,
-                          /* 三维离开事件仅清除本侧的悬停 */
-                          onMove: (point) => cursor.onMove(point, '3d'),
-                        }
-                      : undefined
-                }
+                planPointer={scenePointer}
               >
                 {boundary && palette && (
                   <>

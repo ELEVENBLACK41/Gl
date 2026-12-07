@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/** 在平面视口中显示摆放候选的轮廓和对齐标注 */
 
 import type { FloorAlignmentGuide } from '@gl/core'
 import { PlanNodeGeometry, type PlanNodeRenderer } from '@gl/viewer-web'

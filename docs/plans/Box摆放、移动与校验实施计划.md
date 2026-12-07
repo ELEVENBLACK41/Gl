@@ -1,4 +1,4 @@
-<!-- 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye -->
 
 # Box 编辑基础实施计划
 
@@ -115,7 +115,7 @@
 
 从选中 ID 与 `NodeDefinition.movable` 生成操作条，首个动作为「移动」。声明 `movable: "floor"` 并提供楼层占用体的构件共用默认工具。由 `viewer-web` 提供三维对象的投影锚点，`editor-web` 在视口叠层放置操作条。使用 `ui-web` 的通用按钮，图标按钮有可读名称。点击后进入第一轮的摆放协调器，从同一渲染映射取得半透明模型，候选预览接管原位置显示，确认时向 `updateNode` 提交位置
 
-主要落点是 `packages/editor-web/src/tools/`、`packages/editor-web/src/panels/` 和 `apps/web/src/components/editor-session.tsx`。默认工具按原构件的楼层局部 Y 高度取得落点，确认只更新 XZ。宿主按最新快照检查碰撞，公用的移动策略再核对源节点的楼层、位置和占用体。[默认楼层移动](../../packages/editor-web/src/tools/floor-node-move.ts)
+主要落点是 `packages/editor-web/src/tools/`、`packages/editor-web/src/panels/` 和 `apps/web/src/components/editor-session.tsx`。默认工具按原构件的楼层局部 Y 高度取得落点，确认只更新 XZ。宿主按最新快照检查碰撞，公用的移动策略再核对源节点的楼层、位置和占用体。[默认楼层移动](../../packages/editor-web/src/tools/placement/floor-node-move.ts)
 
 - [ ] 操作条跟随对象，在相机转动和侧栏展开后仍与对象对齐。点击操作条只启动移动，下一次画布短点击才确认；工具运行时隐藏操作条
 - [ ] 选择一个 Box，移动到另一位置并确认，节点数量和 ID 一致，只有位置变化

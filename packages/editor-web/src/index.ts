@@ -1,16 +1,23 @@
-/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/** 提供编辑器面板、工具和交互能力的公开入口 */
 
 export { EditorSidebar } from './panels/editor-sidebar'
 export { EditorViewports } from './panels/editor-viewports'
 export { type CloudCover, EnvironmentPanel } from './panels/environment-panel'
 export { NodeActionMenu } from './panels/node-action-menu'
 export { useNodeSelection } from './selection/use-node-selection'
-export { type FloorMoveTarget, getFloorMoveTarget, resolveFloorMove } from './tools/floor-node-move'
-export { createDrawToolCursor, DrawToolCursor } from './tools/draw-tool-cursor'
-export { NodePlacementPreview } from './tools/node-placement-preview'
-export { PlanNodePlacementPreview } from './tools/plan-node-placement-preview'
+export { createDrawToolCursor, DrawToolCursor } from './tools/drawing/draw-tool-cursor'
+export { PlanNodePlacementPreview } from './tools/placement/2D-placement-preview'
+export { NodePlacementPreview } from './tools/placement/3D-placement-preview'
+export {
+  type FloorMoveTarget,
+  getFloorMoveTarget,
+  resolveFloorMove,
+} from './tools/placement/floor-node-move'
+export { type PlacementNode, useNodePlacement } from './tools/placement/use-node-placement'
+export { createPlanToolPointers } from './tools/plan-tool'
 export { SiteBoundaryEditor } from './tools/site-boundary-editor'
 export { SitePlanView } from './tools/site-plan-view'
-export { type PlacementNode, useNodePlacement } from './tools/use-node-placement'
 export { type BoundaryDraft, useSiteBoundaryDrag } from './tools/use-site-boundary-drag'
+export { useToolSession } from './tools/use-tool-session'
 export { createViewportNavigation } from './tools/viewport-navigation'

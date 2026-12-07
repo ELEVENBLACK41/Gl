@@ -1,5 +1,5 @@
-/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
-// 双视口编辑器，支持 2D 平面和 3D 场景的组合布局
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/** 双视口编辑器，支持 2D 平面和 3D 场景的组合布局 */
 
 'use client'
 
@@ -10,7 +10,7 @@ import {
   CollapsibleTrigger,
 } from '@gl/ui-web/components/collapsible'
 import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
-import type { PlacementSnappingMode } from '../tools/use-node-placement'
+import type { PlacementSnappingMode } from '../tools/placement/use-node-placement'
 
 const viewModes = ['3d', '2d'] as const
 type ViewMode = (typeof viewModes)[number]

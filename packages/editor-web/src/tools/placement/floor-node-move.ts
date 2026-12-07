@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/** 根据构件注册能力确定楼层移动目标，提交前核对源节点并保留原高度 */
 
 import type { FloorPlacementVolume, NodeRegistry, SceneSnapshot } from '@gl/core'
 import type { PlacementNode } from './use-node-placement'

@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/** 分发三维视口的指针事件，将悬停和短点击投影到工具参考面 */
 
 import {
   events as createPointerEvents,
@@ -9,6 +10,8 @@ import { createPlanPointerProjection } from './plan-pointer-projection'
 import type { PlanPoint, PlanReference } from './plan-reference'
 
 interface PlanPointerHandlers {
+  /* 绘制时跟随取景重算落点，导航手势不取点 */
+  drawing?: boolean
   onMove: (point: PlanPoint | null) => void
   onClick?: (point: PlanPoint) => void
 }
@@ -28,7 +31,8 @@ export function createScenePointerEvents(
   const manager = createPointerEvents(store)
   const handlers = manager.handlers!
   const projectToPlan = createPlanPointerProjection()
-  let hoverPointer: PointerEvent | null = null
+  let hoverPointer: MouseEvent | null = null
+  let viewChangedSincePress = false
   let hasHit = false
 
   /* 用 event 的位置读取当前画布范围与相机，捕获期间移出视口时返回空值 */
@@ -54,7 +58,9 @@ export function createScenePointerEvents(
 
     const { planPointer, reference, onPointerMissed } = readOptions()
     if (planPointer) {
-      if (!planPointer.onClick) return
+      if (!planPointer.onClick || (planPointer.drawing && viewChangedSincePress)) return
+      /* 后续相机变化沿用本次点击位置，避免回到上次移动的落点 */
+      if (planPointer.drawing) hoverPointer = event
       const point = projectToPlan(event, frame.bounds, frame.camera, reference)
       if (point) planPointer.onClick(point)
       return
@@ -70,7 +76,7 @@ export function createScenePointerEvents(
     handlers.onPointerMove(event)
     const { planPointer, reference } = readOptions()
     if (!planPointer || !(event instanceof PointerEvent) || !event.isPrimary) return
-    hoverPointer = planPointer.onClick ? null : event
+    hoverPointer = planPointer.drawing ? event : null
     const frame = pointerFrame(event)
     planPointer.onMove(frame && projectToPlan(event, frame.bounds, frame.camera, reference))
   }
@@ -84,6 +90,11 @@ export function createScenePointerEvents(
     },
     handlers: {
       ...handlers,
+      /* 从主指针按下的 event 开始区分本次取点与相机导航 */
+      onPointerDown(event) {
+        if (event instanceof PointerEvent && event.isPrimary) viewChangedSincePress = false
+        handlers.onPointerDown(event)
+      },
       onClick: click,
       onPointerMove: move,
     },
@@ -97,8 +108,10 @@ export function createScenePointerEvents(
     },
     /* 相机变化后重新投影仍在视口内的悬停位置 */
     refreshHover() {
+      /* 轨道相机在短点击阈值内也能旋转，取景改变后只刷新绘制光标 */
+      viewChangedSincePress = true
       const { planPointer, reference } = readOptions()
-      if (!hoverPointer || !planPointer || planPointer.onClick) return
+      if (!hoverPointer || !planPointer?.drawing) return
       const frame = pointerFrame(hoverPointer)
       frame?.camera.updateMatrixWorld()
       planPointer.onMove(frame && projectToPlan(hoverPointer, frame.bounds, frame.camera, reference))

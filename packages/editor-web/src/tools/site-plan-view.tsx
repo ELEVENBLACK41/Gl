@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
 /** 绘制楼层平面，并将平面指针输入转换为楼层局部坐标 */
 
 'use client'
@@ -46,6 +46,8 @@ interface PlanFrame {
 
 interface PlanPointer {
   nodeId: string
+  /* 绘制时跟随取景重算落点，导航手势不取点 */
+  drawing?: boolean
   onMove: (point: PlanPoint | null) => void
   onClick?: (point: PlanPoint) => void
 }
@@ -375,7 +377,9 @@ export function SitePlanView({
       return
     }
     if (planPointer && contentRef.current) {
-      if (!planPointer.onClick) hoverPosition.current = { clientX: event.clientX, clientY: event.clientY }
+      if (planPointer.drawing) {
+        hoverPosition.current = { clientX: event.clientX, clientY: event.clientY }
+      }
       projectHover(event)
       return
     }
@@ -449,13 +453,12 @@ export function SitePlanView({
           ) {
             return
           }
-          if (didPan) {
-            if (planPointer && !planPointer.onClick) {
-              hoverPosition.current = { clientX, clientY }
-              projectHover(pointer)
-            }
-            return
+          /* 短按也可能有少量位移，后续取景变化以释放位置为准 */
+          if (planPointer?.drawing) {
+            hoverPosition.current = { clientX, clientY }
+            if (didPan) projectHover(pointer)
           }
+          if (didPan) return
           if (planPointer) {
             const [x, z] = project(pointer)
             planPointer.onClick?.(worldToPlan(reference, { x, z }))
