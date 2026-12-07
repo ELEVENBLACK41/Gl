@@ -1,6 +1,7 @@
 /* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
 /** 管理同一编辑会话中工作面工具的切换、取消和双视口输入归属
  *  统一激活，取消，输入分发以及反馈
+ *  工具管理中心
  */
 
 import type { PlanNodeRenderer, PlanReference, SceneNodeRenderer } from '@gl/viewer-web'
@@ -18,13 +19,16 @@ interface ToolViewports {
 /*
  * reference 提供楼层参考面，planRenderers 和 sceneRenderers 决定各侧的摆放预览能力
  * placementArgs 沿用摆放工具的提交、校验和节点注册入口，绘制描述由宿主提供
+ * 
+ * DrawTool extends 泛型约束,传入的工具必须包含 id, gridStep, hint 三个属性
  */
 export function useToolSession<DrawTool extends { id: string; gridStep: number; hint: string }>(
   { reference, planRenderers, sceneRenderers }: ToolViewports,
   ...placementArgs: Parameters<typeof useNodePlacement>
 ) {
+  // 摆放工具
   const placement = useNodePlacement(...placementArgs)
-  /* 记录当前得选中得绘制工具 */
+  /* 绘制工具 */
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
   const cursor = useMemo(
     /* 每次激活工具使用独立的悬停预览 */

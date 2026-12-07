@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/** 管理双视口共享的场地选边、拖动草稿、边长和确认行为 */
 
 import type { PlanPoint } from '@gl/viewer-web'
 import { useRef, useState } from 'react'

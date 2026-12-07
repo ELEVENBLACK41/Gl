@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-04；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
 /** 管理双视口共享的楼层取景和缩放范围 */
 
 import type { PlanNavigation, PlanNavigationPose, PlanPoint, PlanReference } from '@gl/viewer-web'

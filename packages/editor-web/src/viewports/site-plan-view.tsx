@@ -27,7 +27,7 @@ import {
   type BoundaryHandle,
   SITE_MIDPOINT_DRAG_PIXELS,
   type SiteBoundaryDrag,
-} from './use-site-boundary-drag'
+} from '../tools/site/use-site-boundary-drag'
 
 type PointerPosition = Pick<PointerEvent, 'clientX' | 'clientY'>
 
