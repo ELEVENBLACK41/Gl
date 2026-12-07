@@ -1,6 +1,5 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
 
-/** 提供建筑节点定义与宿主可用的轮廓取点规则 */
 import type { NodeDefinition } from "@gl/core";
 import type { BaseNode, SceneDocument } from "@gl/core/schema";
 import type { z } from "zod";
@@ -15,8 +14,6 @@ import {
   WallNodeSchema,
 } from "../schema/index.js";
 import { buildWallPlanGeometry } from "../wall/plan.js";
-
-export { checkPolygonPoint } from "../validation/plan-outline.js";
 
 /* 检查 document 中 node 的父节点是否符合 expectedType，通过 context 报告归属错误 */
 function validateParentType(
