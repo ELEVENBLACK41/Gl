@@ -5,8 +5,14 @@
  */
 
 import type { PlanNodeRenderer, PlanReference, SceneNodeRenderer } from '@gl/viewer-web'
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { createDrawToolCursor } from './drawing/draw-tool-cursor'
+import {
+  cancelDrawingDraft,
+  type DrawingRule,
+  emptyDrawingDrafts,
+  takeDrawingPoint,
+} from './drawing/drawing-draft'
 import { useNodePlacement } from './placement/use-node-placement'
 import { createPlanToolPointers } from './plan-tool'
 
@@ -20,21 +26,35 @@ interface ToolViewports {
  * reference 提供楼层参考面，planRenderers 和 sceneRenderers 决定各侧的摆放预览能力
  * placementArgs 沿用摆放工具的提交、校验和节点注册入口，绘制描述由宿主提供
  * 
- * DrawTool extends 泛型约束,传入的工具必须包含 id, gridStep, hint 三个属性
+ * DrawTool 由宿主提供绘制方式、网格精度和各取点阶段的提示
  */
-export function useToolSession<DrawTool extends { id: string; gridStep: number; hint: string }>(
+export function useToolSession<
+  DrawTool extends DrawingRule & {
+    id: string
+    gridStep: number
+    hint: string
+    endHint: string
+  },
+>(
   { reference, planRenderers, sceneRenderers }: ToolViewports,
   ...placementArgs: Parameters<typeof useNodePlacement>
 ) {
   // 摆放工具
   const placement = useNodePlacement(...placementArgs)
   /* 绘制工具 */
-  const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
-  const cursor = useMemo(
-    /* 每次激活工具使用独立的悬停预览 */
-    () => drawTool && createDrawToolCursor(drawTool.gridStep),
-    [drawTool],
-  )
+  const [drawing, setDrawing] = useState<{
+    tool: DrawTool
+    levelId: string
+    revision: number
+    cursor: ReturnType<typeof createDrawToolCursor>
+  } | null>(null)
+  const drawTool = drawing?.tool ?? null
+  const [drafts, setDrafts] = useState(emptyDrawingDrafts)
+  const { rectangle, segment, polygon } = drafts
+  const hasPoints = drawTool?.shape === 'polygon'
+    ? polygon.points.length > 0
+    : !!drawTool && drafts[drawTool.shape].start !== null
+  const cursor = drawing?.cursor ?? null
   const gridStep = useSyncExternalStore(
     /* 工具未激活时无需订阅，step 相同时 React 跳过更新 */
     (notify) => cursor?.store.subscribe(notify) ?? (() => {}),
@@ -52,37 +72,53 @@ export function useToolSession<DrawTool extends { id: string; gridStep: number; 
   useEffect(
     /* 绘制工具共用退出键 */
     () => {
-      if (!drawTool) return
+      if (!drawing) return
       const controller = new AbortController()
       window.addEventListener(
         'keydown',
         /* event 提供按键，已由面板处理的 Esc 留给面板 */
         (event) => {
-          if (event.key === 'Escape' && !event.defaultPrevented) setDrawTool(null)
+          if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) return
+          if (!hasPoints) {
+            setDrawing(null)
+            return
+          }
+          /* 更换手势标识，让两侧丢弃取消前的按压，保留当前网格精度 */
+          drawing.cursor.onMove(null)
+          setDrafts(cancelDrawingDraft)
+          setDrawing({ ...drawing, revision: drawing.revision + 1 })
         },
         { signal: controller.signal },
       )
       /* 退出工具或卸载会话时释放监听 */
       return () => controller.abort()
     },
-    [drawTool],
+    [drawing, hasPoints],
   )
 
-  /* 选择绘制工具 tool 时先结束现有的新建或移动草稿 */
-  function startDrawing(tool: DrawTool) {
+  /* 选择绘制工具 tool 时先结束旧草稿，levelId 来自激活卡片的楼层 */
+  function startDrawing(tool: DrawTool, levelId: string) {
     placement.cancelPlacement()
-    setDrawTool(tool)
+    setDrafts(cancelDrawingDraft)
+    setDrawing({
+      tool,
+      levelId,
+      revision: (drawing?.revision ?? 0) + 1,
+      cursor: createDrawToolCursor(tool.gridStep),
+    })
   }
 
   /* args 包含待摆放节点和移动已有节点时的提交回调 */
   function startPlacement(...args: Parameters<typeof placement.startPlacement>) {
-    setDrawTool(null)
+    setDrawing(null)
+    setDrafts(cancelDrawingDraft)
     placement.startPlacement(...args)
   }
 
   /* 结束当前工作面操作，保留摆放工具的吸附偏好 */
   function cancel() {
-    setDrawTool(null)
+    setDrawing(null)
+    setDrafts(cancelDrawingDraft)
     placement.cancelPlacement()
   }
 
@@ -109,26 +145,43 @@ export function useToolSession<DrawTool extends { id: string; gridStep: number; 
           /* 只清除来自 view 的候选 */
           onLeave: (view) => placement.updatePoint(null, view),
         }
-      : cursor && drawTool
+      : cursor && drawing
         ? {
-            nodeId: drawTool.id,
+            nodeId: `${drawing.tool.id}:${drawing.revision}`,
             inPlan: true,
             inScene: true,
             drawing: true,
             /* 用 view 的局部落点 point 更新共享光标 */
             onMove: ({ point, view }) => cursor.onMove(point, view),
-            /* 用 view 的短点击最终落点 point 更新共享光标 */
-            onClick: ({ point, view }) => cursor.onMove(point, view),
+            /* 用 view 的最终落点 point 同步光标，直接复用本次吸附结果 */
+            onClick: ({ point, view }) => {
+              cursor.onMove(point, view)
+              const snapped = cursor.store.getState().point!
+              setDrafts(
+                /* 从最新的 current 读取已固定点，连续点击按输入顺序处理 */
+                (current) => takeDrawingPoint(current, drawing.tool, drawing.levelId, snapped),
+              )
+            },
             /* 只清除来自 view 的悬停 */
             onLeave: (view) => cursor.onMove(null, view),
           }
         : null,
   )
 
+  let hint = drawTool?.hint
+  if (drawTool && hasPoints) {
+    if (drawTool.shape === 'polygon') {
+      const message = polygon.error ? drawTool.invalidHint[polygon.error] : drawTool.endHint
+      hint = '已取 ' + polygon.points.length + ' 点 · ' + message
+    } else {
+      hint = drafts[drawTool.shape].invalid ? drawTool.invalidHint : drawTool.endHint
+    }
+  }
+
   return {
     active: placement.active || drawTool !== null,
     activeToolId: drawTool?.id ?? (placement.intent === 'create' ? placement.activeType : null),
-    feedback: drawTool ? `${drawTool.hint} · Ctrl 切换网格：${gridStep} m` : placement.feedback,
+    feedback: drawTool ? `${hint} · Ctrl 切换网格：${gridStep} m` : placement.feedback,
     startDrawing,
     startPlacement,
     cancel,
@@ -136,6 +189,9 @@ export function useToolSession<DrawTool extends { id: string; gridStep: number; 
     planPointer,
     scenePointer,
     drawTool,
+    rectangle,
+    segment,
+    polygon,
     cursor,
     placement: {
       preview: placement.preview,
