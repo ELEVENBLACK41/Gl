@@ -6,7 +6,7 @@ import { z } from 'zod'
 /*
  ******  直墙Wall  ******
  * 定义楼层内的直墙，start 和 end 是中心线两端的局部 [x, z] 坐标，各尺寸以米计
- *
+ * thickness厚度
  */
 export const WallNodeSchema = BaseNodeSchema.extend({
   type: z.literal('architecture:wall'),
