@@ -1,8 +1,8 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 /** 在三维视口中显示摆放候选、局部网格、占用体和对齐标注 */
 
 import {
-  PlacementAlignmentGuides,
+  AlignmentGuides3D,
   PlacementGrid,
   PlacementVolumeFeedback,
   type PlanReference,
@@ -73,7 +73,7 @@ export function NodePlacementPreview({
       </group>
       {/* 对齐线与标注使用同一楼层参考投到世界坐标 */}
       {'alignment' in result && result.alignment && alignmentColors && (
-        <PlacementAlignmentGuides
+        <AlignmentGuides3D
           guides={result.alignment.guides}
           reference={reference}
           colors={alignmentColors}

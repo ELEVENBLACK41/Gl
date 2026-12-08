@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 /** 在三维视口中显示场地边界、编辑手柄和边长，拖动交给共享场地会话 */
 
 import {
@@ -14,7 +14,7 @@ import { SITE_MIDPOINT_DRAG_PIXELS, type SiteBoundaryDrag } from './use-site-bou
  * 用 reference 和 drag 绘制三维边界交互
  * selectionColor 与 invalidColor 分别提供选中和非法状态的主题颜色
  */
-export function SiteBoundaryEditor({
+export function SiteBoundaryEditor3D({
   reference,
   selectionColor,
   invalidColor,

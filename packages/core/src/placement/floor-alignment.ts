@@ -1,4 +1,6 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/** 
+ * 对齐算法
+ * 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 
 type FloorPoint = readonly [x: number, z: number]
 type FloorAxis = 0 | 1

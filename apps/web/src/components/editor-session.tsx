@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
 
 'use client'
@@ -22,17 +22,17 @@ import {
   type CloudCover,
   createViewportNavigation,
   DrawToolCursor,
+  Editor2D,
+  Editor3D,
   EditorViewports,
+  type LevelLayer,
   EnvironmentPanel,
   type FloorMoveTarget,
   getFloorMoveTarget,
   NodeActionMenu,
-  NodePlacementPreview,
   type PlacementNode,
   PlanNodePlacementPreview,
   resolveFloorMove,
-  SiteBoundaryEditor,
-  SitePlanView,
   useNodeSelection,
   useSiteBoundaryDrag,
   useToolSession,
@@ -42,8 +42,6 @@ import {
   type PlanPoint,
   type PlanReference,
   PlanSceneRenderer,
-  SceneRenderer,
-  Viewer,
 } from '@gl/viewer-web'
 import {
   useEffectEvent,
@@ -61,12 +59,6 @@ import { BuildPalette, type DrawTool } from './build-palette'
 import { SiteDisplay } from './site-display'
 
 const siteReference: PlanReference = { origin: [0, 0, 0], rotation: 0 }
-
-interface LevelLayer {
-  id: string
-  origin: [number, number, number]
-  nodes: readonly SceneDocument['nodes'][string][]
-}
 
 /* 按 nodes 中真实的父链分组楼层，从楼栋顺序和标高派生显示标签 */
 function getLevelGroups(nodes: SceneSnapshot['nodes']) {
@@ -119,8 +111,8 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
  * levelGroups 提供可选楼层，onSelectLevel 将新楼层 ID 交给宿主
  * buildingId 确定取景所属楼栋，跨楼栋时回到新楼层原点
  * validatePlacement 检查当前候选在楼层内是否有空间冲突
- * 2D 3D的内容交给EditorViewports，plan里面SitePlanView的是2D内容，
- * scene里面是3D内容，Viewer是3D的画布，里面有SiteDisplay和SiteBoundaryEditor
+ * 2D 3D的内容交给EditorViewports，plan里面Editor2D的是2D内容，
+ * scene 由 Editor3D 组装三维画布和编辑工具，宿主提供 SiteDisplay
  */
 function EditableSite({
   boundary,
@@ -317,7 +309,7 @@ function EditableSite({
         plan={
           <>
             {/* 场地平面图 二维画布 ，共享选边和角点草稿 */}
-            <SitePlanView
+            <Editor2D
               scopeId={activeLevelId}
               layoutRevision={layoutRevision}
               boundary={boundary}
@@ -375,8 +367,8 @@ function EditableSite({
           /* split 为真时选中操作归分屏布局，单三维视图使用模型锚点 */
           (split) => (
             <>
-              {/* 三维画布，使用楼层参考定位相机与网格 */}
-              <Viewer
+              {/* 3D 编辑层，组装楼层构件、场地手柄和工具预览 */}
+              <Editor3D
                 referenceOrigin={referenceOrigin}
                 referenceRotation={referenceRotation}
                 cameraOffset={[0, 20, 14]}
@@ -389,81 +381,33 @@ function EditableSite({
                 )}
                 groundColor={belowSite ? undefined : palette?.groundColor}
                 navigation={navigation.scene}
-                navigationBlocked={drag.draft !== null}
                 scopeId={activeLevelId}
                 layoutRevision={layoutRevision}
                 onPointerMissed={selectionEnabled ? clearSelection : undefined}
                 planPointer={scenePointer}
-              >
-                {boundary && palette && (
-                  <>
-                    {/* 默认的绿色场地编辑区域 */}
+                levelLayers={levelLayers}
+                renderers={sceneRenderers}
+                selection={{
+                  ...levelSelection,
+                  overlay: !split && moveInScene ? selectedOverlay : undefined,
+                }}
+                placement={placement}
+                cursor={cursor && drawTool ? { source: cursor, icon: drawTool.icon } : undefined}
+                drag={drag}
+                palette={palette}
+                site={boundary && palette ? {
+                  reference: siteReference,
+                  content: (
+                    /* 默认的绿色场地编辑区域 */
                     <SiteDisplay
                       boundary={drag.draft?.valid ? drag.draft.points : boundary}
                       reference={siteReference}
                       palette={palette}
                       showFill={!belowSite}
                     />
-                    {/* 场地边界的三维拾取、端点和中点手柄 */}
-                    <SiteBoundaryEditor
-                      reference={siteReference}
-                      selectionColor={palette.selectionColor}
-                      invalidColor={palette.invalidColor}
-                      drag={drag}
-                    />
-                  </>
-                )}
-                {/* 楼层按各自标高绘制，下层模型只作空间参照 */}
-                {levelLayers.map(
-                  /* 按楼层 ID 保留构件实例，只为活动层接入命中和移动预览 */
-                  (layer) => (
-                    <group
-                      key={layer.id}
-                      position={layer.origin}
-                      rotation={[0, referenceRotation, 0]}
-                    >
-                      {/* 使用同一套注册的三维构件显示 */}
-                      <SceneRenderer
-                        nodes={layer.nodes}
-                        renderers={sceneRenderers}
-                        hiddenNodeId={
-                          layer.id === activeLevelId ? placement.replacedNodeId : undefined
-                        }
-                        selection={
-                          layer.id === activeLevelId
-                            ? {
-                                ...levelSelection,
-                                overlay: !split && moveInScene ? selectedOverlay : undefined,
-                              }
-                            : undefined
-                        }
-                      />
-                    </group>
                   ),
-                )}
-                {/* 活动工具的悬停反馈订阅楼层落点 */}
-                {cursor && drawTool && palette && (
-                  <DrawToolCursor source={cursor} reference={reference} icon={drawTool.icon}
-                    gridColor={palette.gridColor} color={palette.alignmentLineColor} />
-                )}
-                {/* 共享摆放预览使用楼层参考绘制构件和对齐距离 */}
-                <NodePlacementPreview
-                  source={placement.preview}
-                  reference={{ origin: referenceOrigin, rotation: referenceRotation }}
-                  renderers={sceneRenderers}
-                  gridColor={palette?.gridColor}
-                  feedbackColors={
-                    palette
-                      ? { valid: palette.selectionColor, invalid: palette.invalidColor }
-                      : undefined
-                  }
-                  alignmentColors={
-                    palette
-                      ? { line: palette.alignmentLineColor, marker: palette.selectionColor }
-                      : undefined
-                  }
-                />
-              </Viewer>
+                } : undefined}
+              />
               {/* 天空状态条位于三维视口左下角，云量随当前编辑会话保留 */}
               <EnvironmentPanel cloudCover={cloudCover} onCloudCoverChange={setCloudCover}
                 daylight={{ ...daylightPreview, time, onChange: setTime }} />

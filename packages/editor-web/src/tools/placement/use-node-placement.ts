@@ -1,5 +1,8 @@
 /* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
-/** 摆放协调器，管理构件新建与移动的草稿、吸附和确认 */
+/** 摆放协调器，管理构件新建与移动的草稿、吸附和确认
+ *  主要负责构件得hover和选中状态，鼠标当前悬停在哪个构件，当前选中了哪个构件，2D，3D同步hoverh和选中状态
+ *  
+ */
 
 import {
   type FloorAlignmentMode,
@@ -171,14 +174,14 @@ export function useNodePlacement(
   function startPlacement(node: PlacementNode, moveCommit?: PlacementCommit) {
     store.setState({
       draft: {
-        node,
-        intent: moveCommit ? 'move' : 'create',
-        commit: moveCommit ?? onCommit,
+        node, //当前构建
+        intent: moveCommit ? 'move' : 'create', //是新建的还是移动的
+        commit: moveCommit ?? onCommit, // 确认回调 
         snapProfile: registry.get(node.type)?.snapProfile,
-        rawPoint: null,
-        pointView: null,
-        placement: null,
-        error: null,
+        rawPoint: null, // 鼠标原始落点
+        pointView: null, // 哪个视口提供的落点
+        placement: null, // 计算后的摆放结果
+        error: null, // 错误信息
       },
     })
   }

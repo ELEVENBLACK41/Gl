@@ -1,4 +1,6 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/** 
+ * 参照物碰撞检测
+ * 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
 
 import type { NodeRegistry } from '../registry/registry.js'
 import type { FloorPlacementVolume } from '../registry/types.js'

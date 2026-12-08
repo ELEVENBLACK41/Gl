@@ -1,4 +1,6 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/** 
+ * 2D 平面渲染器，按宿主注册的几何生成能力绘制构件轮廓
+ * 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye*/ 
 
 import type { FloorPlanGeometryBuilder, FloorPlanRing, SceneSnapshot } from '@gl/core'
 import { memo } from 'react'

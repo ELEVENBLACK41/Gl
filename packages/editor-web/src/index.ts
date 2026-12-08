@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 /** 提供编辑器面板、工具和交互能力的公开入口 */
 
 export { EditorSidebar } from './panels/editor-sidebar'
@@ -16,8 +16,9 @@ export {
 } from './tools/placement/floor-node-move'
 export { type PlacementNode, useNodePlacement } from './tools/placement/use-node-placement'
 export { createPlanToolPointers } from './tools/plan-tool'
-export { SiteBoundaryEditor } from './tools/site/site-boundary-editor'
+export { SiteBoundaryEditor3D } from './tools/site/3D-site-boundary-editor'
 export { type BoundaryDraft, useSiteBoundaryDrag } from './tools/site/use-site-boundary-drag'
 export { useToolSession } from './tools/use-tool-session'
-export { SitePlanView } from './viewports/site-plan-view'
+export { Editor2D } from './viewports/2D-editor'
+export { Editor3D, type LevelLayer } from './viewports/3D-editor'
 export { createViewportNavigation } from './viewports/viewport-navigation'

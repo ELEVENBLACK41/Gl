@@ -1,5 +1,6 @@
-/* 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
+/** 将楼层对齐结果绘制成三维虚线、端点和米制距离标注 */
 import type { FloorAlignmentGuide } from '@gl/core'
 import { Line } from '@react-three/drei/core/Line'
 import { PlanOverlay } from '../canvas/plan-overlay'
@@ -17,7 +18,7 @@ interface AlignmentGuideColors {
 function skipGuideRaycast() {}
 
 /* 把 guide 的两端按 reference 放到楼层平面，colors 提供宿主的线和端点主题色 */
-function PlacementAlignmentGuide({
+function AlignmentGuide3D({
   guide,
   reference,
   colors,
@@ -86,7 +87,7 @@ function PlacementAlignmentGuide({
 }
 
 /* 显示 guides 对应的楼层虚线、端点和距离，reference 由当前视口提供 */
-export function PlacementAlignmentGuides({
+export function AlignmentGuides3D({
   guides,
   reference,
   colors,
@@ -99,7 +100,7 @@ export function PlacementAlignmentGuides({
     /* 以轴保持对应辅助线的绘制和浮层实例 */
     (guide) => (
       /* 显示一个轴的对齐距离 */
-      <PlacementAlignmentGuide
+      <AlignmentGuide3D
         key={guide.axis}
         guide={guide}
         reference={reference}
