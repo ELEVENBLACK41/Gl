@@ -1,3 +1,11 @@
+<!--
+ * @Author: shaoliye shaoliye@fengmap.com
+ * @Date: 2026-10-23 17:06:14
+ * @LastEditors: shaoliye shaoliye@fengmap.com
+ * @LastEditTime: 2026-12-08 17:13:50
+ * @FilePath: \Gl\AGENTS.md
+ * @Description: 这是默认设置,请设置`customMade`, 打开koroFileHeader查看配置 进行设置: https://github.com/OBKoro1/koro1FileHeader/wiki/%E9%85%8D%E7%BD%AE
+-->
 <!-- 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye -->
 
 # 项目说明
@@ -23,7 +31,6 @@
 
 # 代码要求
 - 一定要符合架构规范 结构规范  
-- 每次修改不超过3个文件去拆分计划和步骤
 - 代码要优雅，清晰，可维护，便于持久迭代
 - 不允许修改未指明的文件
 - 每次最小化修改

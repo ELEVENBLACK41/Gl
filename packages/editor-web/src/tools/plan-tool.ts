@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 /** 
  * 主要是一个输入适配器，2D,3D，视口的统一输入问题
  * 将双视口的工作面落点交给同一个工具，保留输入来源和各侧的可用范围
@@ -14,7 +14,7 @@ interface ToolPointerInput {
   readonly view: ToolView
 }
 
-interface PlanToolInput {
+export interface PlanToolInput {
   /* 视口用节点或工具的标识识别按压期间的任务切换 */
   readonly nodeId: string
   readonly inPlan: boolean //是否允许再2D中操作
