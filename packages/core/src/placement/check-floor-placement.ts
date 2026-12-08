@@ -1,6 +1,5 @@
-/** 
- * 参照物碰撞检测
- * 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/** 从注册表和场景快照收集同层占用体，按对齐后的最终位置检查摆放冲突 */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
 import type { NodeRegistry } from '../registry/registry.js'
 import type { FloorPlacementVolume } from '../registry/types.js'
@@ -10,11 +9,9 @@ import {
   type FloorAlignmentMode,
   type FloorAlignmentResult,
   resolveFloorAlignment,
-} from './floor-alignment.js'
-
-const CONTACT_TOLERANCE = 1e-6
-
-type Interval = readonly [min: number, max: number]
+} from '../spatial/alignment/floor-alignment.js'
+import { getAxisAlignedBounds } from '../spatial/collision/aabb.js'
+import { overlapsFloorVolumes } from '../spatial/collision/sat.js'
 
 export type FloorPlacementResult =
   | { status: 'clear'; volume: FloorPlacementVolume; alignment?: FloorAlignmentResult }
@@ -28,28 +25,6 @@ export type FloorPlacementResult =
       alignment?: FloorAlignmentResult
     }
 
-/* 从 volume 的底面中心和绕 Y 轴朝向计算楼层局部轴对齐包围盒 */
-function getAxisAlignedBounds(volume: FloorPlacementVolume) {
-  const [x, y, z] = volume.position
-  const [width, height, depth] = volume.size
-  const cos = Math.abs(Math.cos(volume.rotation))
-  const sin = Math.abs(Math.sin(volume.rotation))
-  const halfX = (width / 2) * cos + (depth / 2) * sin
-  const halfZ = (width / 2) * sin + (depth / 2) * cos
-
-  return {
-    x: [x - halfX, x + halfX] as const,
-    y: [y, y + height] as const,
-    z: [z - halfZ, z + halfZ] as const,
-    approximate: volume.approximate === true || volume.rotation !== 0,
-  }
-}
-
-/* first 和 second 的交叠长度超过米制接触容差时才算重叠 */
-function overlaps(first: Interval, second: Interval) {
-  return Math.min(first[1], second[1]) - Math.max(first[0], second[0]) > CONTACT_TOLERANCE
-}
-
 /* 从 snapshot 中提取 levelId 上的占用范围，排除 movingNodeId 指定的原节点 */
 function* getNeighborBounds(
   snapshot: SceneSnapshot,
@@ -61,7 +36,8 @@ function* getNeighborBounds(
     if (node.id === movingNodeId) continue
 
     const volume = registry.get(node.type)?.getFloorPlacementVolume?.(node)
-    if (volume?.levelId === levelId) yield { nodeId: node.id, bounds: getAxisAlignedBounds(volume) }
+    if (volume?.levelId !== levelId) continue
+    yield { nodeId: node.id, bounds: getAxisAlignedBounds(volume), approximate: volume.approximate }
   }
 }
 
@@ -112,17 +88,13 @@ export function checkFloorPlacement(
   const resolvedBounds = resolvedVolume === volume ? bounds : getAxisAlignedBounds(resolvedVolume)
   const feedback = alignment ? { volume: resolvedVolume, alignment } : { volume: resolvedVolume }
 
-  for (const { nodeId, bounds: otherBounds } of measured ?? neighbors) {
-    if (
-      overlaps(resolvedBounds.x, otherBounds.x) &&
-      overlaps(resolvedBounds.y, otherBounds.y) &&
-      overlaps(resolvedBounds.z, otherBounds.z)
-    ) {
+  for (const { nodeId, bounds: otherBounds, approximate } of measured ?? neighbors) {
+    if (overlapsFloorVolumes(resolvedBounds, otherBounds)) {
       return {
         status: 'conflict',
         ...feedback,
         nodeId,
-        approximate: resolvedBounds.approximate || otherBounds.approximate,
+        approximate: resolvedVolume.approximate === true || approximate === true,
       }
     }
   }

@@ -1,6 +1,7 @@
-/** 
- * 对齐算法
- * 最后修改时间：2026-11-24；Edit By 性感蟑螂-Sliye */
+/**
+ * 对齐算法 构件得对齐与距离测量
+ * 目前两种模式 snap 和 reference,自动对齐，并生成距离辅助线，提供距离参考，保留当前位置
+ * 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
 type FloorPoint = readonly [x: number, z: number]
 type FloorAxis = 0 | 1
@@ -66,7 +67,7 @@ function findAxisMatch(
   return best
 }
 
-/* mode 决定 moving 是否吸附到 neighbors，线段始终连接最终位置上的实际角点 */
+/* mode 决定 moving 是否吸附到 neighbors，线段连接最终位置上双方轴对齐包围盒的 XZ 角点 */
 export function resolveFloorAlignment(
   moving: FloorFootprint,
   neighbors: readonly FloorFootprint[],

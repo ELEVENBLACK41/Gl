@@ -1,14 +1,13 @@
-/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
+/** 定义节点注册、平面几何和楼层摆放的公共数据契约 */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
 import type { z } from "zod";
 import type { BaseNode, SceneDocument } from "../schema/index.js";
+import type { FloorBox } from "../spatial/collision/aabb.js";
 
 /* 楼层局部坐标中的长方体占用范围，米制，绕 Y 轴旋转 */
-export interface FloorPlacementVolume {
+export interface FloorPlacementVolume extends FloorBox {
   readonly levelId: string;
-  readonly position: readonly [x: number, y: number, z: number];
-  readonly size: readonly [width: number, height: number, depth: number];
-  readonly rotation: number;
   /* 当长方体本身就是实际形状的近似时标记 */
   readonly approximate?: boolean;
 }

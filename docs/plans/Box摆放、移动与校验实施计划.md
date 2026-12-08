@@ -1,4 +1,4 @@
-<!-- 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye -->
 
 # Box 编辑基础实施计划
 
@@ -52,6 +52,7 @@
 | `apps/web/src/components/editor-session.tsx`、`apps/web/src/lib/` | 宿主组装工具、楼层参考、渲染与领域贡献，并把提交交给当前 Store。应用专用高亮和状态色从根样式 token 读取后传入视口 |
 | `packages/core/src/store/` | 管理正式文档与历史。现有 `addNode` 和 `updateNode` 通过 `validateSceneDocument` 校验候选文档，成功后发布一次不可变快照 |
 | `packages/core/src/placement/` | 通过 `NodeDefinition` 读取构件提供的楼层局部占用体，共用同层碰撞查询 |
+| `packages/core/src/spatial/` | 计算网格吸附、对齐偏移、辅助线和占用体相交结果 |
 
 构件的创建和校验入口由 Web 宿主注入，`editor-web` 依赖公开的通用接口。新增文件按独立职责确定，优先在现有工具、视口、注册和构件目录中落地。只有跨包调用才加导出。[GL 文件架构约定](../文件架构约定.md) · [ADR 0003](../decisions/0003-campus-editor-architecture.md)
 
@@ -76,7 +77,7 @@
 ### 第四轮接入的空间规则
 
 - 查询读取通过 `NodeDefinition.getFloorPlacementVolume` 提供的占用体，比较候选与同楼层的参与节点。移动时按原节点 ID 排除自身。公共算法用底面中心和尺寸算楼层局部的 XZ 占地与 Y 高度区间。三个轴都有超过接触容差的重叠才拦截，默认朝向的 Box 贴面、贴边或贴角均通过。接触容差取 `1e-6 m` 吸收坐标计算的浮点误差
-- `BoxNodeSchema.rotation` 表达绕 Y 轴的旋转。默认朝向用轴对齐区间精准判定，已有旋转数据则用四个底角算楼层局部包围盒。只要任一参与判定的 Box 使用了这个保守近似，冲突提示写「包围盒重叠」
+- 楼层局部 AABB 负责粗筛和对齐。对绕 Y 轴旋转的占用体，SAT 继续检查两块矩形各自的长宽轴，沿用相同接触容差。仅当任一构件显式声明占用体为近似形状时，冲突提示写「包围盒重叠」
 - 同一规则用于预览和确认。确认使用最新快照，在调用 Store 前同步重算。返回第一个冲突即可给出提示并阻止提交。以后有楼层可摆放轮廓和对应业务规则时，用同一个校验入口检查占地范围。当前 `Site.boundary` 表达场地外环，Box 是首个接入公共占用体契约的正式构件
 - 空间规则约束本次新增或移动的候选。过去用侧栏重复点出的重叠 Box 仍能载入和修整，移动到合法位置即可提交。文档关系继续走现有的 `validateSceneDocument`，楼层归属由已注册的 Box 定义校验。[Box 归属约束](../../packages/nodes/src/box/definition.ts) · [文档校验](../../packages/core/src/validation/scene-document.ts) · [实施规划 M3 与 M4](../Pascal类3D编辑器-从零到完整项目实施规划.md)
 
@@ -127,7 +128,7 @@
 通过 `@gl/core` 的 `checkFloorPlacement` 提供纯数据判定，Box 在节点定义里声明占用体。宿主将同一个节点注册表交给场景 Store 和碰撞查询，新建和移动沿用共用的摆放协调器。[公共查询](../../packages/core/src/placement/check-floor-placement.ts) · [Box 节点定义](../../packages/nodes/src/box/definition.ts)
 
 - [ ] 两个同层 Box 重叠时拦截，贴边、贴角和分离时可提交。用具有不同尺寸的 Box 验证底面与高度区间
-- [ ] 非零朝向的 Box 按保守包围盒判定。代理相交时显示「包围盒重叠」，含实体分离但代理相交的样本
+- [ ] 旋转 Box 的 AABB 相交但实体分离时允许摆放，贴边和贴角允许摆放，实际穿透超过容差时拦截
 - [ ] 已通过规则的候选显示绿色，冲突显示红色及原因，预览和确认走同一规则。浮动操作条、预览轮廓与底面叠层各自按当前工具状态更新
 - [ ] 移动排除自身，另一个 Box 仍参与校验。异层 Box 及高度不重叠的 Box 不挡住本次落点
 - [ ] 预览后用临时验证数据改变场景，再点击确认，按最新快照决定结果。失败和取消均产生零次发布
@@ -147,7 +148,7 @@
 
 #### 摆放与移动的吸附模式
 
-摆放和移动默认使用 `0.5 m` 网格，视口控件与轻按 Shift 共用模式切换，轻按 Ctrl 或点步长按钮轮换网格间距。工具会话记录当前设置，切换后用同一个原始落点重算预览。[共享摆放协调器](../../packages/editor-web/src/tools/placement/use-node-placement.ts) · [网格计算](../../packages/core/src/placement/snap-point-to-grid.ts)
+摆放和移动默认使用 `0.5 m` 网格，视口控件与轻按 Shift 共用模式切换，轻按 Ctrl 或点步长按钮轮换网格间距。工具会话记录当前设置，切换后用同一个原始落点重算预览。[共享摆放协调器](../../packages/editor-web/src/tools/placement/use-node-placement.ts) · [网格计算](../../packages/core/src/spatial/snapping/grid-snapping.ts)
 
 Pascal 的 Block 声明结构类吸附，整体摆放与移动使用默认开启网格的 `polygon` 上下文。GL 的 Box 用这组模式做首版，后续家具可按 Pascal 的 `item` 上下文默认使用对齐线。宿主注入构件的吸附能力和参考面，编辑会话按操作上下文保存模式，新建和移动由同一协调器读取。Viewer 根据传入的楼层参考、格距与辅助线数据绘制。[Pascal Block 定义](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/definition.ts#L66-L78) · [默认模式](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/lib/snapping-mode.ts#L80-L94) · [交互上下文与快捷键](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/interaction-scope.md#L128-L152)
 
@@ -155,9 +156,9 @@ Pascal 的 Block 声明结构类吸附，整体摆放与移动使用默认开启
 - **对齐线**使用同楼层构件的 XZ 占地包围盒角点，移动时排除自身。每轴筛选偏差在 `0.08 m` 内的角点对，优先选另一轴间距最小的一对，同距再比较吸附轴偏差。候选沿匹配轴贴齐，虚线连接匹配角点并标注间距。超出阈值时该轴跟随指针。以后由墙、楼板等提供各自的对齐锚点。[Pascal 占地角点](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/services/alignment-anchors.ts#L114-L127) · [匹配与距离](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/services/alignment.ts#L165-L250) · [摆放的对齐阈值](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/shared/floor-placement.ts#L13)
 - **关闭吸附**时直接使用楼层投影落点。网格和关闭吸附模式下，匹配到的对齐线也可作为测量参考。视口显示当前模式和网格步长，点击模式控件或轻按 Shift 按「网格 → 对齐线 → 关闭吸附」循环。退出工具时清理辅助线。[Pascal 模式分派](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/lib/snapping-mode.ts#L27-L48) · [辅助线的显示条件](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/store/use-editor.tsx#L1742-L1754)
 
-**三维距离辅助线。** 在活动楼层上用蓝紫色虚线连接候选占用体与参考构件的角点，两端用绿色圆点标出，线中点显示米制距离，保留两位小数。对齐线模式显示吸附后的角点距离，网格与关闭吸附模式显示实际预览位置上的参考距离。每轴最多一条，重合端点省略距离标签。碰撞时保留有效测量线，松手确认、Esc、移出 3D 视口或切到单 2D 时随草稿清理。参考图的 `80"` 是英寸，GL 随当前文档使用米制
+**三维距离辅助线。** 在活动楼层上用蓝紫色虚线连接候选占用体与参考构件各自轴对齐包围盒的 XZ 角点，两端用绿色圆点标出，线中点显示米制距离，保留两位小数。对齐线模式显示吸附后的角点距离，网格与关闭吸附模式显示实际预览位置上的参考距离。每轴最多一条，重合端点省略距离标签。碰撞时保留有效测量线，松手确认、Esc、移出 3D 视口或切到单 2D 时随草稿清理。参考图的 `80"` 是英寸，GL 随当前文档使用米制
 
-**实现落点。** `core` 的公共查询从同一份快照派生同层占用体，复用包围盒做对齐和碰撞。所有坐标使用 GL 的楼层局部 XZ，Viewer 使用同一楼层参考将虚线和圆点变换到世界坐标，距离标签沿用现有视口浮层。新增构件通过注册定义提供占用体即可参与，工具和视口沿用同一条链路。[对齐匹配](../../packages/core/src/placement/floor-alignment.ts) · [三维辅助线](../../packages/viewer-web/src/renderers/placement-alignment-guides.tsx) · [Pascal 三维辅助线](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/components/editor/alignment-3d-guide-layer.tsx#L12-L28)
+**实现落点。** `core` 的公共查询从同一份快照派生同层占用体，复用包围盒做对齐和碰撞。所有坐标使用 GL 的楼层局部 XZ，Viewer 使用同一楼层参考将虚线和圆点变换到世界坐标，距离标签沿用现有视口浮层。新增构件通过注册定义提供占用体即可参与，工具和视口沿用同一条链路。[对齐匹配](../../packages/core/src/spatial/alignment/floor-alignment.ts) · [三维辅助线](../../packages/viewer-web/src/renderers/placement-alignment-guides.tsx) · [Pascal 三维辅助线](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/components/editor/alignment-3d-guide-layer.tsx#L12-L28)
 
 - [ ] 在新建和移动中切换三种模式。用平移并旋转过的楼栋确认格线、草稿和正式位置一致，用不同尺寸的 Box 验证按角点对齐及单轴吸附，关闭吸附时按指针落点摆放
 - [ ] 三种模式都用本次点击和最新场景计算确认候选，再执行同层空间校验。测试原始落点合法、吸附后重叠时显示红色和原因并阻止确认。切换模式和 Esc 取消产生零次发布
