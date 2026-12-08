@@ -166,7 +166,7 @@ function EditableSite({
   )
   const [layoutRevision, setLayoutRevision] = useState(0)
   const toolSession = useToolSession<DrawTool>(
-    { reference, planRenderers, sceneRenderers },
+    { reference, planRenderers, sceneRenderers, activeLevelId },
     onPlaceNode,
     validatePlacement,
     registry,

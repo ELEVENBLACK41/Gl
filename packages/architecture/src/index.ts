@@ -1,5 +1,6 @@
 /** 公开建筑构件的纯数据定义与类型 */
 /* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
+export { type CreateWallNodeInput, createWallNode } from './wall/create.js'
 export { wallDefinition } from './wall/definition.js'
 export { type WallNode, WallNodeSchema } from './wall/schema.js'

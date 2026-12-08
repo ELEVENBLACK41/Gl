@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/** 提供 Build 侧栏的绘制工具与构件摆放入口 */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
 import { EditorSidebar, type PlacementNode } from '@gl/editor-web'
 import { boxDefinition, createBoxNode } from '@gl/nodes'
@@ -7,17 +8,18 @@ import { Button } from '@gl/ui-web/components/button'
 
 import type { ReactNode } from 'react'
 
-/* Build 提供绘制工具的标识、卡片名称与激活提示 */
+/* Build 提供绘制工具的标识、画法、卡片外观与初始格距 */
 export interface DrawTool {
   readonly id: string
+  readonly shape: 'rectangle'
   readonly label: string
   readonly icon: ReactNode
   readonly gridStep: number
-  readonly hint: string
 }
 
 const rectangleTool: DrawTool = {
   id: 'wall.rectangle',
+  shape: 'rectangle',
   label: 'Rectangle',
   gridStep: 0.25,
   icon: (
@@ -27,7 +29,6 @@ const rectangleTool: DrawTool = {
       <path d="m17 13 5-5v7l-5 5Z" opacity=".6" />
     </svg>
   ),
-  hint: '矩形房间 · 待选起点 · Esc 退出',
 }
 
 const toolCardClassName =
