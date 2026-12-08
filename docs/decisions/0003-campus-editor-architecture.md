@@ -1,8 +1,10 @@
-<!-- 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye -->
 
 # 0003：建筑园区编辑器的路线与架构基础
 
 日期：2026-10-29
+
+修订：2026-12-08，基础空间层级归入 nodes，建筑构件的定义、几何和渲染集中到 architecture。持久化类型沿用原有 architecture:* 标识
 
 修订：2026-10-30，明确单户型与单栋房屋作为正式使用场景
 
@@ -93,8 +95,8 @@ SceneDocument
 | spatial（新增） | 纯坐标、代理形状、相交/距离查询和吸附数学 | M1 起按需，M4 完善 |
 | viewer-web | Three.js/R3F 运行时、渲染、拾取、相机、对象映射、GPU 资源 | 现有，M1 扩充 |
 | editor-web | DOM 输入适配、React 面板/工具栏/快捷键、编辑辅助显示 | M2 起 |
-| nodes | 基本体、资产实例及通用构件能力 | M1 起 |
-| architecture（新增） | Site/Building/Level/Space、墙窗等领域定义、权威规则、派生与领域扩展 | M1 最小容器，M5 起丰富 |
+| nodes | Site、Building、Level、默认场景、基本体和通用构件能力 | M1 起 |
+| architecture | 墙、门窗等建筑构件的定义、领域规则、派生几何与渲染 | 按构件接入 |
 | mep（新增） | 设备、管线/线缆、端口、系统、连接与机电编辑规则 | M13；本阶段只固定契约方向 |
 | apps/web、ui-web | 应用组装/保存适配；通用 UI | 沿用 |
 
@@ -103,7 +105,7 @@ SceneDocument
 1. `core`、`editor-core`、`spatial` 没有 React、DOM、Three.js 运行时依赖；core 不导入具体领域包，spatial 不认识墙、房间或电路。editor-core 使用 core 的操作入口，并按需使用 spatial。
 2. viewer-web 依赖 core；editor-web 组合 editor-core 与 viewer-web。两者都不反向加载内置 nodes、architecture 或 mep。
 3. 领域包分别提供纯数据、显示、编辑贡献入口。数据入口只使用 core、spatial 及必要的其他领域公开数据契约；显示入口可以使用 viewer-web；编辑入口可使用 editor-core，专属 React 面板可使用 editor-web 的公开扩展契约。
-4. mep 需要建筑标高和空间范围时，使用 architecture 的纯数据公开契约，不能导入其界面或内部 store。
+4. architecture 和 mep 通过 nodes 的纯数据入口读取场地、楼栋和楼层契约。一个 Site 可包含多栋 Building，每栋 Building 可包含多个 Level。nodes 依赖 core，建筑领域规则由 architecture 维护
 5. 只有宿主负责加载具体领域贡献并注入框架。注册表可以分能力注册，纯数据调用不能因总入口静态聚合而加载 Web 模块。
 6. 内置构件也使用公开契约；新增构件不要求修改 core 的大联合类型或查看器的类型分支。类型名稳定、有命名空间策略，重复注册明确报错。
 7. Zustand vanilla 可用于可变状态实现；React 订阅适配留在 Web 侧。先用公开入口检查、循环依赖检查和 Node 环境加载验证保护边界，不提前建设插件市场。

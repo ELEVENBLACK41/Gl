@@ -19,7 +19,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@gl/architecture": "workspace:*",
     "@gl/core": "workspace:*",
     "zod": "catalog:"
   },
@@ -28,8 +27,12 @@
     "three": "^0.186.1"
   },
   "peerDependenciesMeta": {
-    "react": { "optional": true },
-    "three": { "optional": true }
+    "react": {
+      "optional": true
+    },
+    "three": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@gl/typescript-config": "workspace:*",

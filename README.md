@@ -1,4 +1,4 @@
-<!-- 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye -->
 
 # GL Space Editor
 
@@ -37,8 +37,8 @@ apps/
   api/                 NestJS，业务 API 的宿主
 packages/
   core/                场景 Schema、注册、文档校验、Store 和摆放查询
-  architecture/        Site、Building、Level 定义、归属校验及默认场景
-  nodes/               通用构件，目前接入 Box
+  architecture/        墙体等建筑构件的定义、几何与渲染
+  nodes/               场地、楼栋、楼层、默认场景及 Box 等通用构件
   viewer-web/          R3F 画布、渲染、几何、资源和展示动画
   editor-web/          工具、选择、吸附、面板、快捷键和编辑状态
   ui-web/              Tailwind CSS + shadcn/ui 的公共配置

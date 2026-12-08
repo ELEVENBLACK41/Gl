@@ -1,6 +1,7 @@
-/* 最后修改时间：2026-11-04；Edit By 性感蟑螂-Sliye */
+/** 生成默认场景并挂载编辑器 */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
-import { createDefaultScene } from "@gl/architecture/create-default-scene";
+import { createDefaultScene } from "@gl/nodes";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { EditorSession } from "@/components/editor-session";

@@ -2,19 +2,15 @@
   "name": "@gl/architecture",
   "version": "0.0.0",
   "private": true,
-  "type": "commonjs",
+  "type": "module",
   "exports": {
-    "./create-default-scene": {
-      "types": "./dist/create-default-scene.d.ts",
-      "default": "./dist/create-default-scene.js"
+    "./render": {
+      "types": "./dist/render.d.ts",
+      "default": "./dist/render.js"
     },
-    "./definitions": {
-      "types": "./dist/definitions/index.d.ts",
-      "default": "./dist/definitions/index.js"
-    },
-    "./schema": {
-      "types": "./dist/schema/index.d.ts",
-      "default": "./dist/schema/index.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     }
   },
   "scripts": {
@@ -24,10 +20,30 @@
   },
   "dependencies": {
     "@gl/core": "workspace:*",
+    "@gl/nodes": "workspace:*",
     "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19.3.0",
+    "three": "^0.186.1"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "three": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@gl/typescript-config": "workspace:*",
-    "typescript": "catalog:"
+    "@react-three/fiber": "catalog:",
+    "typescript": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "three": "catalog:",
+    "@types/three": "catalog:"
   }
 }

@@ -1,4 +1,6 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/** 检查场地边界的点序与相交关系 */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+
 // 本文件为初始的节点校验规则，供宿主在创建新场景或修改场地轮廓时使用
 
 type SitePoint = readonly [x: number, z: number];

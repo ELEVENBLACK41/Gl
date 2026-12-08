@@ -8,7 +8,7 @@ import {
   type LevelNode,
   LevelNodeSchema,
   SiteNodeSchema,
-} from '@gl/architecture/schema'
+} from '@gl/nodes'
 import {
   checkFloorPlacement,
   createSceneStore,

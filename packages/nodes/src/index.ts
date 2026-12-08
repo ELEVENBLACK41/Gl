@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
+/** 公开空间层级与通用构件的纯数据能力 */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
 export {
   type BoxNode,
@@ -7,3 +8,11 @@ export {
   type CreateBoxNodeInput,
   createBoxNode,
 } from './box/index.js'
+export { siteDefinition } from './site/definition.js'
+export { type SiteNode, SiteNodeSchema } from './site/schema.js'
+export { buildingDefinition } from './building/definition.js'
+export { type BuildingNode, BuildingNodeSchema } from './building/schema.js'
+export { levelDefinition } from './level/definition.js'
+export { type LevelNode, LevelNodeSchema } from './level/schema.js'
+export { createDefaultScene } from './create-default-scene.js'
+export { validateParentType } from './shared/validate-parent-type.js'

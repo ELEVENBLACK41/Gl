@@ -1,8 +1,10 @@
-/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
+/** 组装宿主的二维几何与三维渲染注册表 */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
-import { wallDefinition } from '@gl/architecture/definitions'
+import { wallDefinition } from '@gl/architecture'
+import { WallRenderer } from '@gl/architecture/render'
 import { boxDefinition } from '@gl/nodes'
-import { BoxRenderer, WallRenderer } from '@gl/nodes/render'
+import { BoxRenderer } from '@gl/nodes/render'
 import type { PlanNodeRenderer, SceneNodeRenderer } from '@gl/viewer-web'
 import { sceneDefinitions } from './scene-registry'
 

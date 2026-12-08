@@ -1,15 +1,11 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/** 创建并校验默认场地、楼栋和楼层 */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
 import { type NodeRegistry, validateSceneDocument } from "@gl/core";
 import type { SceneDocument } from "@gl/core/schema";
-import {
-  type BuildingNode,
-  BuildingNodeSchema,
-  type LevelNode,
-  LevelNodeSchema,
-  type SiteNode,
-  SiteNodeSchema,
-} from "./schema/index.js";
+import { type BuildingNode, BuildingNodeSchema } from "./building/schema.js";
+import { type LevelNode, LevelNodeSchema } from "./level/schema.js";
+import { type SiteNode, SiteNodeSchema } from "./site/schema.js";
 
 /*
  * 组装包含默认场地轮廓、一栋楼和两层的新建场景

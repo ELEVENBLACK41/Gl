@@ -257,6 +257,9 @@ importers:
       '@gl/core':
         specifier: workspace:*
         version: link:../core
+      '@gl/nodes':
+        specifier: workspace:*
+        version: link:../nodes
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -264,6 +267,27 @@ importers:
       '@gl/typescript-config':
         specifier: workspace:*
         version: link:../../tooling/typescript
+      '@react-three/fiber':
+        specifier: 'catalog:'
+        version: 9.8.2(@types/react@19.3.0)(immer@10.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(three@0.186.1)
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: 'catalog:'
+        version: 19.3.0(@types/react@19.3.0)
+      '@types/three':
+        specifier: 'catalog:'
+        version: 0.186.0
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.0(react@19.3.0)
+      three:
+        specifier: 'catalog:'
+        version: 0.186.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
@@ -338,9 +362,6 @@ importers:
 
   packages/nodes:
     dependencies:
-      '@gl/architecture':
-        specifier: workspace:*
-        version: link:../architecture
       '@gl/core':
         specifier: workspace:*
         version: link:../core

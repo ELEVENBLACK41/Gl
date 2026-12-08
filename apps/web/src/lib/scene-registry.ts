@@ -1,13 +1,9 @@
-/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
+/** 组装宿主启用的基础节点与建筑构件 */
+/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
 
-import {
-  buildingDefinition,
-  levelDefinition,
-  siteDefinition,
-  wallDefinition,
-} from '@gl/architecture/definitions'
+import { wallDefinition } from '@gl/architecture'
 import { type NodeDefinition, NodeRegistry } from '@gl/core'
-import { boxDefinition } from '@gl/nodes'
+import { boxDefinition, buildingDefinition, levelDefinition, siteDefinition } from '@gl/nodes'
 
 /* 文档注册和平面显示共用宿主启用的构件清单 */
 export const sceneDefinitions: readonly NodeDefinition[] = [
