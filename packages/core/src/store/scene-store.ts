@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-16；Edit By 性感蟑螂-Sliye */
+/** 管理场景文档的校验、不可变快照与原子发布 */
+/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 
 import { freeze, type Immutable } from "immer";
 import { z } from "zod";
@@ -50,49 +51,62 @@ export function createSceneStore(
     return snapshot;
   }
 
-  return {
-    getState: store.getState,
-    getInitialState: store.getInitialState,
-    subscribe: store.subscribe,
+  /* 将 additions 整批加入候选文档，允许子节点先于同批父节点传入，完整校验通过后只发布一次 */
+  function addNodes(
+    additions: readonly SceneDocument["nodes"][string][],
+  ):
+    | { success: true; data: SceneSnapshot }
+    | { success: false; error: z.ZodError } {
+    const document = store.getState();
+    if (additions.length === 0) return { success: true, data: document };
 
-    /* 将 node 加入当前文档的候选副本，通过完整校验后一次发布 */
-    addNode(
-      node: SceneDocument["nodes"][string],
-    ):
-      | { success: true; data: SceneSnapshot }
-      | { success: false; error: z.ZodError } {
-      const document = store.getState();
-      if (Object.hasOwn(document.nodes, node.id)) {
+    /* 无原型索引使特殊 ID 也按普通键写入，同一索引同时检查存量与批内重复 */
+    const nodes: SceneDocument["nodes"] = Object.assign(
+      Object.create(null),
+      document.nodes,
+    );
+    const rootNodeIds = [...document.rootNodeIds];
+    for (const node of additions) {
+      if (Object.hasOwn(nodes, node.id)) {
         return rejectNodeAddition(
           node.id,
           "duplicate_node_id",
           `节点 ID「${node.id}」已存在`,
         );
       }
+      nodes[node.id] = node;
+      if (node.parentId === null) rootNodeIds.push(node.id);
+    }
 
-      const candidate = {
-        ...document,
-        nodes: { ...document.nodes, [node.id]: node },
-        rootNodeIds:
-          node.parentId === null
-            ? [...document.rootNodeIds, node.id]
-            : document.rootNodeIds,
-      };
-      const result = validateSceneDocument(candidate, registry);
-      if (!result.success) {
-        return result;
-      }
+    const result = validateSceneDocument(
+      { ...document, nodes, rootNodeIds },
+      registry,
+    );
+    if (!result.success) return result;
 
-      /* Zod 的字典解析会丢弃特殊属性键，确认新增节点确实保留在结果中 */
-      if (!Object.hasOwn(result.data.nodes, node.id)) {
+    /* Zod 的字典解析会丢弃特殊属性键，确认每个新增节点都保留在结果中 */
+    for (const { id } of additions) {
+      if (!Object.hasOwn(result.data.nodes, id)) {
         return rejectNodeAddition(
-          node.id,
+          id,
           "invalid_node_id",
-          `节点 ID「${node.id}」无法作为文档索引`,
+          `节点 ID「${id}」无法作为文档索引`,
         );
       }
+    }
 
-      return { success: true, data: publish(result.data) };
+    return { success: true, data: publish(result.data) };
+  }
+
+  return {
+    getState: store.getState,
+    getInitialState: store.getInitialState,
+    subscribe: store.subscribe,
+    addNodes,
+
+    /* 单个 node 沿用批量新增的校验、发布和回执 */
+    addNode(node: SceneDocument["nodes"][string]) {
+      return addNodes([node]);
     },
 
     /* 按 nodeId 更新 fields 中的节点参数，完整校验通过后一次发布，返回是否成功 */
