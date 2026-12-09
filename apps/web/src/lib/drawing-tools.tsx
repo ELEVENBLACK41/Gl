@@ -24,12 +24,13 @@ function RectangleWallPreview({ first, opposite, ...display }: WallPreviewProps)
 }
 
 export const rectangleTool = {
-  id: 'wall.rectangle',
-  shape: 'rectangle',
-  label: 'Rectangle',
-  gridStep: 0.25,
-  Preview: RectangleWallPreview,
+  id: 'wall.rectangle', //工具ID
+  shape: 'rectangle', //自己绘制的形状
+  label: 'Rectangle', 
+  gridStep: 0.25, // 网格吸附的默认步长
+  Preview: RectangleWallPreview, // 预览组件
   /* 在 levelId 所属楼层按层高 height 创建正式墙，first 与 opposite 沿用预览的对角顺序 */
+  /** 正式构件的创建方法 */
   createNodes(levelId: string, height: number, first: PlanPoint, opposite: PlanPoint) {
     return buildRectangleWallSegments(first, opposite).map(
       /* 每条中心线 segment 对应一个独立墙节点 */
