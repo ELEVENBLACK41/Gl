@@ -4,5 +4,6 @@
 export { type CreateWallNodeInput, createWallNode } from './wall/create.js'
 export { wallDefinition } from './wall/definition.js'
 export { buildRectangleWallSegments } from './wall/draft.js'
+export { buildJoinedWallPlans } from './wall/joins.js'
 export type { WallSegment } from './wall/geometry.js'
 export { type WallNode, WallNodeSchema } from './wall/schema.js'

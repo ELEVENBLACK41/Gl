@@ -1,8 +1,8 @@
-/** 
+/**
  * 2D 平面渲染器，按宿主注册的几何生成能力绘制构件轮廓
- * 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye*/ 
+ * 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 
-import type { FloorPlanGeometryBuilder, FloorPlanRing, SceneSnapshot } from '@gl/core'
+import type { FloorPlanGeometryBuilder, FloorPlanPolygon, FloorPlanRing, SceneSnapshot } from '@gl/core'
 import { memo } from 'react'
 
 type SceneNode = SceneSnapshot['nodes'][string]
@@ -25,9 +25,13 @@ function toClosedPath(ring: FloorPlanRing) {
 }
 
 export const PlanNodeGeometry = memo(
-  /* 通过 renderer 获取 node 的轮廓与颜色，外层控制描边和拾取 */
-  function PlanNodeGeometry({ node, renderer }: { node: SceneNode; renderer: PlanNodeRenderer }) {
-    const geometry = renderer.buildGeometry(node)
+  /* 优先使用楼层派生的 footprint，其余 node 通过 renderer 获取轮廓与颜色 */
+  function PlanNodeGeometry({ node, renderer, footprint }: {
+    node: SceneNode
+    renderer: PlanNodeRenderer
+    footprint?: FloorPlanPolygon
+  }) {
+    const geometry = footprint ? [footprint] : renderer.buildGeometry(node)
     const fill = renderer.getFill?.(node) ?? 'var(--muted-foreground)'
 
     return geometry.map(
@@ -48,17 +52,19 @@ export const PlanNodeGeometry = memo(
 
 export const PlanSceneRenderer = memo(
   /*
-   * 用 renderers 显示 nodes 的平面轮廓，hoveredNodeId 和 selectedNodeId 对应共用选择状态
+   * 用 renderers 显示 nodes 的平面轮廓，footprints 提供楼层派生轮廓，hoveredNodeId 和 selectedNodeId 对应共用选择状态
    * hiddenNodeId 在移动候选接管显示时隐藏原构件
    */
   function PlanSceneRenderer({
     nodes,
+    footprints,
     renderers,
     hoveredNodeId,
     selectedNodeId,
     hiddenNodeId,
   }: {
     nodes: readonly SceneNode[]
+    footprints?: ReadonlyMap<string, FloorPlanPolygon>
     renderers: ReadonlyMap<string, PlanNodeRenderer>
     hoveredNodeId: string | null
     selectedNodeId: string | null
@@ -88,7 +94,7 @@ export const PlanSceneRenderer = memo(
             strokeWidth={selected ? 3 : hovered ? 2 : 1.5}
           >
             {/* 由公共绘制组件显示构件注册的楼层轮廓 */}
-            <PlanNodeGeometry node={node} renderer={renderer} />
+            <PlanNodeGeometry node={node} renderer={renderer} footprint={footprints?.get(node.id)} />
           </g>
         )
       },

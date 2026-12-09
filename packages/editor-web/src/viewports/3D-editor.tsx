@@ -21,6 +21,7 @@ export interface LevelLayer {
 
 type Editor3DProps = Omit<ComponentProps<typeof Viewer>, 'children' | 'navigationBlocked'> & {
   levelLayers: readonly LevelLayer[]
+  footprints?: SceneProps['footprints']
   renderers: SceneProps['renderers']
   selection: SceneProps['selection']
   placement: ReturnType<typeof useToolSession>['placement']
@@ -36,12 +37,13 @@ type Editor3DProps = Omit<ComponentProps<typeof Viewer>, 'children' | 'navigatio
 }
 
 /*
- * viewer 提供画布配置，scopeId 指定 levelLayers 中可编辑的楼层
+ * viewer 提供画布配置，scopeId 指定 levelLayers 中可编辑的楼层，footprints 为两侧共享的正式轮廓
  * site 和 drag 提供场地显示与共享手势，renderers 和 selection 提供构件显示与命中反馈
  * cursor、placement 订阅工具会话中的候选，palette 提供主题颜色
  */
 export function Editor3D({
   levelLayers,
+  footprints,
   renderers,
   selection,
   placement,
@@ -78,6 +80,7 @@ export function Editor3D({
               {/* 使用宿主注册的三维构件显示 */}
               <SceneRenderer
                 nodes={layer.nodes}
+                footprints={footprints}
                 renderers={renderers}
                 hiddenNodeId={active ? placement.replacedNodeId : undefined}
                 selection={active ? selection : undefined}

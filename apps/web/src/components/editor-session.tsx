@@ -3,6 +3,7 @@
 
 'use client'
 
+import { buildJoinedWallPlans } from '@gl/architecture'
 import {
   BuildingNodeSchema,
   getLevelHeight,
@@ -15,6 +16,7 @@ import {
   createSceneStore,
   type FloorAlignmentMode,
   type FloorPlacementResult,
+  type FloorPlanPolygon,
   type NodeRegistry,
   type SceneSnapshot,
 } from '@gl/core'
@@ -107,7 +109,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
 /*
  * 将 boundary 和拖动草稿同时交给二维、三维视口，onCommit 校对正式点列后提交确认坐标
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
- * levelNodes 提供活动楼层的可编辑构件，levelLayers 提供三维显示范围和各层原点
+ * levelNodes 提供活动楼层的可编辑构件，levelLayers 提供三维显示范围和各层原点，footprints 提供共享占地
  * registry 提供构件声明的空间编辑能力
  * activeLevelId 提供构件父级，levelHeight 提供绘制层高，onCommitRectangle、onPlaceNode 与 onMoveNode 提交已确认的候选
  * levelGroups 提供可选楼层，onSelectLevel 将新楼层 ID 交给宿主
@@ -123,6 +125,7 @@ function EditableSite({
   referenceRotation,
   levelNodes,
   levelLayers,
+  footprints,
   registry,
   activeLevelId,
   levelHeight,
@@ -140,6 +143,7 @@ function EditableSite({
   referenceRotation: number
   levelNodes: readonly SceneDocument['nodes'][string][]
   levelLayers: readonly LevelLayer[]
+  footprints: ReadonlyMap<string, FloorPlanPolygon>
   registry: NodeRegistry
   activeLevelId: string | null
   levelHeight?: number
@@ -355,6 +359,7 @@ function EditableSite({
                     {/* 根据宿主注册绘制平面构件，沿用共享选择状态 */}
                     <PlanSceneRenderer
                       nodes={levelNodes}
+                      footprints={footprints}
                       renderers={planRenderers}
                       hoveredNodeId={hoveredNodeId}
                       selectedNodeId={levelSelection.selectedNodeId}
@@ -401,6 +406,7 @@ function EditableSite({
                 onPointerMissed={selectionEnabled ? clearSelection : undefined}
                 planPointer={scenePointer}
                 levelLayers={levelLayers}
+                footprints={footprints}
                 renderers={sceneRenderers}
                 selection={{
                   ...levelSelection,
@@ -497,6 +503,11 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     [nodes],
   )
   const levelNodes = activeLevelId ? (nodesByLevel.get(activeLevelId) ?? []) : []
+  const footprints = useMemo(
+    /* 正式节点快照变化时统一派生接角，悬停、选择和相机变化复用同一份轮廓 */
+    () => buildJoinedWallPlans(Object.values(nodes)),
+    [nodes],
+  )
   const visibleBuilding = levelGroups.find(
     /* 显示范围只使用活动楼层所属的楼栋 */
     (group) => group.id === building?.id,
@@ -617,6 +628,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
         validatePlacement={validatePlacement}
         levelNodes={levelNodes}
         levelLayers={levelLayers}
+        footprints={footprints}
         registry={registry}
       />
     </div>

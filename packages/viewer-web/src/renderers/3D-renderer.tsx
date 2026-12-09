@@ -1,6 +1,7 @@
-/* 最后修改时间：2026-11-25；Edit By 性感蟑螂-Sliye */
+/** 按宿主注册的构件渲染器与楼层轮廓绘制三维节点并分派拾取 */
+/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 
-import type { SceneSnapshot } from '@gl/core'
+import type { FloorPlanPolygon, SceneSnapshot } from '@gl/core'
 import type { ThreeEvent } from '@react-three/fiber'
 import { type ComponentType, type ReactNode, useRef } from 'react'
 import type { Group } from 'three'
@@ -13,6 +14,7 @@ type SceneNode = SceneSnapshot['nodes'][string]
 /* node 提供构件数据，preview 表示半透明且不参与拾取的预览模型 */
 export type SceneNodeRenderer = ComponentType<{
   node: SceneNode
+  footprint?: FloorPlanPolygon
   preview?: boolean
 }>
 
@@ -28,14 +30,16 @@ interface SceneSelection {
   overlay?: ReactNode
 }
 
-/* 按 renderers 绘制 nodes，selection 接收命中并提供选中浮层，hiddenNodeId 暂时隐藏正式显示 */
+/* 按 renderers 绘制 nodes，footprints 提供楼层派生轮廓，selection 接收命中，hiddenNodeId 暂时隐藏正式显示 */
 export function SceneRenderer({
   nodes,
+  footprints,
   renderers,
   selection,
   hiddenNodeId,
 }: {
   nodes: readonly SceneNode[]
+  footprints?: ReadonlyMap<string, FloorPlanPolygon>
   renderers: ReadonlyMap<string, SceneNodeRenderer>
   selection?: SceneSelection
   hiddenNodeId?: string | null
@@ -113,7 +117,7 @@ export function SceneRenderer({
               onPointerOut={visible && selection?.onHover ? leave : undefined}
             >
               {/* 当前节点在宿主注册的三维显示组件 */}
-              <Renderer node={node} />
+              <Renderer node={node} footprint={footprints?.get(node.id)} />
               {overlay && (
                 /* 将宿主提供的操作内容锚定到选中对象上方 */
                 <ObjectOverlay objectRef={selectedRoot} interactive>
