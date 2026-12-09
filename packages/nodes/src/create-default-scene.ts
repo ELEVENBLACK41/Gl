@@ -1,9 +1,10 @@
 /** 创建并校验默认场地、楼栋和楼层 */
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 
 import { type NodeRegistry, validateSceneDocument } from "@gl/core";
 import type { SceneDocument } from "@gl/core/schema";
 import { type BuildingNode, BuildingNodeSchema } from "./building/schema.js";
+import { defaultLevelHeight } from "./level/height.js";
 import { type LevelNode, LevelNodeSchema } from "./level/schema.js";
 import { type SiteNode, SiteNodeSchema } from "./site/schema.js";
 
@@ -38,13 +39,14 @@ export function createDefaultScene(registry: NodeRegistry) {
     type: LevelNodeSchema.shape.type.value,
     parentId: building.id,
     elevation: 0,
+    height: defaultLevelHeight,
   };
 
   /* 上层与首层同属默认楼栋，初始标高相差 4 米 */
   const upperLevel: LevelNode = {
     ...level,
     id: `level_${globalThis.crypto.randomUUID()}`,
-    elevation: 4,
+    elevation: level.elevation + defaultLevelHeight,
   };
 
   const document: SceneDocument = {

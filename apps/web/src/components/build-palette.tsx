@@ -1,35 +1,11 @@
 /** 提供 Build 侧栏的绘制工具与构件摆放入口 */
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 
 import { EditorSidebar, type PlacementNode } from '@gl/editor-web'
 import { boxDefinition, createBoxNode } from '@gl/nodes'
 import { BoxIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
-
-import type { ReactNode } from 'react'
-
-/* Build 提供绘制工具的标识、画法、卡片外观与初始格距 */
-export interface DrawTool {
-  readonly id: string
-  readonly shape: 'rectangle'
-  readonly label: string
-  readonly icon: ReactNode
-  readonly gridStep: number
-}
-
-const rectangleTool: DrawTool = {
-  id: 'wall.rectangle',
-  shape: 'rectangle',
-  label: 'Rectangle',
-  gridStep: 0.25,
-  icon: (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path fillRule="evenodd" d="m2 8 7-5 13 3-6 6Zm4-1 10 2.5 2.4-2.3L9.6 5Z" />
-      <path d="m2 9 14 4v7L2 16Z" opacity=".8" />
-      <path d="m17 13 5-5v7l-5 5Z" opacity=".6" />
-    </svg>
-  ),
-}
+import { type DrawTool, rectangleTool } from '@/lib/drawing-tools'
 
 const toolCardClassName =
   'size-20 cursor-pointer flex-col gap-2 rounded-xl p-2 shadow-none hover:bg-primary/10 aria-pressed:ring-1 aria-pressed:ring-ring [&_svg]:size-7'

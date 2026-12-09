@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 /** 管理同一编辑会话中工作面工具的切换、取消和双视口输入归属
  *  统一激活，取消，输入分发以及反馈
  *  工具管理中心
@@ -17,7 +17,7 @@ interface ToolViewports {
 }
 
 /*
- * activeLevelId 区分各层定格结果，reference 提供楼层参考面，planRenderers 和 sceneRenderers 决定各侧的摆放预览能力
+ * activeLevelId 指定取点楼层，reference 提供楼层参考面，planRenderers 和 sceneRenderers 决定各侧的摆放预览能力
  * placementArgs 沿用摆放工具的提交、校验和节点注册入口，绘制描述由宿主提供
  *
  * DrawTool 提供工具标识、初始格距和可选的取点画法
@@ -30,7 +30,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
   const placement = useNodePlacement(...placementArgs)
   /* 绘制工具 */
   const drawing = useNodeDrawing<DrawTool>(activeLevelId)
-  const { drawTool, cursor, firstCorner, frozenRectangles } = drawing
+  const { drawTool, cursor, firstCorner } = drawing
 
   /* 选择绘制工具 tool 时先结束现有的新建或移动草稿 */
   function startDrawing(tool: DrawTool) {
@@ -90,7 +90,6 @@ export function useToolSession<DrawTool extends DrawingTool>(
     drawTool,
     cursor,
     firstCorner,
-    frozenRectangles,
     placement: {
       preview: placement.preview,
       replacedNodeId: placement.replacedNodeId,

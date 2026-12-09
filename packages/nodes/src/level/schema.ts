@@ -1,5 +1,5 @@
 /** 楼层节点的字段约束与类型 */
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 
 import { BaseNodeSchema } from "@gl/core/schema";
 import { z } from "zod";
@@ -15,6 +15,8 @@ export const LevelNodeSchema = BaseNodeSchema.extend({
   parentId: BaseNodeSchema.shape.parentId.unwrap(),
   /* 楼层基准面相对建筑原点的 Y 轴高度，单位为米，允许负值表示地下层 */
   elevation: z.number(),
+  /* 楼层自身的层高，单位为米，旧文档允许缺省 */
+  height: z.number().positive().optional(),
 });
 
 /* 从校验规则推导楼层节点类型，供后续构件归属和楼层坐标转换使用 */

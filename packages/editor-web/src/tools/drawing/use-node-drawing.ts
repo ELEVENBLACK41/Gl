@@ -1,5 +1,5 @@
-/** 管理绘制工具的取点、光标、取消和各楼层的定格草稿 */
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/** 管理绘制工具的取点、光标和取消 */
+/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 
 import type { PlanPoint } from '@gl/viewer-web'
 import { useEffect, useMemo, useState } from 'react'
@@ -12,24 +12,11 @@ export interface DrawingTool {
   shape?: 'rectangle'
 }
 
-/* 定格时保留点选顺序，四边和尺寸由两端的楼层局部坐标派生 */
-interface RectangleDraft {
-  first: PlanPoint
-  opposite: PlanPoint
-}
-
-const emptyRectangles: readonly RectangleDraft[] = []
-
-/* activeLevelId 指定取点和定格的楼层，双视口共用同一份绘制状态 */
+/* activeLevelId 指定取点楼层，双视口共用同一份绘制状态 */
 export function useNodeDrawing<DrawTool extends DrawingTool>(activeLevelId: string | null) {
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
   const [firstCorner, setFirstCorner] = useState<PlanPoint | null>(null)
   const [inputRevision, setInputRevision] = useState(0)
-  const [rectangles, setRectangles] = useState<ReadonlyMap<string, readonly RectangleDraft[]>>(
-    /* 定格集合随编辑会话创建 */
-    () => new Map(),
-  )
-  const frozenRectangles = (activeLevelId && rectangles.get(activeLevelId)) || emptyRectangles
   const cursor = useMemo(
     /* 每次激活工具使用独立的悬停预览 */
     () => drawTool && createDrawToolCursor(drawTool.gridStep),
@@ -71,7 +58,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(activeLevelId: stri
     [drawTool, firstCorner, cursor],
   )
 
-  /* 放弃本次取点，保留各层已定格的矩形 */
+  /* 结束本次取点，等待新的首角 */
   function clearCorners() {
     setFirstCorner(null)
   }
@@ -84,14 +71,6 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(activeLevelId: stri
       return
     }
     if (point[0] === firstCorner[0] || point[1] === firstCorner[1]) return
-    const rectangle = { first: firstCorner, opposite: point }
-    setRectangles(
-      /* 按楼层追加到 previous，定格结果仅随本次编辑会话存活 */
-      (previous) => {
-        const current = previous.get(activeLevelId) ?? []
-        return new Map(previous).set(activeLevelId, [...current, rectangle])
-      },
-    )
     clearCorners()
   }
 
@@ -101,7 +80,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(activeLevelId: stri
     setDrawTool(tool)
   }
 
-  /* 切工具或切层时退出绘制，定格结果随编辑会话保留 */
+  /* 切工具或切层时退出绘制并清除首角 */
   function cancelDrawing() {
     clearCorners()
     setDrawTool(null)
@@ -127,5 +106,5 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(activeLevelId: stri
         }
       : null
 
-  return { drawTool, cursor, firstCorner, frozenRectangles, input, startDrawing, cancelDrawing }
+  return { drawTool, cursor, firstCorner, input, startDrawing, cancelDrawing }
 }

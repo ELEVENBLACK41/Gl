@@ -1,10 +1,11 @@
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
 
 'use client'
 
 import {
   BuildingNodeSchema,
+  getLevelHeight,
   type LevelNode,
   LevelNodeSchema,
   SiteNodeSchema,
@@ -53,9 +54,10 @@ import {
 } from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
 import { daylightPreview } from '@/lib/daylight-preview'
+import type { DrawTool } from '@/lib/drawing-tools'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
-import { BuildPalette, type DrawTool } from './build-palette'
+import { BuildPalette } from './build-palette'
 import { SiteDisplay } from './site-display'
 
 const siteReference: PlanReference = { origin: [0, 0, 0], rotation: 0 }
@@ -107,7 +109,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
  * levelNodes 提供活动楼层的可编辑构件，levelLayers 提供三维显示范围和各层原点
  * registry 提供构件声明的空间编辑能力
- * activeLevelId 提供待放置构件的父级，onPlaceNode 与 onMoveNode 提交已确认的候选
+ * activeLevelId 提供待放置构件的父级，levelHeight 提供绘制层高，onPlaceNode 与 onMoveNode 提交已确认的候选
  * levelGroups 提供可选楼层，onSelectLevel 将新楼层 ID 交给宿主
  * buildingId 确定取景所属楼栋，跨楼栋时回到新楼层原点
  * validatePlacement 检查当前候选在楼层内是否有空间冲突
@@ -123,6 +125,7 @@ function EditableSite({
   levelLayers,
   registry,
   activeLevelId,
+  levelHeight,
   levelGroups,
   buildingId,
   onSelectLevel,
@@ -138,6 +141,7 @@ function EditableSite({
   levelLayers: readonly LevelLayer[]
   registry: NodeRegistry
   activeLevelId: string | null
+  levelHeight?: number
   levelGroups: ReturnType<typeof getLevelGroups>
   buildingId: string | null
   onSelectLevel: (levelId: string) => void
@@ -171,7 +175,16 @@ function EditableSite({
     validatePlacement,
     registry,
   )
-  const { placement, drawTool, cursor, planPointer, scenePointer } = toolSession
+  const { placement, drawTool, cursor, firstCorner, planPointer, scenePointer } = toolSession
+  const drawingCursor = cursor && drawTool
+    ? {
+        source: cursor,
+        icon: drawTool.icon,
+        preview: firstCorner && levelHeight !== undefined
+          ? { first: firstCorner, height: levelHeight, Preview: drawTool.Preview }
+          : undefined,
+      }
+    : undefined
 
   const drag = useSiteBoundaryDrag(
     boundary,
@@ -353,8 +366,8 @@ function EditableSite({
                       heading={heading}
                     />
                     {/* 平面标记读取双视口共用的吸附点 */}
-                    {cursor && drawTool && palette && (
-                      <DrawToolCursor source={cursor} icon={drawTool.icon} color={palette.alignmentLineColor}
+                    {drawingCursor && palette && (
+                      <DrawToolCursor {...drawingCursor} color={palette.alignmentLineColor}
                         pixelsPerMeter={pixelsPerMeter} heading={heading} center={center} width={width} height={height} />
                     )}
                   </>
@@ -392,7 +405,7 @@ function EditableSite({
                   overlay: !split && moveInScene ? selectedOverlay : undefined,
                 }}
                 placement={placement}
-                cursor={cursor && drawTool ? { source: cursor, icon: drawTool.icon } : undefined}
+                cursor={drawingCursor}
                 drag={drag}
                 palette={palette}
                 site={boundary && palette ? {
@@ -573,6 +586,9 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
         referenceOrigin={[x, y + (activeLevel?.elevation ?? 0), z]}
         referenceRotation={building?.rotation ?? siteReference.rotation}
         activeLevelId={activeLevelId}
+        levelHeight={activeLevel && visibleBuilding
+          ? getLevelHeight(activeLevel, visibleBuilding.levels)
+          : undefined}
         levelGroups={levelGroups}
         buildingId={building?.id ?? null}
         onSelectLevel={setSelectedLevelId}

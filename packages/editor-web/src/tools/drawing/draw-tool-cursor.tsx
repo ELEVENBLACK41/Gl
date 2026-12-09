@@ -1,10 +1,10 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 /**
  * 此文件为 DrawToolCursor 组件及其状态管理的实现，提供绘制工具的光标显示和网格吸附功能。
  */
 import { snapPointToGrid } from '@gl/core'
 import { PlacementGrid, PlanOverlay, type PlanPoint, type PlanReference } from '@gl/viewer-web'
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 
@@ -12,7 +12,7 @@ import { getNextGridStep, listenForSnappingShortcuts } from '../snapping/snappin
 
 const stemHeight = 2.5
 
-/* 用工具的 step 同步吸附和网格，连续移动只通知光标 */
+/* 用工具的 step 同步吸附和网格，连续移动只通知光标与活动预览 */
 export function createDrawToolCursor(step: number) {
   const store = createStore<{ point: PlanPoint | null; step: number }>(
     /* 激活时使用工具默认步长 */
@@ -48,21 +48,42 @@ export function createDrawToolCursor(step: number) {
   return { store, onMove, listenForGridStep }
 }
 
-/* source 提供吸附点，reference 定位工作面，icon、color 和 gridColor 由宿主提供 */
+/* source 提供吸附点，reference 定位工作面，preview 由宿主提供首角和预览组件，颜色和图标沿用工具配置 */
 export function DrawToolCursor(
   props: {
     source: ReturnType<typeof createDrawToolCursor>
     icon: ReactNode
     color: string
+    preview?: {
+      first: PlanPoint
+      height: number
+      Preview: ComponentType<{
+        first: PlanPoint
+        height: number
+        opposite: PlanPoint
+        view: '2d' | '3d'
+        color: string
+      }>
+    }
   } & (
     | { reference: PlanReference; gridColor: string }
     | { pixelsPerMeter: number; heading: number; center: PlanPoint; width: number; height: number }
   ),
 ) {
-  const { source, icon, color } = props
+  const { source, icon, color, preview } = props
   const { point, step } = useStore(source.store)
   if (!point) return null
   const [x, z] = point
+  const draft = preview && (
+    /* 两侧使用相同的首角和实时吸附点，预览与光标共享楼层坐标 */
+    <preview.Preview
+      first={preview.first}
+      height={preview.height}
+      opposite={point}
+      view={'pixelsPerMeter' in props ? '2d' : '3d'}
+      color={color}
+    />
+  )
   if ('pixelsPerMeter' in props) {
     const { center, heading, pixelsPerMeter, width, height } = props
     const dx = (x - center[0]) * pixelsPerMeter
@@ -73,25 +94,28 @@ export function DrawToolCursor(
     const badgeX = Math.max(18, Math.min(width - 18, screenX)) - screenX
     const badgeY = screenY < 54 ? 36 : -36
     return (
-      <g
-        pointerEvents="none"
-        aria-hidden="true"
-        color={color}
-        transform={`translate(${x} ${z}) rotate(${(-props.heading * 180) / Math.PI}) scale(${1 / props.pixelsPerMeter})`}
-      >
-        <circle r="6" fill="currentColor" opacity=".25" />
-        <circle r="3" fill="currentColor" />
-        <path d={`M0 0 L${badgeX} ${badgeY}`} stroke="currentColor" />
-        <rect
-          x={badgeX - 18}
-          y={badgeY - 18}
-          width="36"
-          height="36"
-          rx="10"
-          className="fill-foreground"
-        />
-        <g transform={`translate(${badgeX - 9} ${badgeY - 9})`}>{icon}</g>
-      </g>
+      <>
+        {draft}
+        <g
+          pointerEvents="none"
+          aria-hidden="true"
+          color={color}
+          transform={`translate(${x} ${z}) rotate(${(-props.heading * 180) / Math.PI}) scale(${1 / props.pixelsPerMeter})`}
+        >
+          <circle r="6" fill="currentColor" opacity=".25" />
+          <circle r="3" fill="currentColor" />
+          <path d={`M0 0 L${badgeX} ${badgeY}`} stroke="currentColor" />
+          <rect
+            x={badgeX - 18}
+            y={badgeY - 18}
+            width="36"
+            height="36"
+            rx="10"
+            className="fill-foreground"
+          />
+          <g transform={`translate(${badgeX - 9} ${badgeY - 9})`}>{icon}</g>
+        </g>
+      </>
     )
   }
   const { reference, gridColor } = props
@@ -99,6 +123,7 @@ export function DrawToolCursor(
   return (
     <>
       <group position={reference.origin} rotation={[0, reference.rotation, 0]}>
+        {draft}
         {/* 共享局部渐隐网格 */}
         <PlacementGrid position={[x, 0, z]} step={step} color={gridColor} />
         <group position={[x, 0, z]}>
