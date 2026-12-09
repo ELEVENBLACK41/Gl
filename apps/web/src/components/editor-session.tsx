@@ -3,7 +3,7 @@
 
 'use client'
 
-import { buildJoinedWallPlans } from '@gl/architecture'
+import { buildJoinedWallPlans, createWallPolygonValidator, type WallNode } from '@gl/architecture'
 import {
   BuildingNodeSchema,
   getLevelHeight,
@@ -56,7 +56,7 @@ import {
 } from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
 import { daylightPreview } from '@/lib/daylight-preview'
-import type { DrawTool } from '@/lib/drawing-tools'
+import { type DrawTool, polygonTool } from '@/lib/drawing-tools'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
 import { BuildPalette } from './build-palette'
@@ -111,7 +111,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
  * levelNodes 提供活动楼层的可编辑构件，levelLayers 提供三维显示范围和各层原点，footprints 提供共享占地
  * registry 提供构件声明的空间编辑能力
- * activeLevelId 提供构件父级，levelHeight 提供绘制层高，onCommitTwoPointDrawing、onPlaceNode 与 onMoveNode 提交已确认的候选
+ * activeLevelId 提供构件父级，levelHeight 提供绘制层高，绘制与摆放回调提交已确认的候选
  * levelGroups 提供可选楼层，onSelectLevel 将新楼层 ID 交给宿主
  * buildingId 确定取景所属楼栋，跨楼栋时回到新楼层原点
  * validatePlacement 检查当前候选在楼层内是否有空间冲突
@@ -134,6 +134,7 @@ function EditableSite({
   onSelectLevel,
   onPlaceNode,
   onCommitTwoPointDrawing,
+  onCommitPolygon,
   onMoveNode,
   validatePlacement,
 }: {
@@ -152,6 +153,7 @@ function EditableSite({
   onSelectLevel: (levelId: string) => void
   onPlaceNode: (node: PlacementNode) => string | null
   onCommitTwoPointDrawing: (tool: DrawTool, levelId: string, first: PlanPoint, opposite: PlanPoint) => string | null
+  onCommitPolygon: (levelId: string, points: readonly PlanPoint[], point: PlanPoint) => string | null
   onMoveNode: (source: FloorMoveTarget, position: PlacementNode['position']) => string | null
   validatePlacement: (
     node: PlacementNode,
@@ -175,19 +177,30 @@ function EditableSite({
     [buildingId, navigation],
   )
   const [layoutRevision, setLayoutRevision] = useState(0)
+  const validatePolygonPoint = useMemo(
+    /* 从活动楼层正式墙体派生两侧预览和取点共用的端点图 */
+    () => createWallPolygonValidator(levelNodes, activeLevelId),
+    [levelNodes, activeLevelId],
+  )
   const toolSession = useToolSession<DrawTool>(
-    { reference, planRenderers, sceneRenderers, activeLevelId, onCommitTwoPointDrawing },
+    { reference, planRenderers, sceneRenderers, activeLevelId, onCommitTwoPointDrawing, onCommitPolygon, validatePolygonPoint },
     onPlaceNode,
     validatePlacement,
     registry,
   )
-  const { placement, drawTool, cursor, firstCorner, planPointer, scenePointer } = toolSession
+  const { placement, drawTool, cursor, firstCorner, vertices, planPointer, scenePointer } = toolSession
   const drawingCursor = cursor && drawTool
     ? {
         source: cursor,
         icon: drawTool.icon,
         preview: firstCorner && levelHeight !== undefined
-          ? { first: firstCorner, height: levelHeight, Preview: drawTool.Preview }
+          ? {
+              first: firstCorner,
+              vertices: drawTool.shape === 'polygon' ? vertices : undefined,
+              validatePolygonPoint: drawTool.shape === 'polygon' ? validatePolygonPoint : undefined,
+              height: levelHeight,
+              Preview: drawTool.Preview,
+            }
           : undefined,
       }
     : undefined
@@ -578,14 +591,35 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     ? getLevelHeight(activeLevel, visibleBuilding.levels)
     : undefined
 
-  /* 核对取点楼层 levelId，由 tool 按 first 与 opposite 生成一面或四面墙，交给 Store 一次发布 */
+  /* tool 按最终对角或端点 first 与 opposite 构造 levelId 所属的墙组 */
   function commitTwoPointDrawing(tool: DrawTool, levelId: string, first: PlanPoint, opposite: PlanPoint) {
+    if (tool.shape === 'polygon') return '多边形尚未闭合'
+    /* height 由当前楼层提供，两个落点保留操作顺序 */
+    return commitDrawnWalls(levelId, (height) => tool.createNodes(levelId, height, first, opposite))
+  }
+
+  /* 用最新快照复核 levelId 的 points 与 point，已有闭合路径由文档保留 */
+  function commitPolygon(levelId: string, points: readonly PlanPoint[], point: PlanPoint) {
+    const snapshot = sceneStore.getState()
+    const validate = createWallPolygonValidator(Object.values(snapshot.nodes), levelId)
+    const result = validate(points, point)
+    if (result.kind === 'invalid') return result.reason
+    if (result.kind === 'append') return '已有墙端点未形成闭环'
+    const closed = result.kind === 'close'
+    /* height 由活动楼层提供，借墙时只新增开放的草稿链 */
+    return commitDrawnWalls(levelId, (height) =>
+      polygonTool.createNodes(levelId, height, closed ? points : [...points, point], closed),
+    )
+  }
+
+  /* 确认 levelId 仍是活动层，由 createWalls 构造整组墙并交给 Store 一次发布 */
+  function commitDrawnWalls(levelId: string, createWalls: (height: number) => WallNode[]) {
     if (levelId !== activeLevelForCommit.current || levelHeight === undefined) {
       return '绘制楼层已切换'
     }
-    let walls: ReturnType<DrawTool['createNodes']>
+    let walls: WallNode[]
     try {
-      walls = tool.createNodes(levelId, levelHeight, first, opposite)
+      walls = createWalls(levelHeight)
     } catch {
       return '无法构造墙体，请调整落点或按 Esc 取消'
     }
@@ -629,6 +663,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
         onSelectLevel={setSelectedLevelId}
         onPlaceNode={commitNewNode}
         onCommitTwoPointDrawing={commitTwoPointDrawing}
+        onCommitPolygon={commitPolygon}
         onMoveNode={commitNodeMove}
         validatePlacement={validatePlacement}
         levelNodes={levelNodes}

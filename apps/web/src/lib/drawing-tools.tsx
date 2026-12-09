@@ -1,12 +1,14 @@
 /** 组装 Web 宿主的绘制工具、卡片外观和预览组件 */
 /* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 
-import { buildRectangleWallSegments, createWallNode } from '@gl/architecture'
+import { buildPolygonWallSegments, buildRectangleWallSegments, createWallNode, validateWallPolygonPoint } from '@gl/architecture'
 import { WallPreview } from '@gl/architecture/render'
 import type { PlanPoint } from '@gl/viewer-web'
 
 interface WallPreviewProps {
   first: PlanPoint
+  vertices?: readonly PlanPoint[]
+  validatePolygonPoint?: typeof validateWallPolygonPoint
   opposite: PlanPoint
   height: number
   view: '2d' | '3d'
@@ -70,5 +72,37 @@ export const wallTool = {
   ),
 } as const
 
-export const drawingTools = [rectangleTool, wallTool] as const
+/* vertices 为固定点列，opposite 为候选终点，合法时才显示正在追加或闭合的边 */
+function PolygonWallPreview({ first, vertices = [first], opposite, validatePolygonPoint = validateWallPolygonPoint, ...display }: WallPreviewProps) {
+  const candidate = validatePolygonPoint(vertices, opposite)
+  const points = candidate.kind === 'append' || candidate.kind === 'borrowed-close'
+    ? [...vertices, opposite]
+    : vertices
+  return (
+    /* 固定边和合法候选边共用墙段预览 */
+    <WallPreview segments={buildPolygonWallSegments(points, candidate.kind === 'close')} {...display} />
+  )
+}
+
+export const polygonTool = {
+  id: 'wall.polygon',
+  shape: 'polygon',
+  label: 'Polygon',
+  gridStep: 0.25,
+  Preview: PolygonWallPreview,
+  /* 按 levelId 与 height 创建 points 对应的新墙，closed 为真时补上回首点的一边 */
+  createNodes(levelId: string, height: number, points: readonly PlanPoint[], closed = true) {
+    return buildPolygonWallSegments(points, closed).map(
+      /* 每条 segment 转成一个独立的正式墙节点 */
+      (segment) => createWallNode({ ...segment, parentId: levelId, height }),
+    )
+  },
+  icon: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path fillRule="evenodd" d="M3 7 13 2l8 5-2 12-10 3-7-6Zm3 2-1 6 5 4 6-2 2-8-5-4Z" />
+    </svg>
+  ),
+} as const
+
+export const drawingTools = [rectangleTool, polygonTool, wallTool] as const
 export type DrawTool = (typeof drawingTools)[number]

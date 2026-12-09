@@ -5,6 +5,7 @@
 import { snapPointToGrid } from '@gl/core'
 import { PlacementGrid, PlanOverlay, type PlanPoint, type PlanReference } from '@gl/viewer-web'
 import type { ComponentType, ReactNode } from 'react'
+import type { PolygonPointValidator } from './use-node-drawing'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 
@@ -48,7 +49,7 @@ export function createDrawToolCursor(step: number) {
   return { store, onMove, listenForGridStep }
 }
 
-/* source 提供吸附点，reference 定位工作面，preview 由宿主提供首角和预览组件，颜色和图标沿用工具配置 */
+/* source 提供吸附点，reference 定位工作面，preview 提供首角、可选固定点列和预览组件 */
 export function DrawToolCursor(
   props: {
     source: ReturnType<typeof createDrawToolCursor>
@@ -56,9 +57,13 @@ export function DrawToolCursor(
     color: string
     preview?: {
       first: PlanPoint
+      vertices?: readonly PlanPoint[]
+      validatePolygonPoint?: PolygonPointValidator
       height: number
       Preview: ComponentType<{
         first: PlanPoint
+        vertices?: readonly PlanPoint[]
+        validatePolygonPoint?: PolygonPointValidator
         height: number
         opposite: PlanPoint
         view: '2d' | '3d'
@@ -72,18 +77,28 @@ export function DrawToolCursor(
 ) {
   const { source, icon, color, preview } = props
   const { point, step } = useStore(source.store)
-  if (!point) return null
-  const [x, z] = point
-  const draft = preview && (
+  const opposite = point ?? preview?.vertices?.at(-1)
+  const draft = preview && opposite && (
     /* 两侧使用相同的首角和实时吸附点，预览与光标共享楼层坐标 */
     <preview.Preview
       first={preview.first}
+      vertices={preview.vertices}
+      validatePolygonPoint={preview.validatePolygonPoint}
       height={preview.height}
-      opposite={point}
+      opposite={opposite}
       view={'pixelsPerMeter' in props ? '2d' : '3d'}
       color={color}
     />
   )
+  if (!point) {
+    if (!draft || 'pixelsPerMeter' in props) return draft ?? null
+    return (
+      <group position={props.reference.origin} rotation={[0, props.reference.rotation, 0]}>
+        {draft}
+      </group>
+    )
+  }
+  const [x, z] = point
   if ('pixelsPerMeter' in props) {
     const { center, heading, pixelsPerMeter, width, height } = props
     const dx = (x - center[0]) * pixelsPerMeter

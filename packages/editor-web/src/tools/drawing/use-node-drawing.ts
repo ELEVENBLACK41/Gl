@@ -9,8 +9,14 @@ import { createDrawToolCursor } from './draw-tool-cursor'
 export interface DrawingTool {
   id: string
   gridStep: number
-  shape?: 'rectangle' | 'line'
+  shape?: 'rectangle' | 'line' | 'polygon'
 }
+
+/* 以当前楼层的墙网解析 points 与候选 point 的取点结果 */
+export type PolygonPointValidator = (
+  points: readonly PlanPoint[],
+  point: PlanPoint,
+) => { kind: 'append' | 'close' | 'borrowed-close' } | { kind: 'invalid'; reason: string }
 
 /* 宿主按 tool 和 levelId 提交起点 first 与最终吸附点 opposite，失败时返回提示 */
 export type TwoPointCommit<DrawTool> = (
@@ -20,13 +26,21 @@ export type TwoPointCommit<DrawTool> = (
   opposite: PlanPoint,
 ) => string | null
 
-/* activeLevelId 指定取点楼层，onCommitTwoPointDrawing 接收双视口共用的两点草稿 */
+/* 以最新场景复核 levelId 中 points 与最终落点 point，再提交新墙 */
+export type PolygonCommit = (levelId: string, points: readonly PlanPoint[], point: PlanPoint) => string | null
+
+const emptyVertices: readonly PlanPoint[] = []
+
+/* activeLevelId 指定取点楼层，两个提交回调接收各自完成的草稿 */
 export function useNodeDrawing<DrawTool extends DrawingTool>(
   activeLevelId: string | null,
   onCommitTwoPointDrawing?: TwoPointCommit<DrawTool>,
+  onCommitPolygon?: PolygonCommit,
+  validatePolygonPoint?: PolygonPointValidator,
 ) {
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
-  const [firstCorner, setFirstCorner] = useState<PlanPoint | null>(null)
+  const [vertices, setVertices] = useState<readonly PlanPoint[]>(emptyVertices)
+  const firstCorner = vertices[0] ?? null
   const [feedback, setFeedback] = useState<string | null>(null)
   const [inputRevision, setInputRevision] = useState(0)
   const cursor = useMemo(
@@ -72,7 +86,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
 
   /* 结束本次取点，等待新的起点 */
   function clearCorners() {
-    setFirstCorner(null)
+    setVertices(emptyVertices)
     setFeedback(null)
   }
 
@@ -80,7 +94,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
   function pickDrawingPoint(point: PlanPoint) {
     if (!activeLevelId || !drawTool?.shape) return
     if (!firstCorner) {
-      setFirstCorner(point)
+      setVertices([point])
       return
     }
     /* 矩形需要宽深均非零，单墙只拒绝重合端点 */
@@ -93,6 +107,22 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
       return
     }
     clearCorners()
+  }
+
+  /* point 是当前网格落点，合法时追加顶点或一次提交整个闭环 */
+  function pickPolygonPoint(point: PlanPoint) {
+    if (!activeLevelId || !validatePolygonPoint) return
+    const result = validatePolygonPoint(vertices, point)
+    if (result.kind === 'invalid') {
+      setFeedback(result.reason)
+    } else if (result.kind === 'append') {
+      setVertices([...vertices, point])
+      setFeedback(null)
+    } else if (onCommitPolygon) {
+      const error = onCommitPolygon(activeLevelId, vertices, point)
+      if (error) setFeedback(error)
+      else clearCorners()
+    }
   }
 
   /* 激活 tool 时放弃上一工具的未完成取点 */
@@ -123,12 +153,17 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
           onClick: ({ point, view }) => {
             cursor.onMove(point, view)
             const snapped = cursor.store.getState().point
-            if (snapped) pickDrawingPoint(snapped)
+            if (!snapped) return
+            if (drawTool.shape === 'polygon') pickPolygonPoint(snapped)
+            else pickDrawingPoint(snapped)
           },
           /* 只清除来自 view 的悬停 */
           onLeave: (view) => cursor.onMove(null, view),
         }
       : null
 
-  return { drawTool, cursor, firstCorner, feedback, input, startDrawing, cancelDrawing }
+  const drawingFeedback = feedback ?? (
+    drawTool?.shape === 'polygon' && vertices.length >= 2 ? '点回首点，或接到已有墙端点围合' : null
+  )
+  return { drawTool, cursor, firstCorner, vertices, feedback: drawingFeedback, input, startDrawing, cancelDrawing }
 }

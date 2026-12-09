@@ -1,5 +1,5 @@
 /** 管理三维编辑画布、相机导航与工作面输入
- * 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye
+ * 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye
  */
 
 'use client'
@@ -213,6 +213,21 @@ export function Viewer({
     /* 按下时的工具与工作范围失效后，松手不能确认新工具 */
     () => sceneInput.reset(),
     [sceneInput, scopeId, layoutRevision, placementActive, planPointer?.nodeId, navigationBlocked],
+  )
+  useLayoutEffect(
+    /* 窗口失焦时释放三维短按并清除悬停候选，保留编辑会话的已取点 */
+    () => {
+      /* 读取当前工具，避免失焦时清理已退出的预览 */
+      function cancelPointerInput() {
+        sceneInput.reset()
+        optionsRef.current.planPointer?.onMove(null)
+      }
+
+      window.addEventListener('blur', cancelPointerInput)
+      /* 卸载画布时移除窗口监听 */
+      return () => window.removeEventListener('blur', cancelPointerInput)
+    },
+    [sceneInput],
   )
 
   /* 使用 Canvas 的初始 size 放宽窄屏取景，保持 camera 的观察方向 */
