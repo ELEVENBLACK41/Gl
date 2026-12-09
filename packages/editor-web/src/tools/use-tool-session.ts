@@ -5,13 +5,13 @@
  */
 
 import type { PlanNodeRenderer, PlanReference, SceneNodeRenderer } from '@gl/viewer-web'
-import { type DrawingTool, type RectangleCommit, useNodeDrawing } from './drawing/use-node-drawing'
+import { type DrawingTool, type TwoPointCommit, useNodeDrawing } from './drawing/use-node-drawing'
 import { useNodePlacement } from './placement/use-node-placement'
 import { createPlanToolPointers } from './plan-tool'
 
 interface ToolViewports<DrawTool> {
   activeLevelId: string | null
-  onCommitRectangle?: RectangleCommit<DrawTool>
+  onCommitTwoPointDrawing?: TwoPointCommit<DrawTool>
   reference: PlanReference
   planRenderers: ReadonlyMap<string, PlanNodeRenderer>
   sceneRenderers: ReadonlyMap<string, SceneNodeRenderer>
@@ -19,18 +19,18 @@ interface ToolViewports<DrawTool> {
 
 /*
  * activeLevelId 指定取点楼层，reference 提供楼层参考面，planRenderers 和 sceneRenderers 决定各侧的摆放预览能力
- * placementArgs 沿用摆放工具的提交、校验和节点注册入口，onCommitRectangle 由宿主提交矩形
+ * placementArgs 沿用摆放工具的提交、校验和节点注册入口，onCommitTwoPointDrawing 由宿主按画法提交墙体
  *
  * DrawTool 提供工具标识、初始格距和可选的取点画法
  */
 export function useToolSession<DrawTool extends DrawingTool>(
-  { reference, planRenderers, sceneRenderers, activeLevelId, onCommitRectangle }: ToolViewports<DrawTool>,
+  { reference, planRenderers, sceneRenderers, activeLevelId, onCommitTwoPointDrawing }: ToolViewports<DrawTool>,
   ...placementArgs: Parameters<typeof useNodePlacement>
 ) {
   // 摆放工具
   const placement = useNodePlacement(...placementArgs)
   /* 绘制工具 */
-  const drawing = useNodeDrawing<DrawTool>(activeLevelId, onCommitRectangle)
+  const drawing = useNodeDrawing<DrawTool>(activeLevelId, onCommitTwoPointDrawing)
   const { drawTool, cursor, firstCorner } = drawing
 
   /* 选择绘制工具 tool 时先结束现有的新建或移动草稿 */

@@ -5,7 +5,7 @@ import { EditorSidebar, type PlacementNode } from '@gl/editor-web'
 import { boxDefinition, createBoxNode } from '@gl/nodes'
 import { BoxIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
-import { type DrawTool, rectangleTool } from '@/lib/drawing-tools'
+import { type DrawTool, drawingTools } from '@/lib/drawing-tools'
 
 const toolCardClassName =
   'size-20 cursor-pointer flex-col gap-2 rounded-xl p-2 shadow-none hover:bg-primary/10 aria-pressed:ring-1 aria-pressed:ring-ring [&_svg]:size-7'
@@ -35,21 +35,29 @@ export function BuildPalette({
       {/* 编辑器侧栏提供 Build 面板容器 */}
       <EditorSidebar>
         <h3 className="mb-2 text-xs font-medium text-muted-foreground">Rooms</h3>
-        {/* 进入矩形房间工具的卡片按钮 */}
-        <Button
-          type="button"
-          variant="secondary"
-          aria-pressed={activeToolId === rectangleTool.id}
-          disabled={disabled || levelId === null}
-          className={toolCardClassName}
-          onClick={
-            /* 将矩形工具描述交给编辑会话 */
-            () => onDraw(rectangleTool)
-          }
-        >
-          {rectangleTool.icon}
-          <span className="text-xs">{rectangleTool.label}</span>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {drawingTools.map(
+            /* 按 tool 的图标和名称生成绘制卡片 */
+            (tool) => (
+              /* 点击卡片激活对应画法 */
+              <Button
+                key={tool.id}
+                type="button"
+                variant="secondary"
+                aria-pressed={activeToolId === tool.id}
+                disabled={disabled || levelId === null}
+                className={toolCardClassName}
+                onClick={
+                  /* 将工具描述交给编辑会话 */
+                  () => onDraw(tool)
+                }
+              >
+                {tool.icon}
+                <span className="text-xs">{tool.label}</span>
+              </Button>
+            ),
+          )}
+        </div>
         <h3 className="mt-4 mb-2 text-xs font-medium text-muted-foreground">Primitives</h3>
         {/* 进入 Box 摆放的卡片按钮 */}
         <Button

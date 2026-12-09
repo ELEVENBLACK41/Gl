@@ -9,21 +9,21 @@ import { createDrawToolCursor } from './draw-tool-cursor'
 export interface DrawingTool {
   id: string
   gridStep: number
-  shape?: 'rectangle'
+  shape?: 'rectangle' | 'line'
 }
 
-/* 宿主按 tool 和 levelId 提交首角 first 与最终吸附角 opposite，失败时返回提示 */
-export type RectangleCommit<DrawTool> = (
+/* 宿主按 tool 和 levelId 提交起点 first 与最终吸附点 opposite，失败时返回提示 */
+export type TwoPointCommit<DrawTool> = (
   tool: DrawTool,
   levelId: string,
   first: PlanPoint,
   opposite: PlanPoint,
 ) => string | null
 
-/* activeLevelId 指定取点楼层，onCommitRectangle 接收双视口共用的对角草稿 */
+/* activeLevelId 指定取点楼层，onCommitTwoPointDrawing 接收双视口共用的两点草稿 */
 export function useNodeDrawing<DrawTool extends DrawingTool>(
   activeLevelId: string | null,
-  onCommitRectangle?: RectangleCommit<DrawTool>,
+  onCommitTwoPointDrawing?: TwoPointCommit<DrawTool>,
 ) {
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
   const [firstCorner, setFirstCorner] = useState<PlanPoint | null>(null)
@@ -70,21 +70,24 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
     [drawTool, firstCorner, cursor],
   )
 
-  /* 结束本次取点，等待新的首角 */
+  /* 结束本次取点，等待新的起点 */
   function clearCorners() {
     setFirstCorner(null)
     setFeedback(null)
   }
 
-  /* point 是短点击松手时重新吸附的对角，退化时保留首角供修正 */
-  function pickRectangleCorner(point: PlanPoint) {
-    if (!activeLevelId || !drawTool) return
+  /* point 是本次松手后吸附的落点，第二点成功后重新起笔 */
+  function pickDrawingPoint(point: PlanPoint) {
+    if (!activeLevelId || !drawTool?.shape) return
     if (!firstCorner) {
       setFirstCorner(point)
       return
     }
-    if (point[0] === firstCorner[0] || point[1] === firstCorner[1]) return
-    const error = onCommitRectangle?.(drawTool, activeLevelId, firstCorner, point)
+    /* 矩形需要宽深均非零，单墙只拒绝重合端点 */
+    const sameX = point[0] === firstCorner[0]
+    const sameZ = point[1] === firstCorner[1]
+    if (drawTool.shape === 'rectangle' ? sameX || sameZ : sameX && sameZ) return
+    const error = onCommitTwoPointDrawing?.(drawTool, activeLevelId, firstCorner, point)
     if (error) {
       setFeedback(error)
       return
@@ -98,7 +101,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
     setDrawTool(tool)
   }
 
-  /* 切工具或切层时退出绘制并清除首角 */
+  /* 切工具或切层时退出绘制并清除起点 */
   function cancelDrawing() {
     clearCorners()
     setDrawTool(null)
@@ -120,7 +123,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
           onClick: ({ point, view }) => {
             cursor.onMove(point, view)
             const snapped = cursor.store.getState().point
-            if (drawTool.shape === 'rectangle' && snapped) pickRectangleCorner(snapped)
+            if (snapped) pickDrawingPoint(snapped)
           },
           /* 只清除来自 view 的悬停 */
           onLeave: (view) => cursor.onMove(null, view),

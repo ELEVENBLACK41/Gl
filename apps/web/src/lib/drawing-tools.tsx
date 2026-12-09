@@ -5,18 +5,16 @@ import { buildRectangleWallSegments, createWallNode } from '@gl/architecture'
 import { WallPreview } from '@gl/architecture/render'
 import type { PlanPoint } from '@gl/viewer-web'
 
-/* first 与 opposite 来自取点会话，其余显示参数交给共享墙段预览 */
-function RectangleWallPreview({
-  first,
-  opposite,
-  ...display
-}: {
+interface WallPreviewProps {
   first: PlanPoint
   opposite: PlanPoint
   height: number
   view: '2d' | '3d'
   color: string
-}) {
+}
+
+/* first 与 opposite 来自取点会话，其余显示参数交给共享墙段预览 */
+function RectangleWallPreview({ first, opposite, ...display }: WallPreviewProps) {
   return (
     /* 矩形工具只组装对角取点与墙段预览 */
     <WallPreview segments={buildRectangleWallSegments(first, opposite)} {...display} />
@@ -45,4 +43,32 @@ export const rectangleTool = {
   ),
 } as const
 
-export type DrawTool = typeof rectangleTool
+/* first 和 opposite 分别为单墙起点与实时吸附终点，display 沿用楼层高度和视口配色 */
+function SingleWallPreview({ first, opposite, ...display }: WallPreviewProps) {
+  return (
+    /* 单段与矩形共用墙体预览 */
+    <WallPreview segments={[{ start: first, end: opposite }]} {...display} />
+  )
+}
+
+export const wallTool = {
+  id: 'wall.line',
+  shape: 'line',
+  label: 'Wall',
+  gridStep: 0.25,
+  Preview: SingleWallPreview,
+  /* 在 levelId 对应楼层按层高 height 创建单墙，start 和 end 保留用户取点方向 */
+  createNodes(levelId: string, height: number, start: PlanPoint, end: PlanPoint) {
+    return [createWallNode({ parentId: levelId, height, start, end })]
+  },
+  icon: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="m2 10 16-8 4 2-16 8Z" />
+      <path d="m2 11 3.5 1.75V22L2 20.25Z" opacity=".6" />
+      <path d="M6.5 12.75 22 5v9.25L6.5 22Z" opacity=".8" />
+    </svg>
+  ),
+} as const
+
+export const drawingTools = [rectangleTool, wallTool] as const
+export type DrawTool = (typeof drawingTools)[number]
