@@ -557,12 +557,17 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     movingNodeId?: string,
     alignmentMode?: FloorAlignmentMode,
   ) {
+    const snapshot = sceneStore.getState()
+    const alignmentFootprints = alignmentMode && snapshot.nodes !== nodes
+      ? buildJoinedWallPlans(Object.values(snapshot.nodes))
+      : footprints
     const result = checkFloorPlacement(
       node,
-      sceneStore.getState(),
+      snapshot,
       registry,
       movingNodeId,
       alignmentMode,
+      alignmentFootprints,
     )
     return 'volume' in result && result.volume.levelId !== activeLevelForCommit.current
       ? ({ status: 'invalid', reason: '构件所属楼层已切换' } as const)

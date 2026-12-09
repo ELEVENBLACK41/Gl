@@ -1,15 +1,10 @@
 /**
  * 对齐算法 构件得对齐与距离测量
  * 目前两种模式 snap 和 reference,自动对齐，并生成距离辅助线，提供距离参考，保留当前位置
- * 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+ * 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 
 type FloorPoint = readonly [x: number, z: number]
 type FloorAxis = 0 | 1
-
-interface FloorFootprint {
-  x: FloorPoint
-  z: FloorPoint
-}
 
 interface AlignmentMatch {
   moving: FloorPoint
@@ -35,16 +30,6 @@ export interface FloorAlignmentResult {
 const alignmentThreshold = 0.08
 const minGuideDistance = 0.005
 
-/* 从 footprint 的楼层轴对齐占用范围提取四个对齐角点 */
-function footprintCorners({ x: [minX, maxX], z: [minZ, maxZ] }: FloorFootprint): FloorPoint[] {
-  return [
-    [minX, minZ],
-    [minX, maxZ],
-    [maxX, minZ],
-    [maxX, maxZ],
-  ]
-}
-
 /* 在 axis 上筛选 moving 与 references，先比较垂直方向距离，再比较轴向偏差 */
 function findAxisMatch(
   moving: readonly FloorPoint[],
@@ -67,16 +52,14 @@ function findAxisMatch(
   return best
 }
 
-/* mode 决定 moving 是否吸附到 neighbors，线段连接最终位置上双方轴对齐包围盒的 XZ 角点 */
+/* mode 决定 moving 是否吸附到 references，测量线连接偏移后的实际锚点 */
 export function resolveFloorAlignment(
-  moving: FloorFootprint,
-  neighbors: readonly FloorFootprint[],
+  moving: readonly FloorPoint[],
+  references: readonly FloorPoint[],
   mode: FloorAlignmentMode,
 ): FloorAlignmentResult {
-  const corners = footprintCorners(moving)
-  const references = neighbors.flatMap(footprintCorners)
-  const matchX = findAxisMatch(corners, references, 0)
-  const matchZ = findAxisMatch(corners, references, 1)
+  const matchX = findAxisMatch(moving, references, 0)
+  const matchZ = findAxisMatch(moving, references, 1)
   const offset: FloorPoint = mode === 'snap' ? [matchX?.delta ?? 0, matchZ?.delta ?? 0] : [0, 0]
   const guides: FloorAlignmentGuide[] = []
 
