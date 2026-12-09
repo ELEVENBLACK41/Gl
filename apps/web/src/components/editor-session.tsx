@@ -109,7 +109,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
  * levelNodes 提供活动楼层的可编辑构件，levelLayers 提供三维显示范围和各层原点
  * registry 提供构件声明的空间编辑能力
- * activeLevelId 提供待放置构件的父级，levelHeight 提供绘制层高，onPlaceNode 与 onMoveNode 提交已确认的候选
+ * activeLevelId 提供构件父级，levelHeight 提供绘制层高，onCommitRectangle、onPlaceNode 与 onMoveNode 提交已确认的候选
  * levelGroups 提供可选楼层，onSelectLevel 将新楼层 ID 交给宿主
  * buildingId 确定取景所属楼栋，跨楼栋时回到新楼层原点
  * validatePlacement 检查当前候选在楼层内是否有空间冲突
@@ -130,6 +130,7 @@ function EditableSite({
   buildingId,
   onSelectLevel,
   onPlaceNode,
+  onCommitRectangle,
   onMoveNode,
   validatePlacement,
 }: {
@@ -146,6 +147,7 @@ function EditableSite({
   buildingId: string | null
   onSelectLevel: (levelId: string) => void
   onPlaceNode: (node: PlacementNode) => string | null
+  onCommitRectangle: (tool: DrawTool, levelId: string, first: PlanPoint, opposite: PlanPoint) => string | null
   onMoveNode: (source: FloorMoveTarget, position: PlacementNode['position']) => string | null
   validatePlacement: (
     node: PlacementNode,
@@ -170,7 +172,7 @@ function EditableSite({
   )
   const [layoutRevision, setLayoutRevision] = useState(0)
   const toolSession = useToolSession<DrawTool>(
-    { reference, planRenderers, sceneRenderers, activeLevelId },
+    { reference, planRenderers, sceneRenderers, activeLevelId, onCommitRectangle },
     onPlaceNode,
     validatePlacement,
     registry,
@@ -556,6 +558,25 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
       : result
   }
 
+  const levelHeight = activeLevel && visibleBuilding
+    ? getLevelHeight(activeLevel, visibleBuilding.levels)
+    : undefined
+
+  /* 核对取点楼层 levelId，由 tool 将 first 与 opposite 生成的四面墙交给 Store 一次发布 */
+  function commitRectangle(tool: DrawTool, levelId: string, first: PlanPoint, opposite: PlanPoint) {
+    if (levelId !== activeLevelForCommit.current || levelHeight === undefined) {
+      return '绘制楼层已切换'
+    }
+    let walls: ReturnType<DrawTool['createNodes']>
+    try {
+      walls = tool.createNodes(levelId, levelHeight, first, opposite)
+    } catch {
+      return '无法构造墙体，请调整落点或按 Esc 取消'
+    }
+    const result = sceneStore.addNodes(walls)
+    return result.success ? null : (result.error.issues[0]?.message ?? '无法创建矩形墙体')
+  }
+
   /* 新建 node 并把场景校验回执转成工具可显示的反馈 */
   function commitNewNode(node: PlacementNode) {
     const result = sceneStore.addNode(node)
@@ -586,13 +607,12 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
         referenceOrigin={[x, y + (activeLevel?.elevation ?? 0), z]}
         referenceRotation={building?.rotation ?? siteReference.rotation}
         activeLevelId={activeLevelId}
-        levelHeight={activeLevel && visibleBuilding
-          ? getLevelHeight(activeLevel, visibleBuilding.levels)
-          : undefined}
+        levelHeight={levelHeight}
         levelGroups={levelGroups}
         buildingId={building?.id ?? null}
         onSelectLevel={setSelectedLevelId}
         onPlaceNode={commitNewNode}
+        onCommitRectangle={commitRectangle}
         onMoveNode={commitNodeMove}
         validatePlacement={validatePlacement}
         levelNodes={levelNodes}

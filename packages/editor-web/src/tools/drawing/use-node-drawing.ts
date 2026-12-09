@@ -1,4 +1,4 @@
-/** 管理绘制工具的取点、光标和取消 */
+/** 管理绘制工具的取点、光标、确认与取消 */
 /* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 
 import type { PlanPoint } from '@gl/viewer-web'
@@ -12,10 +12,22 @@ export interface DrawingTool {
   shape?: 'rectangle'
 }
 
-/* activeLevelId 指定取点楼层，双视口共用同一份绘制状态 */
-export function useNodeDrawing<DrawTool extends DrawingTool>(activeLevelId: string | null) {
+/* 宿主按 tool 和 levelId 提交首角 first 与最终吸附角 opposite，失败时返回提示 */
+export type RectangleCommit<DrawTool> = (
+  tool: DrawTool,
+  levelId: string,
+  first: PlanPoint,
+  opposite: PlanPoint,
+) => string | null
+
+/* activeLevelId 指定取点楼层，onCommitRectangle 接收双视口共用的对角草稿 */
+export function useNodeDrawing<DrawTool extends DrawingTool>(
+  activeLevelId: string | null,
+  onCommitRectangle?: RectangleCommit<DrawTool>,
+) {
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
   const [firstCorner, setFirstCorner] = useState<PlanPoint | null>(null)
+  const [feedback, setFeedback] = useState<string | null>(null)
   const [inputRevision, setInputRevision] = useState(0)
   const cursor = useMemo(
     /* 每次激活工具使用独立的悬停预览 */
@@ -61,16 +73,22 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(activeLevelId: stri
   /* 结束本次取点，等待新的首角 */
   function clearCorners() {
     setFirstCorner(null)
+    setFeedback(null)
   }
 
   /* point 是短点击松手时重新吸附的对角，退化时保留首角供修正 */
   function pickRectangleCorner(point: PlanPoint) {
-    if (!activeLevelId) return
+    if (!activeLevelId || !drawTool) return
     if (!firstCorner) {
       setFirstCorner(point)
       return
     }
     if (point[0] === firstCorner[0] || point[1] === firstCorner[1]) return
+    const error = onCommitRectangle?.(drawTool, activeLevelId, firstCorner, point)
+    if (error) {
+      setFeedback(error)
+      return
+    }
     clearCorners()
   }
 
@@ -94,7 +112,10 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(activeLevelId: stri
           inScene: true,
           drawing: true,
           /* 用 view 的局部落点 point 更新共享光标 */
-          onMove: ({ point, view }) => cursor.onMove(point, view),
+          onMove: ({ point, view }) => {
+            cursor.onMove(point, view)
+            if (feedback) setFeedback(null)
+          },
           /* 用 view 的最终落点 point 刷新吸附，再交给当前画法取点 */
           onClick: ({ point, view }) => {
             cursor.onMove(point, view)
@@ -106,5 +127,5 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(activeLevelId: stri
         }
       : null
 
-  return { drawTool, cursor, firstCorner, input, startDrawing, cancelDrawing }
+  return { drawTool, cursor, firstCorner, feedback, input, startDrawing, cancelDrawing }
 }
