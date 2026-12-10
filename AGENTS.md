@@ -1,11 +1,3 @@
-<!--
- * @Author: shaoliye shaoliye@fengmap.com
- * @Date: 2026-10-23 17:06:14
- * @LastEditors: shaoliye shaoliye@fengmap.com
- * @LastEditTime: 2026-12-08 17:13:50
- * @FilePath: \Gl\AGENTS.md
- * @Description: 这是默认设置,请设置`customMade`, 打开koroFileHeader查看配置 进行设置: https://github.com/OBKoro1/koro1FileHeader/wiki/%E9%85%8D%E7%BD%AE
--->
 <!-- 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye -->
 
 # 项目说明
@@ -59,3 +51,12 @@
 # 备注问题 
 - 不要随意修改我写的备注，也不要随意修改函数名字，除非职责变了，另外不要随意的挪动函数位置，在没有什么改动的情况下，这会造成diff中大量的修改diff
 - 每个文件的上方要使用/** 写明该文件是干什么的 */
+# 学习代码
+- 如果遇到我要学习代码 理解代码 请按照这个标准分析
+1. 这段代码解决什么问题？
+2. 每一行代码是什么意思？
+3. 涉及的 React / TypeScript API 是什么？
+4. 输入数据从哪里来？
+5. 返回值交给了谁？
+6. 它和其他 package 是什么关系？
+7. 为什么这样设计？有没有其他实现方式？

@@ -46,7 +46,7 @@ export function BuildPalette({
   disabled: boolean
   onStart: (node: PlacementNode) => void
 }) {
-  /* 为当前楼层创建 Box 模板，并交给共用摆放工具 */
+  /* 为当前楼层创建 Box 模板，并交给共用摆放工具 草稿机制*/
   function startBoxPlacement() {
     if (!levelId) return
     onStart(createBoxNode({ parentId: levelId }))
@@ -66,7 +66,7 @@ export function BuildPalette({
                 key={tool.id}
                 type="button"
                 variant="secondary"
-                // aria-pressed={activeToolId === tool.id}
+                aria-pressed={activeToolId === tool.id}
                 disabled={disabled || levelId === null}
                 className={toolCardClassName}
                 onClick={

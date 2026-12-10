@@ -1,16 +1,32 @@
 /* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
+/**
+ * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
+ *                                EditorSession
+ *                     初始化场景、Store、Registry，管理编辑会话
+ *                                      |
+ *                                 EditableSite
+ *                      组合工具、状态、楼层、操作回调和双视口
+ *                                      |
+ *                  Editor2D                         Editor3D
+ *                 二维编辑视口                      三维编辑视口
+ *                BuildPalette                    useToolSession
+ *                   工具入口                        工具状态协调
+ *                                      |
+ *                                  SceneStore
+ *                            正式场景数据的校验与更新
+ */
 
 'use client'
-
+/** 建筑领域的相关能力
+ *  buildJoinedWallPlans 根据场景中得分墙体构件，计算墙体连接后的平面占地信息
+ *  createWallPolygonValidator 用于创建墙体多边形绘制的校验器 例如用户通过鼠标绘制墙体轮廓时，需要判断用户点击的点列是否合法
+ */
 import { buildJoinedWallPlans, createWallPolygonValidator, type WallNode } from '@gl/architecture'
-import {
-  BuildingNodeSchema,
-  getLevelHeight,
-  type LevelNode,
-  LevelNodeSchema,
-  SiteNodeSchema,
-} from '@gl/nodes'
+/**
+ * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
+ * checkFloorPlacement 它负责检查一个构件能不能放在当前楼层的指定位置
+ */
 import {
   checkFloorPlacement,
   createSceneStore,
@@ -20,7 +36,15 @@ import {
   type NodeRegistry,
   type SceneSnapshot,
 } from '@gl/core'
+/**
+ * 整个场景的文档的数据结构
+ */
 import type { SceneDocument } from '@gl/core/schema'
+/**
+ * useNodeSelection 管理节点选择
+ * useSiteBoundaryDrag 管理场地边界拖动
+ * useToolSession 管理当前工具会话，例如绘制和摆放
+ */
 import {
   type CloudCover,
   createViewportNavigation,
@@ -28,10 +52,10 @@ import {
   Editor2D,
   Editor3D,
   EditorViewports,
-  type LevelLayer,
   EnvironmentPanel,
   type FloorMoveTarget,
   getFloorMoveTarget,
+  type LevelLayer,
   NodeActionMenu,
   type PlacementNode,
   PlanNodePlacementPreview,
@@ -40,12 +64,15 @@ import {
   useSiteBoundaryDrag,
   useToolSession,
 } from '@gl/editor-web'
-import { MoveIcon } from '@gl/ui-web'
 import {
-  type PlanPoint,
-  type PlanReference,
-  PlanSceneRenderer,
-} from '@gl/viewer-web'
+  BuildingNodeSchema,
+  getLevelHeight,
+  type LevelNode,
+  LevelNodeSchema,
+  SiteNodeSchema,
+} from '@gl/nodes'
+import { MoveIcon } from '@gl/ui-web'
+import { type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
 import {
   useEffectEvent,
   useLayoutEffect,
@@ -152,8 +179,17 @@ function EditableSite({
   buildingId: string | null
   onSelectLevel: (levelId: string) => void
   onPlaceNode: (node: PlacementNode) => string | null
-  onCommitTwoPointDrawing: (tool: DrawTool, levelId: string, first: PlanPoint, opposite: PlanPoint) => string | null
-  onCommitPolygon: (levelId: string, points: readonly PlanPoint[], point: PlanPoint) => string | null
+  onCommitTwoPointDrawing: (
+    tool: DrawTool,
+    levelId: string,
+    first: PlanPoint,
+    opposite: PlanPoint,
+  ) => string | null
+  onCommitPolygon: (
+    levelId: string,
+    points: readonly PlanPoint[],
+    point: PlanPoint,
+  ) => string | null
   onMoveNode: (source: FloorMoveTarget, position: PlacementNode['position']) => string | null
   validatePlacement: (
     node: PlacementNode,
@@ -183,27 +219,39 @@ function EditableSite({
     [levelNodes, activeLevelId],
   )
   const toolSession = useToolSession<DrawTool>(
-    { reference, planRenderers, sceneRenderers, activeLevelId, onCommitTwoPointDrawing, onCommitPolygon, validatePolygonPoint },
+    {
+      reference,
+      planRenderers,
+      sceneRenderers,
+      activeLevelId,
+      onCommitTwoPointDrawing,
+      onCommitPolygon,
+      validatePolygonPoint,
+    },
     onPlaceNode,
     validatePlacement,
     registry,
   )
-  const { placement, drawTool, cursor, firstCorner, vertices, planPointer, scenePointer } = toolSession
-  const drawingCursor = cursor && drawTool
-    ? {
-        source: cursor,
-        icon: drawTool.icon,
-        preview: firstCorner && levelHeight !== undefined
-          ? {
-              first: firstCorner,
-              vertices: drawTool.shape === 'polygon' ? vertices : undefined,
-              validatePolygonPoint: drawTool.shape === 'polygon' ? validatePolygonPoint : undefined,
-              height: levelHeight,
-              Preview: drawTool.Preview,
-            }
-          : undefined,
-      }
-    : undefined
+  const { placement, drawTool, cursor, firstCorner, vertices, planPointer, scenePointer } =
+    toolSession
+  const drawingCursor =
+    cursor && drawTool
+      ? {
+          source: cursor,
+          icon: drawTool.icon,
+          preview:
+            firstCorner && levelHeight !== undefined
+              ? {
+                  first: firstCorner,
+                  vertices: drawTool.shape === 'polygon' ? vertices : undefined,
+                  validatePolygonPoint:
+                    drawTool.shape === 'polygon' ? validatePolygonPoint : undefined,
+                  height: levelHeight,
+                  Preview: drawTool.Preview,
+                }
+              : undefined,
+        }
+      : undefined
 
   const drag = useSiteBoundaryDrag(
     boundary,
@@ -271,9 +319,11 @@ function EditableSite({
       setSelectedNodeId(null)
     },
   )
-  useLayoutEffect(() => resetLevelInteraction(),
+  useLayoutEffect(
+    () => resetLevelInteraction(),
     /* 活动楼层变化后在下一次输入前清理旧范围，显示布局继续保留 */
-    [activeLevelId])
+    [activeLevelId],
+  )
 
   /* 用选中构件建立移动草稿，确认时只把候选位置交给宿主 */
   function startSelectedMove() {
@@ -387,8 +437,15 @@ function EditableSite({
                     />
                     {/* 平面标记读取双视口共用的吸附点 */}
                     {drawingCursor && palette && (
-                      <DrawToolCursor {...drawingCursor} color={palette.alignmentLineColor}
-                        pixelsPerMeter={pixelsPerMeter} heading={heading} center={center} width={width} height={height} />
+                      <DrawToolCursor
+                        {...drawingCursor}
+                        color={palette.alignmentLineColor}
+                        pixelsPerMeter={pixelsPerMeter}
+                        heading={heading}
+                        center={center}
+                        width={width}
+                        height={height}
+                      />
                     )}
                   </>
                 )
@@ -429,22 +486,29 @@ function EditableSite({
                 cursor={drawingCursor}
                 drag={drag}
                 palette={palette}
-                site={boundary && palette ? {
-                  reference: siteReference,
-                  content: (
-                    /* 默认的绿色场地编辑区域 */
-                    <SiteDisplay
-                      boundary={drag.draft?.valid ? drag.draft.points : boundary}
-                      reference={siteReference}
-                      palette={palette}
-                      showFill={!belowSite}
-                    />
-                  ),
-                } : undefined}
+                site={
+                  boundary && palette
+                    ? {
+                        reference: siteReference,
+                        content: (
+                          /* 默认的绿色场地编辑区域 */
+                          <SiteDisplay
+                            boundary={drag.draft?.valid ? drag.draft.points : boundary}
+                            reference={siteReference}
+                            palette={palette}
+                            showFill={!belowSite}
+                          />
+                        ),
+                      }
+                    : undefined
+                }
               />
               {/* 天空状态条位于三维视口左下角，云量随当前编辑会话保留 */}
-              <EnvironmentPanel cloudCover={cloudCover} onCloudCoverChange={setCloudCover}
-                daylight={{ ...daylightPreview, time, onChange: setTime }} />
+              <EnvironmentPanel
+                cloudCover={cloudCover}
+                onCloudCoverChange={setCloudCover}
+                daylight={{ ...daylightPreview, time, onChange: setTime }}
+              />
             </>
           )
         }
@@ -470,7 +534,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
 
   /* 从已校验的正式节点生成选择项，切层无需重新构建列表 */
   const levelGroups = useMemo(() => getLevelGroups(nodes), [nodes])
- 
+
   const defaultLevel = levelGroups[0]?.levels.reduce(
     /* 在首栋有楼层的楼栋中选择最接近零标高的楼层 */
     (nearest, level) => (Math.abs(level.elevation) < Math.abs(nearest.elevation) ? level : nearest),
@@ -571,9 +635,10 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     alignmentMode?: FloorAlignmentMode,
   ) {
     const snapshot = sceneStore.getState()
-    const alignmentFootprints = alignmentMode && snapshot.nodes !== nodes
-      ? buildJoinedWallPlans(Object.values(snapshot.nodes))
-      : footprints
+    const alignmentFootprints =
+      alignmentMode && snapshot.nodes !== nodes
+        ? buildJoinedWallPlans(Object.values(snapshot.nodes))
+        : footprints
     const result = checkFloorPlacement(
       node,
       snapshot,
@@ -587,12 +652,16 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
       : result
   }
 
-  const levelHeight = activeLevel && visibleBuilding
-    ? getLevelHeight(activeLevel, visibleBuilding.levels)
-    : undefined
+  const levelHeight =
+    activeLevel && visibleBuilding ? getLevelHeight(activeLevel, visibleBuilding.levels) : undefined
 
   /* tool 按最终对角或端点 first 与 opposite 构造 levelId 所属的墙组 */
-  function commitTwoPointDrawing(tool: DrawTool, levelId: string, first: PlanPoint, opposite: PlanPoint) {
+  function commitTwoPointDrawing(
+    tool: DrawTool,
+    levelId: string,
+    first: PlanPoint,
+    opposite: PlanPoint,
+  ) {
     if (tool.shape === 'polygon') return '多边形尚未闭合'
     /* height 由当前楼层提供，两个落点保留操作顺序 */
     return commitDrawnWalls(levelId, (height) => tool.createNodes(levelId, height, first, opposite))
