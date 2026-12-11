@@ -3,7 +3,7 @@
  * 此文件为 DrawToolCursor 组件及其状态管理的实现，提供绘制工具的光标显示和网格吸附功能。
  */
 import { snapPointToGrid } from '@gl/core'
-import { PlacementGrid, PlanOverlay, type PlanPoint, type PlanReference } from '@gl/viewer-web'
+import { PlacementGrid, PlanOverlay, type PlanPoint, type PlanReference, type PlanScreenDistance } from '@gl/viewer-web'
 import type { ComponentType, ReactNode } from 'react'
 import type { PolygonPointValidator } from './use-node-drawing'
 import { useStore } from 'zustand'
@@ -13,28 +13,73 @@ import { getNextGridStep, listenForSnappingShortcuts } from '../snapping/snappin
 import { DrawingMeasurements, type DrawingSegment, projectDrawingPoint } from './drawing-measurements'
 import { DrawingGuides } from './drawing-guides'
 
-const stemHeight = 2.5
+const defaultStemHeight = 2.5
 const badgeLift = 36
+
+export interface DrawingEndpoint {
+  nodeId: string
+  height: number
+  point: PlanPoint
+}
 
 /* 用工具的 step 同步吸附和网格，连续移动只通知光标与活动预览 */
 export function createDrawToolCursor(step: number) {
-  const store = createStore<{ point: PlanPoint | null; step: number }>(
+  const store = createStore<{ point: PlanPoint | null; step: number; endpoint: DrawingEndpoint | null }>(
     /* 激活时使用工具默认步长 */
-    () => ({ point: null, step }),
+    () => ({ point: null, step, endpoint: null }),
   )
   let rawPoint: PlanPoint | null = null
 
   let owner: '2d' | '3d' | null = null
 
-  /* view 指定输入来源，point 为原始楼层交点，保留它以便静止切档时重新吸附 */
-  function onMove(point: PlanPoint | null, view?: '2d' | '3d') {
-    if (!point && view && owner !== view) return
-    owner = point ? (view ?? '3d') : null
-    rawPoint = point
+  let endpoints: readonly DrawingEndpoint[] = []
+  let first: PlanPoint | undefined
+  let distance: PlanScreenDistance | undefined
+
+  /* 从原始交点选最近的 14 像素内端点，同距时保留先遍历到的墙；未命中则沿用网格 */
+  function refresh(step: number) {
     const previous = store.getState()
-    const snapped = point && snapPointToGrid(point, previous.step)
-    if (previous.point?.[0] === snapped?.[0] && previous.point?.[1] === snapped?.[1]) return
-    store.setState({ point: snapped })
+    let point = rawPoint && snapPointToGrid(rawPoint, step)
+    let endpoint: DrawingEndpoint | null = null
+    if (distance) {
+      const tolerance = 1e-8
+      let nearest = 14
+      let nearestDepth = Infinity
+      for (const candidate of endpoints) {
+        const { pixels, depth } = distance(candidate.point, candidate.height)
+        if (pixels > 14 + tolerance || pixels > nearest + tolerance) continue
+        if (Math.abs(pixels - nearest) <= tolerance && depth >= nearestDepth) continue
+        nearestDepth = depth
+        nearest = pixels
+        endpoint = candidate
+      }
+      /* 首点按真实屏幕距离参与竞争，切换格距后仍可精确收口 */
+      const firstDistance = first ? distance(first).pixels : Infinity
+      if (first && firstDistance <= nearest + tolerance &&
+          (!endpoint || endpoint.point[0] !== first[0] || endpoint.point[1] !== first[1])) {
+        point = first
+        endpoint = null
+      } else if (endpoint) point = endpoint.point
+    }
+    if (previous.step === step && previous.endpoint === endpoint &&
+        previous.point?.[0] === point?.[0] && previous.point?.[1] === point?.[1]) return
+    store.setState({ point, step, endpoint })
+  }
+
+  /* targets 为最新正式端点，closePoint 只在 Polygon 有足够顶点时提供 */
+  function setTargets(targets: readonly DrawingEndpoint[], closePoint?: PlanPoint) {
+    endpoints = targets
+    first = closePoint
+    refresh(store.getState().step)
+  }
+
+  /* view 指定输入来源，point 为原始楼层交点，保留它以便静止切档时重新吸附 */
+  function onMove(point: PlanPoint | null, view?: '2d' | '3d', screenDistance?: PlanScreenDistance) {
+    if (!point && !screenDistance && view && owner !== view) return
+    owner = point || screenDistance ? (view ?? '3d') : null
+    rawPoint = point
+    distance = screenDistance
+    refresh(store.getState().step)
   }
 
   /* 复用吸附快捷键判定，在一次更新内切换格距和落点 */
@@ -44,18 +89,19 @@ export function createDrawToolCursor(step: number) {
       (key) => {
         if (key !== 'Control') return
         const next = getNextGridStep(store.getState().step)
-        store.setState({ step: next, point: rawPoint && snapPointToGrid(rawPoint, next) })
+        refresh(next)
       },
     )
   }
 
-  return { store, onMove, listenForGridStep }
+  return { store, onMove, listenForGridStep, setTargets }
 }
 
 /* source 提供吸附点，reference 定位工作面，preview 提供首角、可选固定点列和预览组件 */
 export function DrawToolCursor(
   props: {
     source: ReturnType<typeof createDrawToolCursor>
+    endpointColor: string
     icon: ReactNode
     color: string
     preview?: {
@@ -81,7 +127,8 @@ export function DrawToolCursor(
   ),
 ) {
   const { source, icon, color, preview } = props
-  const { point, step } = useStore(source.store)
+  const { point, step, endpoint } = useStore(source.store)
+  const stemHeight = endpoint?.height ?? defaultStemHeight
   let badge: PlanPoint = [0, -badgeLift]
   if (point && 'pixelsPerMeter' in props) {
     const [screenX, screenY] = projectDrawingPoint(point, props)
@@ -147,8 +194,12 @@ export function DrawToolCursor(
           color={color}
           transform={`translate(${x} ${z}) rotate(${(-props.heading * 180) / Math.PI}) scale(${1 / props.pixelsPerMeter})`}
         >
-          <circle r="6" fill="currentColor" opacity=".25" />
-          <circle r="3" fill="currentColor" />
+          {endpoint ? <rect x={-5} y={-5} width={10} height={10} fill="var(--editor-snap-endpoint, var(--editor-site-selection))" /> : (
+            <>
+              <circle r="6" fill="currentColor" opacity=".25" />
+              <circle r="3" fill="currentColor" />
+            </>
+          )}
           <path d={`M0 0 L${badgeX} ${badgeY}`} stroke="currentColor" />
           <rect
             x={badgeX - 18}
@@ -172,20 +223,26 @@ export function DrawToolCursor(
         {/* 共享局部渐隐网格 */}
         <PlacementGrid position={[x, 0, z]} step={step} color={gridColor} />
         <group position={[x, 0, z]}>
-          <mesh position-y={0.012} rotation-x={-Math.PI / 2}>
+          <mesh visible={!endpoint} position-y={0.012} rotation-x={-Math.PI / 2}>
             <circleGeometry args={[0.2, 32]} />
             <meshBasicMaterial color={color} transparent opacity={0.25} depthWrite={false} />
           </mesh>
-          <mesh position-y={0.016} rotation-x={-Math.PI / 2}>
+          <mesh visible={!endpoint} position-y={0.016} rotation-x={-Math.PI / 2}>
             <circleGeometry args={[0.06, 24]} />
             <meshBasicMaterial color={color} />
           </mesh>
-          <mesh position-y={stemHeight / 2}>
-            <cylinderGeometry args={[0.009, 0.009, stemHeight, 8]} />
-            <meshBasicMaterial color={color} />
+          <mesh position-y={stemHeight / 2} renderOrder={endpoint ? 10 : 0}>
+            <cylinderGeometry args={[endpoint ? 0.035 : 0.009, endpoint ? 0.035 : 0.009, stemHeight, 8]} />
+            <meshBasicMaterial color={endpoint ? props.endpointColor : color} depthTest={!endpoint} depthWrite={!endpoint} />
           </mesh>
         </group>
       </group>
+      {endpoint && (
+        /* 方形浮层锚定真实端点，两侧方形都保持 10 像素 */
+        <PlanOverlay point={point} reference={reference} lift={0}>
+          <span aria-hidden="true" className="pointer-events-none block size-[10px]" style={{ backgroundColor: 'var(--editor-snap-endpoint, var(--editor-site-selection))' }} />
+        </PlanOverlay>
+      )}
       {/* 徽标在引线上端再抬高 36 像素，俯视时以短线保留落点与徽标的间隔 */}
       <PlanOverlay
         point={point}

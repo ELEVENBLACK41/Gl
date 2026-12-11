@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -22,7 +22,7 @@
  *  buildJoinedWallPlans 根据场景中得分墙体构件，计算墙体连接后的平面占地信息
  *  createWallPolygonValidator 用于创建墙体多边形绘制的校验器 例如用户通过鼠标绘制墙体轮廓时，需要判断用户点击的点列是否合法
  */
-import { buildJoinedWallPlans, createWallPolygonValidator, type WallNode } from '@gl/architecture'
+import { buildJoinedWallPlans, collectWallEndpoints, createWallPolygonValidator, type WallNode } from '@gl/architecture'
 /**
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
  * checkFloorPlacement 它负责检查一个构件能不能放在当前楼层的指定位置
@@ -218,6 +218,11 @@ function EditableSite({
     () => createWallPolygonValidator(levelNodes, activeLevelId),
     [levelNodes, activeLevelId],
   )
+  const wallEndpoints = useMemo(
+    /* 从当前正式楼层快照提取精确端点，供单墙和多边形共用 */
+    () => collectWallEndpoints(levelNodes, activeLevelId),
+    [levelNodes, activeLevelId],
+  )
   const toolSession = useToolSession<DrawTool>(
     {
       reference,
@@ -227,6 +232,7 @@ function EditableSite({
       onCommitTwoPointDrawing,
       onCommitPolygon,
       validatePolygonPoint,
+      wallEndpoints,
     },
     onPlaceNode,
     validatePlacement,
@@ -440,6 +446,7 @@ function EditableSite({
                       <DrawToolCursor
                         {...drawingCursor}
                         color={palette.alignmentLineColor}
+                        endpointColor={palette.endpointColor}
                         pixelsPerMeter={pixelsPerMeter}
                         heading={heading}
                         center={center}

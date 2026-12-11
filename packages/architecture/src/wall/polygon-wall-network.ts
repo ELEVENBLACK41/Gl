@@ -1,5 +1,5 @@
 /** 用同层已有墙端点连通路径判断 Polygon 是否可以围合 */
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -12,6 +12,17 @@ const maxBacktracks = 256
 /* 将占用同一楼层的 point 转成精确端点键 */
 function endpointKey(point: FloorPlanPoint) {
   return JSON.stringify(point)
+}
+
+/* 从活动楼层已提交的墙体读取两端，保留原始坐标与所属墙 ID */
+export function collectWallEndpoints(nodes: Iterable<Readonly<BaseNode>>, levelId: string | null) {
+  const endpoints: { nodeId: string; point: FloorPlanPoint; height: number }[] = []
+  for (const node of nodes) {
+    if (!levelId || node.parentId !== levelId || node.type !== WallNodeSchema.shape.type.value) continue
+    const { start, end, height } = WallNodeSchema.parse(node)
+    endpoints.push({ nodeId: node.id, point: start, height }, { nodeId: node.id, point: end, height })
+  }
+  return endpoints
 }
 
 /* nodes 可以包含整份场景，只索引 levelId 所属墙体 */

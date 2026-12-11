@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 /** 定义编辑器主题与面板样式变量 */
 
 @import "@gl/ui-web/styles.css";
@@ -58,6 +58,7 @@
   --editor-node-selection: #ffb937;
   /* 三维对齐辅助线与距离标签 */
   --editor-alignment-line: #727bf0;
+  --editor-snap-endpoint: #078c43;
   --editor-alignment-label-bg: #5155c6;
   --editor-alignment-label-fg: #fff;
 }
@@ -75,4 +76,5 @@
   --editor-node-hover: #7bb8fa;
   --editor-node-selection: #bcdcff;
   --editor-alignment-line: #a2aaff;
+  --editor-snap-endpoint: #4ee58c;
 }

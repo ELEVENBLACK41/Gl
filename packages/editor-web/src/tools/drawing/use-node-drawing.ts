@@ -1,10 +1,10 @@
 /** 管理绘制工具的取点、光标、确认与取消 */
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 
 import type { PlanPoint } from '@gl/viewer-web'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { PlanToolInput } from '../plan-tool'
-import { createDrawToolCursor } from './draw-tool-cursor'
+import { createDrawToolCursor, type DrawingEndpoint } from './draw-tool-cursor'
 
 export interface DrawingTool {
   id: string
@@ -29,6 +29,7 @@ export type TwoPointCommit<DrawTool> = (
 /* 以最新场景复核 levelId 中 points 与最终落点 point，再提交新墙 */
 export type PolygonCommit = (levelId: string, points: readonly PlanPoint[], point: PlanPoint) => string | null
 
+const emptyEndpoints: readonly DrawingEndpoint[] = []
 const emptyVertices: readonly PlanPoint[] = []
 
 /* activeLevelId 指定取点楼层，两个提交回调接收各自完成的草稿 */
@@ -37,6 +38,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
   onCommitTwoPointDrawing?: TwoPointCommit<DrawTool>,
   onCommitPolygon?: PolygonCommit,
   validatePolygonPoint?: PolygonPointValidator,
+  wallEndpoints: readonly DrawingEndpoint[] = emptyEndpoints,
 ) {
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
   const [vertices, setVertices] = useState<readonly PlanPoint[]>(emptyVertices)
@@ -47,6 +49,15 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
     /* 每次激活工具使用独立的悬停预览 */
     () => drawTool && createDrawToolCursor(drawTool.gridStep),
     [drawTool],
+  )
+  useLayoutEffect(
+    /* 只更新快照候选，已经确认的顶点保持原坐标 */
+    () => {
+      const enabled = drawTool?.shape === 'line' || drawTool?.shape === 'polygon'
+      cursor?.setTargets(enabled ? wallEndpoints : emptyEndpoints,
+        drawTool?.shape === 'polygon' && vertices.length >= 3 ? firstCorner ?? undefined : undefined)
+    },
+    [cursor, drawTool, wallEndpoints, firstCorner, vertices.length],
   )
   useEffect(
     /* 仅当前绘制工具接收自己的网格快捷键 */
@@ -70,7 +81,6 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
             return
           }
           clearCorners()
-          cursor?.onMove(null)
           setInputRevision(
             /* 让两侧释放取消前的按压，避免松手时误取下一次首角 */
             (revision) => revision + 1,
@@ -86,6 +96,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
 
   /* 结束本次取点，等待新的起点 */
   function clearCorners() {
+    cursor?.onMove(null)
     setVertices(emptyVertices)
     setFeedback(null)
   }
@@ -145,13 +156,13 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
           inScene: true,
           drawing: true,
           /* 用 view 的局部落点 point 更新共享光标 */
-          onMove: ({ point, view }) => {
-            cursor.onMove(point, view)
+          onMove: ({ point, view, screenDistance }) => {
+            cursor.onMove(point, view, screenDistance)
             if (feedback) setFeedback(null)
           },
           /* 用 view 的最终落点 point 刷新吸附，再交给当前画法取点 */
-          onClick: ({ point, view }) => {
-            cursor.onMove(point, view)
+          onClick: ({ point, view, screenDistance }) => {
+            cursor.onMove(point, view, screenDistance)
             const snapped = cursor.store.getState().point
             if (!snapped) return
             if (drawTool.shape === 'polygon') pickPolygonPoint(snapped)

@@ -1,6 +1,9 @@
-/* 最后修改时间：2026-11-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 
 export type PlanPoint = readonly [x: number, z: number]
+
+/** 视口度量指针到楼层点或竖边的像素距离，重合时用投影深度排序 */
+export type PlanScreenDistance = (candidate: PlanPoint, height?: number) => { pixels: number; depth: number }
 
 export interface PlanReference {
   origin: readonly [x: number, y: number, z: number]

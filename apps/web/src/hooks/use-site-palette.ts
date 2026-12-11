@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-01；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 /** 读取主题对应的场地、构件与辅助显示颜色 */
 
 'use client'
@@ -17,6 +17,7 @@ interface SitePalette {
   nodeHoverColor: string
   nodeSelectionColor: string
   alignmentLineColor: string
+  endpointColor: string
 }
 
 /* 从根样式读取场地和构件描边的 WebGL 颜色，在主题变化时同步更新 */
@@ -45,6 +46,8 @@ export function useSitePalette() {
             styles.getPropertyValue('--editor-site-selection').trim(),
           nodeHoverColor: styles.getPropertyValue('--editor-node-hover').trim(),
           nodeSelectionColor: styles.getPropertyValue('--editor-node-selection').trim(),
+          /* 旧主题尚无吸附色时，沿用已有的绿色交互标记 */
+          endpointColor: styles.getPropertyValue('--editor-snap-endpoint').trim() || styles.getPropertyValue('--editor-site-selection').trim(),
           alignmentLineColor: styles.getPropertyValue('--editor-alignment-line').trim(),
         })
       }

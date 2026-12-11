@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 /** 组装 3D 编辑层，按楼层分派构件命中、场地手柄和工具预览 */
 
 'use client'
@@ -32,6 +32,7 @@ type Editor3DProps = Omit<ComponentProps<typeof Viewer>, 'children' | 'navigatio
     selectionColor: string
     invalidColor: string
     alignmentLineColor: string
+    endpointColor: string
   }
   cursor?: Pick<ComponentProps<typeof DrawToolCursor>, 'source' | 'icon' | 'preview'>
 }
@@ -96,6 +97,7 @@ export function Editor3D({
           reference={reference}
           gridColor={palette.gridColor}
           color={palette.alignmentLineColor}
+          endpointColor={palette.endpointColor}
         />
       )}
       {/* 共享摆放预览使用楼层参考绘制构件和对齐距离 */}

@@ -1,15 +1,17 @@
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 /** 管理同一编辑会话中工作面工具的切换、取消和双视口输入归属
  *  统一激活，取消，输入分发以及反馈
  *  工具管理中心
  */
 
 import type { PlanNodeRenderer, PlanReference, SceneNodeRenderer } from '@gl/viewer-web'
+import type { DrawingEndpoint } from './drawing/draw-tool-cursor'
 import { type DrawingTool, type PolygonCommit, type PolygonPointValidator, type TwoPointCommit, useNodeDrawing } from './drawing/use-node-drawing'
 import { useNodePlacement } from './placement/use-node-placement'
 import { createPlanToolPointers } from './plan-tool'
 
 interface ToolViewports<DrawTool> {
+  wallEndpoints?: readonly DrawingEndpoint[]
   activeLevelId: string | null
   onCommitTwoPointDrawing?: TwoPointCommit<DrawTool>
   onCommitPolygon?: PolygonCommit
@@ -26,13 +28,13 @@ interface ToolViewports<DrawTool> {
  * DrawTool 提供工具标识、初始格距和可选的取点画法
  */
 export function useToolSession<DrawTool extends DrawingTool>(
-  { reference, planRenderers, sceneRenderers, activeLevelId, onCommitTwoPointDrawing, onCommitPolygon, validatePolygonPoint }: ToolViewports<DrawTool>,
+  { reference, planRenderers, sceneRenderers, activeLevelId, onCommitTwoPointDrawing, onCommitPolygon, validatePolygonPoint, wallEndpoints }: ToolViewports<DrawTool>,
   ...placementArgs: Parameters<typeof useNodePlacement>
 ) {
   // 摆放工具
   const placement = useNodePlacement(...placementArgs)
   /* 绘制工具 */
-  const drawing = useNodeDrawing<DrawTool>(activeLevelId, onCommitTwoPointDrawing, onCommitPolygon, validatePolygonPoint)
+  const drawing = useNodeDrawing<DrawTool>(activeLevelId, onCommitTwoPointDrawing, onCommitPolygon, validatePolygonPoint, wallEndpoints)
   const { drawTool, cursor, firstCorner, vertices } = drawing
 
   /* 选择绘制工具 tool 时先结束现有的新建或移动草稿 */
@@ -73,7 +75,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
           /* 用 view 的局部落点 point 更新摆放候选 */
           onMove: ({ point, view }) => placement.updatePoint(point, view),
           /* 用 view 的最终点击位置 point 重新计算并确认候选 */
-          onClick: ({ point, view }) => placement.confirmPlacement(point, view),
+          onClick: ({ point, view }) => { if (point) placement.confirmPlacement(point, view) },
           /* 只清除来自 view 的候选 */
           onLeave: (view) => placement.updatePoint(null, view),
         }

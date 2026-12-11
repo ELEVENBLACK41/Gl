@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 /** 组装场地和楼层图层，分发绘制、选中与场地拖动手势 */
 
 'use client'
@@ -7,6 +7,7 @@ import {
   type PlanNavigation,
   type PlanPoint,
   type PlanReference,
+  type PlanScreenDistance,
   useViewer2D,
   Viewer2D,
 } from '@gl/viewer-web'
@@ -17,6 +18,7 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react'
+import { projectDrawingPoint } from '../tools/drawing/drawing-measurements'
 import { getSiteEdgeIndex, SiteBoundaryEditor2D } from '../tools/site/2D-site-boundary-editor'
 import type { SiteBoundaryDrag } from '../tools/site/use-site-boundary-drag'
 
@@ -26,8 +28,8 @@ interface PlanPointer {
   nodeId: string
   /* 绘制时跟随取景重算落点，导航手势不取点 */
   drawing?: boolean
-  onMove: (point: PlanPoint | null) => void
-  onClick?: (point: PlanPoint) => void
+  onMove: (point: PlanPoint | null, screenDistance?: PlanScreenDistance) => void
+  onClick?: (point: PlanPoint, screenDistance?: PlanScreenDistance) => void
 }
 
 /* 从 target 的外层平面构件组读取对应文档节点 ID */
@@ -135,9 +137,20 @@ export function Editor2D({
     [selectionActions, renderFloor, pose, size, layoutRevision],
   )
 
+  /* point 为原始工作面交点，二维取景采用等比缩放，旋转不改变像素距离 */
+  function distanceFrom(point: PlanPoint) {
+    const view = { pixelsPerMeter, heading: pose.heading, center: pose.center, ...size }
+    return /* candidate 是楼层内的参考端点，画布外不参与吸附 */ (candidate: PlanPoint) => {
+      const [x, y] = projectDrawingPoint(candidate, view)
+      if (x < 0 || x >= size.width || y < 0 || y >= size.height) return { pixels: Infinity, depth: 0 }
+      return { pixels: Math.hypot(candidate[0] - point[0], candidate[1] - point[1]) * pixelsPerMeter, depth: 0 }
+    }
+  }
+
   /* 将 position 的屏幕坐标通过当前 SVG 矩阵转换到楼层 */
   function projectHover(position: PointerPosition) {
-    planPointer?.onMove(canvas.projectToFloor(position))
+    const point = canvas.projectToFloor(position)
+    planPointer?.onMove(point, point && planPointer.drawing ? distanceFrom(point) : undefined)
   }
 
   const refreshHover = useEffectEvent(
@@ -210,7 +223,7 @@ export function Editor2D({
         }
         if (!point) return
         if (planPointer) {
-          planPointer.onClick?.(point)
+          planPointer.onClick?.(point, planPointer.drawing ? distanceFrom(point) : undefined)
           return
         }
         if (nodeSelection && (nodeId || edgeIndex === null)) nodeSelection.onSelect(nodeId)

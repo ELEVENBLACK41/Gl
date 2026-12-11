@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 /**
  * 此文件为 PlanOverlay 组件的实现，提供将 DOM 元素锚定到三维场地平面上的功能
  * 用于多处 场景中需要在三维视口上显示的 UI 元素，如构件尺寸标注、构件端点标记、构件间距辅助线等
@@ -12,6 +12,7 @@ import { ViewportOverlay } from './viewport-overlay'
 interface PlanOverlayProps {
   point: PlanPoint
   reference: PlanReference
+  lift?: number
   interactive?: boolean
   /* project 返回工作面点的屏幕像素坐标，size 为当前画布尺寸 */
   screenPosition?: (
@@ -21,10 +22,11 @@ interface PlanOverlayProps {
   children: ReactNode
 }
 
-/* 将 children 锚定到 reference 平面上的 point，interactive 控制输入，screenPosition 可调整屏幕位置 */
+/* 将 children 锚定到 reference 平面上的 point，lift 控制显示高度，interactive 控制输入，screenPosition 可调整屏幕位置 */
 export function PlanOverlay({
   point: [x, z],
   reference,
+  lift = 0.025,
   interactive = false,
   screenPosition,
   children,
@@ -33,8 +35,8 @@ export function PlanOverlay({
   const relative = useMemo(/* 复用辅助投影向量 */ () => new Vector3(), [])
   const position = useMemo(
     /* 把局部锚点转换到与三维轮廓相同的参考系 */
-    () => planToWorld(reference, [x, z], 0.025),
-    [reference, x, z],
+    () => planToWorld(reference, [x, z], lift),
+    [reference, x, z, lift],
   )
 
   /* 根据 camera 将场地锚点投影到 target，交给通用视口浮层 */
