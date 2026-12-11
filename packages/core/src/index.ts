@@ -6,7 +6,7 @@ export {
   type FloorPlacementResult,
 } from "./placement/check-floor-placement.js";
 export type { FloorAlignmentGuide, FloorAlignmentMode } from "./spatial/alignment/floor-alignment.js";
-export { snapPointToGrid } from "./spatial/snapping/grid-snapping.js";
+export { snapAlongSegment, snapPointToGrid } from "./spatial/snapping/grid-snapping.js";
 export { measureNearestAxisAngle, measurePlanSegment } from "./spatial/measurement/plan-segment.js";
 export { NodeRegistry } from "./registry/registry.js";
 export type {

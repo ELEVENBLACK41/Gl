@@ -2,7 +2,7 @@
 /**
  * 此文件为 DrawToolCursor 组件及其状态管理的实现，提供绘制工具的光标显示和网格吸附功能。
  */
-import { projectToSegmentInterior, snapPointToGrid } from '@gl/core'
+import { projectToSegmentInterior, snapAlongSegment, snapPointToGrid } from '@gl/core'
 import {
   PlacementGrid,
   PlanOverlay,
@@ -90,8 +90,15 @@ export function createDrawToolCursor(step: number) {
         if (hit && target) {
           const projected = projectToSegmentInterior(hit.point, target.start, target.end)
           if (projected) {
-            point = projected
-            body = target
+            point = snapAlongSegment(projected, target.start, target.end, step)
+            if (point === target.start || point === target.end) {
+              /* 沿墙档位落在端头时沿用正式端点及其方形标记 */
+              endpoint = endpoints.find(
+                /* candidate 与宿主墙匹配，使用精确楼层坐标 */
+                (candidate) => candidate.nodeId === hit.nodeId &&
+                  candidate.point[0] === point?.[0] && candidate.point[1] === point?.[1],
+              ) ?? null
+            } else body = target
           }
         }
       }
