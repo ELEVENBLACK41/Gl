@@ -1,6 +1,6 @@
 /** 公开文档、节点注册、摆放查询与网格吸附能力 */
 /* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
-
+export { projectToSegmentInterior } from "./spatial/geometry/project-to-segment.js";
 export {
   checkFloorPlacement,
   type FloorPlacementResult,

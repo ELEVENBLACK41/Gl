@@ -3,7 +3,11 @@
 export type PlanPoint = readonly [x: number, z: number]
 
 /** 视口度量指针到楼层点或竖边的像素距离，重合时用投影深度排序 */
-export type PlanScreenDistance = (candidate: PlanPoint, height?: number) => { pixels: number; depth: number }
+export interface PlanScreenDistance {
+  (candidate: PlanPoint, height?: number): { pixels: number; depth: number }
+  /* accepts 限定可吸附的正式节点，返回本次指针实际命中的表面交点 */
+  pickSurface?(accepts: (nodeId: string) => boolean): { nodeId: string; point: PlanPoint } | null
+}
 
 export interface PlanReference {
   origin: readonly [x: number, y: number, z: number]

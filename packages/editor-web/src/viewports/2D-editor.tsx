@@ -138,19 +138,42 @@ export function Editor2D({
   )
 
   /* point 为原始工作面交点，二维取景采用等比缩放，旋转不改变像素距离 */
-  function distanceFrom(point: PlanPoint) {
+  function distanceFrom(point: PlanPoint, pointer: PointerPosition): PlanScreenDistance {
     const view = { pixelsPerMeter, heading: pose.heading, center: pose.center, ...size }
-    return /* candidate 是楼层内的参考端点，画布外不参与吸附 */ (candidate: PlanPoint) => {
+    /* candidate 是楼层内的参考端点，画布外不参与吸附 */
+    function measure(candidate: PlanPoint) {
       const [x, y] = projectDrawingPoint(candidate, view)
-      if (x < 0 || x >= size.width || y < 0 || y >= size.height) return { pixels: Infinity, depth: 0 }
-      return { pixels: Math.hypot(candidate[0] - point[0], candidate[1] - point[1]) * pixelsPerMeter, depth: 0 }
+      if (x < 0 || x >= size.width || y < 0 || y >= size.height)
+        return { pixels: Infinity, depth: 0 }
+      return {
+        pixels: Math.hypot(candidate[0] - point[0], candidate[1] - point[1]) * pixelsPerMeter,
+        depth: 0,
+      }
     }
+    /* accepts 过滤当前楼层可吸附节点，直接使用真实 SVG 墙带及其接角轮廓 */
+    measure.pickSurface = (accepts: (id: string) => boolean) => {
+      for (const element of document.elementsFromPoint(pointer.clientX, pointer.clientY)) {
+        const nodeId = getPlanNodeId(element)
+        if (!nodeId || !accepts(nodeId) || !(element instanceof SVGGeometryElement)) continue
+        const transform = element.getScreenCTM()
+        if (!transform) continue
+        const local = new DOMPoint(pointer.clientX, pointer.clientY).matrixTransform(
+          transform.inverse(),
+        )
+        if (element.isPointInFill(local)) return { nodeId, point }
+      }
+      return null
+    }
+    return measure
   }
 
   /* 将 position 的屏幕坐标通过当前 SVG 矩阵转换到楼层 */
   function projectHover(position: PointerPosition) {
     const point = canvas.projectToFloor(position)
-    planPointer?.onMove(point, point && planPointer.drawing ? distanceFrom(point) : undefined)
+    planPointer?.onMove(
+      point,
+      point && planPointer.drawing ? distanceFrom(point, position) : undefined,
+    )
   }
 
   const refreshHover = useEffectEvent(
@@ -223,7 +246,10 @@ export function Editor2D({
         }
         if (!point) return
         if (planPointer) {
-          planPointer.onClick?.(point, planPointer.drawing ? distanceFrom(point) : undefined)
+          planPointer.onClick?.(
+            point,
+            planPointer.drawing ? distanceFrom(point, pointer) : undefined,
+          )
           return
         }
         if (nodeSelection && (nodeId || edgeIndex === null)) nodeSelection.onSelect(nodeId)

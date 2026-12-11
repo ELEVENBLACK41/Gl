@@ -22,7 +22,7 @@
  *  buildJoinedWallPlans 根据场景中得分墙体构件，计算墙体连接后的平面占地信息
  *  createWallPolygonValidator 用于创建墙体多边形绘制的校验器 例如用户通过鼠标绘制墙体轮廓时，需要判断用户点击的点列是否合法
  */
-import { buildJoinedWallPlans, collectWallEndpoints, createWallPolygonValidator, type WallNode } from '@gl/architecture'
+import { buildJoinedWallPlans, collectWallSnapTargets, createWallPolygonValidator, type WallNode } from '@gl/architecture'
 /**
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
  * checkFloorPlacement 它负责检查一个构件能不能放在当前楼层的指定位置
@@ -218,9 +218,9 @@ function EditableSite({
     () => createWallPolygonValidator(levelNodes, activeLevelId),
     [levelNodes, activeLevelId],
   )
-  const wallEndpoints = useMemo(
+  const { endpoints: wallEndpoints, bodies: wallBodies } = useMemo(
     /* 从当前正式楼层快照提取精确端点，供单墙和多边形共用 */
-    () => collectWallEndpoints(levelNodes, activeLevelId),
+    () => collectWallSnapTargets(levelNodes, activeLevelId),
     [levelNodes, activeLevelId],
   )
   const toolSession = useToolSession<DrawTool>(
@@ -233,6 +233,7 @@ function EditableSite({
       onCommitPolygon,
       validatePolygonPoint,
       wallEndpoints,
+      wallBodies,
     },
     onPlaceNode,
     validatePlacement,

@@ -2,19 +2,32 @@
 /**
  * 此文件为 DrawToolCursor 组件及其状态管理的实现，提供绘制工具的光标显示和网格吸附功能。
  */
-import { snapPointToGrid } from '@gl/core'
-import { PlacementGrid, PlanOverlay, type PlanPoint, type PlanReference, type PlanScreenDistance } from '@gl/viewer-web'
+import { projectToSegmentInterior, snapPointToGrid } from '@gl/core'
+import {
+  PlacementGrid,
+  PlanOverlay,
+  type PlanPoint,
+  type PlanReference,
+  type PlanScreenDistance,
+} from '@gl/viewer-web'
 import type { ComponentType, ReactNode } from 'react'
-import type { PolygonPointValidator } from './use-node-drawing'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
-
 import { getNextGridStep, listenForSnappingShortcuts } from '../snapping/snapping-shortcuts'
-import { DrawingMeasurements, type DrawingSegment, projectDrawingPoint } from './drawing-measurements'
 import { DrawingGuides } from './drawing-guides'
+import {
+  DrawingMeasurements,
+  type DrawingSegment,
+  projectDrawingPoint,
+} from './drawing-measurements'
+import type { PolygonPointValidator } from './use-node-drawing'
 
 const defaultStemHeight = 2.5
 const badgeLift = 36
+
+export interface DrawingBody extends DrawingSegment {
+  height: number
+}
 
 export interface DrawingEndpoint {
   nodeId: string
@@ -24,15 +37,21 @@ export interface DrawingEndpoint {
 
 /* 用工具的 step 同步吸附和网格，连续移动只通知光标与活动预览 */
 export function createDrawToolCursor(step: number) {
-  const store = createStore<{ point: PlanPoint | null; step: number; endpoint: DrawingEndpoint | null }>(
+  const store = createStore<{
+    point: PlanPoint | null
+    step: number
+    endpoint: DrawingEndpoint | null
+    body: DrawingBody | null
+  }>(
     /* 激活时使用工具默认步长 */
-    () => ({ point: null, step, endpoint: null }),
+    () => ({ point: null, step, endpoint: null, body: null }),
   )
   let rawPoint: PlanPoint | null = null
 
   let owner: '2d' | '3d' | null = null
 
   let endpoints: readonly DrawingEndpoint[] = []
+  let bodies: ReadonlyMap<string, DrawingBody> | undefined
   let first: PlanPoint | undefined
   let distance: PlanScreenDistance | undefined
 
@@ -40,6 +59,7 @@ export function createDrawToolCursor(step: number) {
   function refresh(step: number) {
     const previous = store.getState()
     let point = rawPoint && snapPointToGrid(rawPoint, step)
+    let body: DrawingBody | null = null
     let endpoint: DrawingEndpoint | null = null
     if (distance) {
       const tolerance = 1e-8
@@ -55,26 +75,56 @@ export function createDrawToolCursor(step: number) {
       }
       /* 首点按真实屏幕距离参与竞争，切换格距后仍可精确收口 */
       const firstDistance = first ? distance(first).pixels : Infinity
-      if (first && firstDistance <= nearest + tolerance &&
-          (!endpoint || endpoint.point[0] !== first[0] || endpoint.point[1] !== first[1])) {
+      if (
+        first &&
+        firstDistance <= nearest + tolerance &&
+        (!endpoint || endpoint.point[0] !== first[0] || endpoint.point[1] !== first[1])
+      ) {
         point = first
         endpoint = null
       } else if (endpoint) point = endpoint.point
+      else if (bodies?.size && distance.pickSurface) {
+        const targets = bodies
+        const hit = distance.pickSurface(/* id 必须属于当前楼层的正式墙 */ (id) => targets.has(id))
+        const target = hit && targets.get(hit.nodeId)
+        if (hit && target) {
+          const projected = projectToSegmentInterior(hit.point, target.start, target.end)
+          if (projected) {
+            point = projected
+            body = target
+          }
+        }
+      }
     }
-    if (previous.step === step && previous.endpoint === endpoint &&
-        previous.point?.[0] === point?.[0] && previous.point?.[1] === point?.[1]) return
-    store.setState({ point, step, endpoint })
+    if (
+      previous.step === step &&
+      previous.endpoint === endpoint &&
+      previous.body === body &&
+      previous.point?.[0] === point?.[0] &&
+      previous.point?.[1] === point?.[1]
+    )
+      return
+    store.setState({ point, step, endpoint, body })
   }
 
   /* targets 为最新正式端点，closePoint 只在 Polygon 有足够顶点时提供 */
-  function setTargets(targets: readonly DrawingEndpoint[], closePoint?: PlanPoint) {
+  function setTargets(
+    targets: readonly DrawingEndpoint[],
+    closePoint?: PlanPoint,
+    wallBodies?: ReadonlyMap<string, DrawingBody>,
+  ) {
     endpoints = targets
+    bodies = wallBodies
     first = closePoint
     refresh(store.getState().step)
   }
 
   /* view 指定输入来源，point 为原始楼层交点，保留它以便静止切档时重新吸附 */
-  function onMove(point: PlanPoint | null, view?: '2d' | '3d', screenDistance?: PlanScreenDistance) {
+  function onMove(
+    point: PlanPoint | null,
+    view?: '2d' | '3d',
+    screenDistance?: PlanScreenDistance,
+  ) {
     if (!point && !screenDistance && view && owner !== view) return
     owner = point || screenDistance ? (view ?? '3d') : null
     rawPoint = point
@@ -127,8 +177,9 @@ export function DrawToolCursor(
   ),
 ) {
   const { source, icon, color, preview } = props
-  const { point, step, endpoint } = useStore(source.store)
-  const stemHeight = endpoint?.height ?? defaultStemHeight
+  const { point, step, endpoint, body } = useStore(source.store)
+  const snapped = endpoint ?? body
+  const stemHeight = snapped?.height ?? defaultStemHeight
   let badge: PlanPoint = [0, -badgeLift]
   if (point && 'pixelsPerMeter' in props) {
     const [screenX, screenY] = projectDrawingPoint(point, props)
@@ -151,26 +202,31 @@ export function DrawToolCursor(
         /* start 为当前活动段起点，end 由画法校验；移出工作面后只保留起点轴 */
         (start, end) => (
           /* 同一楼层坐标下的绘制辅助线 */
-          <DrawingGuides start={start} end={point ? end : undefined}
-            view={'pixelsPerMeter' in props ? '2d' : '3d'} color={color} />
+          <DrawingGuides
+            start={start}
+            end={point ? end : undefined}
+            view={'pixelsPerMeter' in props ? '2d' : '3d'}
+            color={color}
+          />
         )
       }
       renderMeasurements={
         /* 预览提供有效活动段和可选邻边，移出工作面时只保留固定墙段 */
-        (segment, adjacent) => point && (
-          /* 两侧从同一组楼层中心线派生尺寸 */
-          <DrawingMeasurements
-            color={color}
-            segment={segment}
-            adjacent={adjacent}
-            view={props}
-            wallHeight={preview.height}
-            vertices={preview.vertices}
-            cursor={point}
-            badge={badge}
-            stemHeight={stemHeight}
-          />
-        )
+        (segment, adjacent) =>
+          point && (
+            /* 两侧从同一组楼层中心线派生尺寸 */
+            <DrawingMeasurements
+              color={color}
+              segment={segment}
+              adjacent={adjacent}
+              view={props}
+              wallHeight={preview.height}
+              vertices={preview.vertices}
+              cursor={point}
+              badge={badge}
+              stemHeight={stemHeight}
+            />
+          )
       }
     />
   )
@@ -194,7 +250,17 @@ export function DrawToolCursor(
           color={color}
           transform={`translate(${x} ${z}) rotate(${(-props.heading * 180) / Math.PI}) scale(${1 / props.pixelsPerMeter})`}
         >
-          {endpoint ? <rect x={-5} y={-5} width={10} height={10} fill="var(--editor-snap-endpoint, var(--editor-site-selection))" /> : (
+          {endpoint ? (
+            <rect
+              x={-5}
+              y={-5}
+              width={10}
+              height={10}
+              fill="var(--editor-snap-endpoint, var(--editor-site-selection))"
+            />
+          ) : body ? (
+            <circle r={7} fill="currentColor" />
+          ) : (
             <>
               <circle r="6" fill="currentColor" opacity=".25" />
               <circle r="3" fill="currentColor" />
@@ -223,24 +289,45 @@ export function DrawToolCursor(
         {/* 共享局部渐隐网格 */}
         <PlacementGrid position={[x, 0, z]} step={step} color={gridColor} />
         <group position={[x, 0, z]}>
-          <mesh visible={!endpoint} position-y={0.012} rotation-x={-Math.PI / 2}>
+          <mesh
+            visible={!endpoint}
+            renderOrder={body ? 11 : 0}
+            position-y={0.012}
+            rotation-x={-Math.PI / 2}
+          >
             <circleGeometry args={[0.2, 32]} />
-            <meshBasicMaterial color={color} transparent opacity={0.25} depthWrite={false} />
+            <meshBasicMaterial
+              color={color}
+              transparent
+              opacity={body ? 0.85 : 0.25}
+              depthTest={!body}
+              depthWrite={false}
+            />
           </mesh>
-          <mesh visible={!endpoint} position-y={0.016} rotation-x={-Math.PI / 2}>
+          <mesh visible={!snapped} position-y={0.016} rotation-x={-Math.PI / 2}>
             <circleGeometry args={[0.06, 24]} />
             <meshBasicMaterial color={color} />
           </mesh>
-          <mesh position-y={stemHeight / 2} renderOrder={endpoint ? 10 : 0}>
-            <cylinderGeometry args={[endpoint ? 0.035 : 0.009, endpoint ? 0.035 : 0.009, stemHeight, 8]} />
-            <meshBasicMaterial color={endpoint ? props.endpointColor : color} depthTest={!endpoint} depthWrite={!endpoint} />
+          <mesh position-y={stemHeight / 2} renderOrder={snapped ? 10 : 0}>
+            <cylinderGeometry
+              args={[snapped ? 0.035 : 0.009, snapped ? 0.035 : 0.009, stemHeight, 8]}
+            />
+            <meshBasicMaterial
+              color={snapped ? props.endpointColor : color}
+              depthTest={!snapped}
+              depthWrite={!snapped}
+            />
           </mesh>
         </group>
       </group>
       {endpoint && (
         /* 方形浮层锚定真实端点，两侧方形都保持 10 像素 */
         <PlanOverlay point={point} reference={reference} lift={0}>
-          <span aria-hidden="true" className="pointer-events-none block size-[10px]" style={{ backgroundColor: 'var(--editor-snap-endpoint, var(--editor-site-selection))' }} />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none block size-[10px]"
+            style={{ backgroundColor: 'var(--editor-snap-endpoint, var(--editor-site-selection))' }}
+          />
         </PlanOverlay>
       )}
       {/* 徽标在引线上端再抬高 36 像素，俯视时以短线保留落点与徽标的间隔 */}

@@ -16,13 +16,20 @@ function endpointKey(point: FloorPlanPoint) {
 
 /* 从活动楼层已提交的墙体读取两端，保留原始坐标与所属墙 ID */
 export function collectWallEndpoints(nodes: Iterable<Readonly<BaseNode>>, levelId: string | null) {
+  return collectWallSnapTargets(nodes, levelId).endpoints
+}
+
+/* 对 levelId 的正式墙建立端点列表与墙身索引，两种吸附共享同一次快照读取 */
+export function collectWallSnapTargets(nodes: Iterable<Readonly<BaseNode>>, levelId: string | null) {
   const endpoints: { nodeId: string; point: FloorPlanPoint; height: number }[] = []
+  const bodies = new Map<string, { start: FloorPlanPoint; end: FloorPlanPoint; height: number }>()
   for (const node of nodes) {
     if (!levelId || node.parentId !== levelId || node.type !== WallNodeSchema.shape.type.value) continue
     const { start, end, height } = WallNodeSchema.parse(node)
+    bodies.set(node.id, { start, end, height })
     endpoints.push({ nodeId: node.id, point: start, height }, { nodeId: node.id, point: end, height })
   }
-  return endpoints
+  return { endpoints, bodies }
 }
 
 /* nodes 可以包含整份场景，只索引 levelId 所属墙体 */

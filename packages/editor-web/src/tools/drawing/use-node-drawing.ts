@@ -4,7 +4,7 @@
 import type { PlanPoint } from '@gl/viewer-web'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { PlanToolInput } from '../plan-tool'
-import { createDrawToolCursor, type DrawingEndpoint } from './draw-tool-cursor'
+import { createDrawToolCursor, type DrawingEndpoint, type DrawingBody } from './draw-tool-cursor'
 
 export interface DrawingTool {
   id: string
@@ -39,6 +39,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
   onCommitPolygon?: PolygonCommit,
   validatePolygonPoint?: PolygonPointValidator,
   wallEndpoints: readonly DrawingEndpoint[] = emptyEndpoints,
+  wallBodies?: ReadonlyMap<string, DrawingBody>,
 ) {
   const [drawTool, setDrawTool] = useState<DrawTool | null>(null)
   const [vertices, setVertices] = useState<readonly PlanPoint[]>(emptyVertices)
@@ -55,9 +56,9 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
     () => {
       const enabled = drawTool?.shape === 'line' || drawTool?.shape === 'polygon'
       cursor?.setTargets(enabled ? wallEndpoints : emptyEndpoints,
-        drawTool?.shape === 'polygon' && vertices.length >= 3 ? firstCorner ?? undefined : undefined)
+        drawTool?.shape === 'polygon' && vertices.length >= 3 ? firstCorner ?? undefined : undefined, enabled ? wallBodies : undefined)
     },
-    [cursor, drawTool, wallEndpoints, firstCorner, vertices.length],
+    [cursor, drawTool, wallEndpoints, wallBodies, firstCorner, vertices.length],
   )
   useEffect(
     /* 仅当前绘制工具接收自己的网格快捷键 */

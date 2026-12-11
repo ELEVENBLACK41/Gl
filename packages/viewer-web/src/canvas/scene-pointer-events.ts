@@ -6,9 +6,15 @@ import {
   type EventManager,
   type RootStore,
 } from '@react-three/fiber'
-import { Vector4 } from 'three'
+import { type Object3D, Raycaster, Vector2, Vector4 } from 'three'
 import { createPlanPointerProjection } from './plan-pointer-projection'
-import { planToWorld, type PlanPoint, type PlanReference, type PlanScreenDistance } from './plan-reference'
+import {
+  type PlanPoint,
+  type PlanReference,
+  type PlanScreenDistance,
+  planToWorld,
+  worldToPlan,
+} from './plan-reference'
 
 interface PlanPointerHandlers {
   /* 绘制时跟随取景重算落点，导航手势不取点 */
@@ -51,14 +57,21 @@ export function createScenePointerEvents(
     return { bounds, camera }
   }
 
+  const surfaceRay = new Raycaster()
+  const screen = new Vector2()
   const base = new Vector4()
   const top = new Vector4()
   const outside = { pixels: Infinity, depth: Infinity }
 
   /* 将 reference 上的候选投影到 frame，计算到本次 event 的 CSS 像素距离 */
-  function distanceFrom(event: MouseEvent, frame: NonNullable<ReturnType<typeof pointerFrame>>, reference: PlanReference) {
+  function distanceFrom(
+    event: MouseEvent,
+    frame: NonNullable<ReturnType<typeof pointerFrame>>,
+    reference: PlanReference,
+  ) {
     const { bounds, camera } = frame
-    return /* candidate 为楼层端点，height 指定可命中的竖边高度，零高度用于草稿首点 */ (candidate: PlanPoint, height = 0) => {
+    /* candidate 为楼层端点，height 指定可命中的竖边高度，零高度用于草稿首点 */
+    function measure(candidate: PlanPoint, height = 0) {
       base.set(...planToWorld(reference, candidate), 1)
       top.copy(base)
       top.y += height
@@ -81,10 +94,10 @@ export function createScenePointerEvents(
       top.sub(base)
       const w0 = base.w + from * top.w
       const w1 = base.w + to * top.w
-      const x0 = bounds.left + (1 + (base.x + from * top.x) / w0) * bounds.width / 2
-      const y0 = bounds.top + (1 - (base.y + from * top.y) / w0) * bounds.height / 2
-      const dx = bounds.left + (1 + (base.x + to * top.x) / w1) * bounds.width / 2 - x0
-      const dy = bounds.top + (1 - (base.y + to * top.y) / w1) * bounds.height / 2 - y0
+      const x0 = bounds.left + ((1 + (base.x + from * top.x) / w0) * bounds.width) / 2
+      const y0 = bounds.top + ((1 - (base.y + from * top.y) / w0) * bounds.height) / 2
+      const dx = bounds.left + ((1 + (base.x + to * top.x) / w1) * bounds.width) / 2 - x0
+      const dy = bounds.top + ((1 - (base.y + to * top.y) / w1) * bounds.height) / 2 - y0
       const px = event.clientX - x0
       const py = event.clientY - y0
       const lengthSq = dx * dx + dy * dy
@@ -93,6 +106,33 @@ export function createScenePointerEvents(
       const z1 = (base.z + to * top.z) / w1
       return { pixels: Math.hypot(px - t * dx, py - t * dy), depth: z0 + t * (z1 - z0) }
     }
+    /* accepts 提供活动层候选 ID，正式构件网格的 name 对应文档 ID，使用最近的真实表面交点 */
+    measure.pickSurface = (accepts: (nodeId: string) => boolean) => {
+      const meshes: Object3D[] = []
+      store.getState().scene.traverseVisible(
+        /* object 仅收集当前工具认可的具名构件网格 */
+        (object) => {
+          if (object.type === 'Mesh' && accepts(object.name)) meshes.push(object)
+        },
+      )
+      screen.set(
+        (2 * (event.clientX - bounds.left)) / bounds.width - 1,
+        1 - (2 * (event.clientY - bounds.top)) / bounds.height,
+      )
+      surfaceRay.setFromCamera(screen, camera)
+      const hit = surfaceRay.intersectObjects(meshes, false).find(
+        /* 射线可能穿过相机近裁面之前的墙，沿命中顺序选择视锥内的墙面 */
+        ({ point }) => {
+          base
+            .set(point.x, point.y, point.z, 1)
+            .applyMatrix4(camera.matrixWorldInverse)
+            .applyMatrix4(camera.projectionMatrix)
+          return Math.abs(base.z) <= base.w
+        },
+      )
+      return hit ? { nodeId: hit.object.name, point: worldToPlan(reference, hit.point) } : null
+    }
+    return measure
   }
 
   /* 将通过手势判定的 event 交给当前平面工具或 R3F 命中分发 */
@@ -107,7 +147,11 @@ export function createScenePointerEvents(
       /* 后续相机变化沿用本次点击位置，避免回到上次移动的落点 */
       if (planPointer.drawing) hoverPointer = event
       const point = projectToPlan(event, frame.bounds, frame.camera, reference)
-      if (point || planPointer.drawing) planPointer.onClick(point, planPointer.drawing ? distanceFrom(event, frame, reference) : undefined)
+      if (point || planPointer.drawing)
+        planPointer.onClick(
+          point,
+          planPointer.drawing ? distanceFrom(event, frame, reference) : undefined,
+        )
       return
     }
 
@@ -123,8 +167,10 @@ export function createScenePointerEvents(
     if (!planPointer || !(event instanceof PointerEvent) || !event.isPrimary) return
     hoverPointer = planPointer.drawing ? event : null
     const frame = pointerFrame(event)
-    planPointer.onMove(frame && projectToPlan(event, frame.bounds, frame.camera, reference),
-      frame && planPointer.drawing ? distanceFrom(event, frame, reference) : undefined)
+    planPointer.onMove(
+      frame && projectToPlan(event, frame.bounds, frame.camera, reference),
+      frame && planPointer.drawing ? distanceFrom(event, frame, reference) : undefined,
+    )
   }
 
   const events: EventManager<HTMLElement> = {
@@ -160,8 +206,10 @@ export function createScenePointerEvents(
       if (!hoverPointer || !planPointer?.drawing) return
       const frame = pointerFrame(hoverPointer)
       frame?.camera.updateMatrixWorld()
-      planPointer.onMove(frame && projectToPlan(hoverPointer, frame.bounds, frame.camera, reference),
-        frame ? distanceFrom(hoverPointer, frame, reference) : undefined)
+      planPointer.onMove(
+        frame && projectToPlan(hoverPointer, frame.bounds, frame.camera, reference),
+        frame ? distanceFrom(hoverPointer, frame, reference) : undefined,
+      )
     },
   }
 }
