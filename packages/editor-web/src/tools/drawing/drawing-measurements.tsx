@@ -1,5 +1,5 @@
-/** 显示绘制草稿的活动边长度与矩形相邻边尺寸 */
-/* 最后修改时间：2026-12-10；Edit By 性感蟑螂-Sliye */
+/** 显示活动段的长度与最近轴偏角，以及矩形相邻边尺寸 */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 /** 详细说明。。。。。
  * 这个文件其实主要的目的就是如何将我们wall所显示出来的米数DOM显示的完美，显示的正确
  * 因为主体我们使用的工作面坐标系用的是ThreeJS坐标体系 Y是高度
@@ -10,6 +10,7 @@
 
 import { measurePlanSegment } from '@gl/core'
 import { PlanOverlay, type PlanPoint, type PlanReference } from '@gl/viewer-web'
+import { DrawingAngleArc, getDrawingAxisAngle } from './drawing-guides'
 
 export interface DrawingSegment {
   start: PlanPoint
@@ -53,10 +54,11 @@ function measureLabel(segment: DrawingSegment) {
   return { ...measurement, text, width: text.length * 7.5 + 16 }
 }
 
-type Label = NonNullable<ReturnType<typeof measureLabel>>
+type LengthLabel = NonNullable<ReturnType<typeof measureLabel>>
+type Label = LengthLabel | { center: PlanPoint; text: string; width: number; bounds: PlanPoint[] }
 
 /* label 提供边法向，heading 为平面朝向，closed 指定是否按矩形固定绕向取外侧 */
-function planOffset(label: Label, heading: number, closed: boolean): PlanPoint {
+function planOffset(label: LengthLabel, heading: number, closed: boolean): PlanPoint {
   const [nx, nz] = label.normal
   const x = nx * Math.cos(heading) - nz * Math.sin(heading)
   const y = nx * Math.sin(heading) + nz * Math.cos(heading)
@@ -68,17 +70,27 @@ function planOffset(label: Label, heading: number, closed: boolean): PlanPoint {
 /* labels 按边顺序排布，project 投影边中点，badge 与 tip 定位光标，size 限定画布，heading 和 vertices 仅用于平面选侧 */
 function layoutLabels(
   labels: Label[],
-  project: (point: PlanPoint) => PlanPoint,
+  project: (point: PlanPoint, atWallTop?: boolean) => PlanPoint,
   badge: PlanPoint,
   tip: PlanPoint,
   size: { width: number; height: number },
   heading?: number,
   vertices?: readonly PlanPoint[],
+  rectangle = false,
 ) {
-  const occupied = [
+  const occupied: { x: number; y: number; width: number; height: number; fixedEdge?: boolean }[] = [
     { x: badge[0], y: badge[1], width: 36, height: 36 },
     { x: tip[0], y: tip[1], width: 12, height: 12 },
   ]
+  for (const label of labels) {
+    if (!('bounds' in label)) continue
+    const corners = label.bounds.map(/* point 是楼层平面上的扇区包围框角点 */ (point) => project(point))
+    const xs = corners.map(/* 取屏幕横坐标 */ ([x]) => x)
+    const ys = corners.map(/* 取屏幕纵坐标 */ ([, y]) => y)
+    const left = Math.min(...xs), right = Math.max(...xs)
+    const top = Math.min(...ys), bottom = Math.max(...ys)
+    occupied.push({ x: (left + right) / 2, y: (top + bottom) / 2, width: right - left, height: bottom - top })
+  }
   /* 固定边始终参与最终位置的避让，包括两侧候选都需要移回画布的情况 */
   if (vertices) {
     for (let i = 1; i < vertices.length; i++) {
@@ -89,14 +101,16 @@ function layoutLabels(
         y: (ay + by) / 2,
         width: Math.abs(bx - ax),
         height: Math.abs(by - ay),
+        fixedEdge: true,
       })
     }
   }
   const positions = []
   for (const label of labels) {
-    const [cx, cy] = project(label.center)
+    const isLength = 'normal' in label
+    const [cx, cy] = project(label.center, isLength)
     const [dx, dy] =
-      heading === undefined ? [0, -22] : planOffset(label, heading, labels.length > 1)
+      !isLength ? [0, -16] : heading === undefined ? [0, -22] : planOffset(label, heading, rectangle)
     const margin = label.width / 2 + 4
     /* 两侧都需要限位时，先将标签移回画布，再按实际横坐标避让 */
     const fits = (x: number, y: number) =>
@@ -120,22 +134,28 @@ function layoutLabels(
       (box) => {
         if (Math.abs(x - box.x) >= (label.width + box.width) / 2 + 4) return []
         const clearance = box.height / 2 + 16
-        return [{ top: box.y - clearance, bottom: box.y + clearance }]
+        return [{ top: box.y - clearance, bottom: box.y + clearance, fixedEdge: box.fixedEdge }]
       },
     )
     const candidates = [preferred]
     for (const { top, bottom } of blocked) candidates.push(top, bottom)
     let y = Infinity
+    let bestEdgeCount = Infinity
     for (const candidate of candidates) {
       if (candidate < 16 || candidate > size.height - 16) continue
-      if (Math.abs(candidate - preferred) >= Math.abs(y - preferred)) continue
-      if (
-        blocked.some(
-          /* 区间内部会压住已有内容 */ ({ top, bottom }) => candidate > top && candidate < bottom,
-        )
-      ) {
-        continue
+      /* 固定边包围框包含斜边周围的空白，空间不足时优先保护光标、角弧与读数 */
+      let edgeCount = 0
+      for (const { top, bottom, fixedEdge } of blocked) {
+        if (candidate <= top || candidate >= bottom) continue
+        if (!fixedEdge) {
+          edgeCount = Infinity
+          break
+        }
+        edgeCount++
       }
+      if (!Number.isFinite(edgeCount) || edgeCount > bestEdgeCount) continue
+      if (edgeCount === bestEdgeCount && Math.abs(candidate - preferred) >= Math.abs(y - preferred)) continue
+      bestEdgeCount = edgeCount
       y = candidate
     }
     const position = { x, y: Number.isFinite(y) ? y : preferred, width: label.width, height: 24 }
@@ -155,6 +175,7 @@ export function DrawingMeasurements({
   badge,
   wallHeight,
   stemHeight,
+  color,
 }: {
   segment: DrawingSegment
   adjacent?: DrawingSegment
@@ -164,13 +185,20 @@ export function DrawingMeasurements({
   badge: PlanPoint
   wallHeight: number
   stemHeight: number
+  color: string
 }) {
   const first = measureLabel(segment)
   if (!first) return null
   const second = adjacent && measureLabel(adjacent)
-  const labels = second ? [first, second] : [first]
+  const labels: Label[] = second ? [first, second] : [first]
+  const angle = adjacent ? undefined : getDrawingAxisAngle(segment.start, segment.end, first.length)
+  if (angle) labels.push({ center: angle.anchor, text: angle.text, width: angle.text.length * 7.5 + 16, bounds: angle.bounds })
+  const arc = angle && (
+    /* 角弧复用读数对应的活动段与有向参考轴 */
+    <DrawingAngleArc angle={angle} plan={'heading' in view} color={color} />
+  )
   if ('reference' in view) {
-    return labels.map(
+    const overlays = labels.map(
       /* label 锚定墙顶中点，index 对应当前浮层在排布结果中的位置 */
       (label, index) => (
         /* 视口浮层按当前相机刷新屏幕偏移 */
@@ -185,7 +213,7 @@ export function DrawingMeasurements({
               const positions = layoutLabels(
                 labels,
                 /* point 对应墙顶中心线上的局部点 */
-                (point) => project(point, wallHeight),
+                (point, atWallTop) => project(point, atWallTop ? wallHeight : 0.05),
                 [bx + badge[0], by + badge[1]],
                 project(cursor),
                 size,
@@ -201,6 +229,7 @@ export function DrawingMeasurements({
         </PlanOverlay>
       ),
     )
+    return <>{arc}{overlays}</>
   }
 
   const { pixelsPerMeter, heading } = view
@@ -214,8 +243,9 @@ export function DrawingMeasurements({
     view,
     heading,
     vertices,
+    Boolean(adjacent),
   )
-  return (
+  const overlays = (
     <g
       pointerEvents="none"
       transform={`translate(${cursor}) rotate(${(-heading * 180) / Math.PI}) scale(${1 / pixelsPerMeter})`}
@@ -244,4 +274,5 @@ export function DrawingMeasurements({
       )}
     </g>
   )
+  return <>{arc}{overlays}</>
 }

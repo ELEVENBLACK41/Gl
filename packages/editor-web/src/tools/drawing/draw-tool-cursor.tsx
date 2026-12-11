@@ -113,6 +113,7 @@ export function DrawToolCursor(
         (segment, adjacent) => point && (
           /* 两侧从同一组楼层中心线派生尺寸 */
           <DrawingMeasurements
+            color={color}
             segment={segment}
             adjacent={adjacent}
             view={props}
