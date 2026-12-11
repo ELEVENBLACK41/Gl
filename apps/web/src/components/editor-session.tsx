@@ -22,7 +22,7 @@
  *  buildJoinedWallPlans 根据场景中得分墙体构件，计算墙体连接后的平面占地信息
  *  createWallPolygonValidator 用于创建墙体多边形绘制的校验器 例如用户通过鼠标绘制墙体轮廓时，需要判断用户点击的点列是否合法
  */
-import { buildJoinedWallPlans, collectWallSnapTargets, createWallPolygonValidator, type WallNode } from '@gl/architecture'
+import { buildJoinedWallPlans, collectWallSnapTargets, createWallNode, createWallPolygonValidator, type WallNode } from '@gl/architecture'
 /**
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
  * checkFloorPlacement 它负责检查一个构件能不能放在当前楼层的指定位置
@@ -682,15 +682,24 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     const result = validate(points, point)
     if (result.kind === 'invalid') return result.reason
     if (result.kind === 'append') return '已有墙端点未形成闭环'
-    const closed = result.kind === 'close'
-    /* height 由活动楼层提供，借墙时只新增开放的草稿链 */
-    return commitDrawnWalls(levelId, (height) =>
-      polygonTool.createNodes(levelId, height, closed ? points : [...points, point], closed),
+    /* 原墙起点一侧保留原 ID，其余片段继承墙厚和墙高，和草稿墙一起发布 */
+    const replacements = result.splits.map(
+      /* split 的首段保留原墙起点、ID 与构造属性 */
+      (split): WallNode => ({ ...split.wall, end: [...split.segments[0]!.end] }),
     )
+    return commitDrawnWalls(levelId, (height) => {
+      const walls = polygonTool.createNodes(levelId, height, result.segments)
+      for (const split of result.splits) {
+        for (const segment of split.segments.slice(1)) {
+          walls.push(createWallNode({ ...split.wall, ...segment }))
+        }
+      }
+      return walls
+    }, replacements)
   }
 
   /* 确认 levelId 仍是活动层，由 createWalls 构造整组墙并交给 Store 一次发布 */
-  function commitDrawnWalls(levelId: string, createWalls: (height: number) => WallNode[]) {
+  function commitDrawnWalls(levelId: string, createWalls: (height: number) => WallNode[], replacements: readonly WallNode[] = []) {
     if (levelId !== activeLevelForCommit.current || levelHeight === undefined) {
       return '绘制楼层已切换'
     }
@@ -700,7 +709,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     } catch {
       return '无法构造墙体，请调整落点或按 Esc 取消'
     }
-    const result = sceneStore.addNodes(walls)
+    const result = sceneStore.applyNodeChanges(walls, replacements)
     return result.success ? null : (result.error.issues[0]?.message ?? '无法创建墙体')
   }
 

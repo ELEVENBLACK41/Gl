@@ -9,7 +9,8 @@ import type { ReactNode } from 'react'
 interface WallPreviewProps {
   first: PlanPoint
   vertices?: readonly PlanPoint[]
-  validatePolygonPoint?: typeof validateWallPolygonPoint
+  validatePolygonPoint?: (points: readonly PlanPoint[], point: PlanPoint) =>
+    ReturnType<typeof validateWallPolygonPoint> | { kind: 'split-close'; segments: readonly WallSegment[] }
   opposite: PlanPoint
   height: number
   view: '2d' | '3d'
@@ -92,7 +93,7 @@ function PolygonWallPreview({ first, vertices = [first], opposite, validatePolyg
   const points = candidate.kind === 'append' || candidate.kind === 'borrowed-close'
     ? [...vertices, opposite]
     : vertices
-  const segments = buildPolygonWallSegments(points, candidate.kind === 'close')
+  const segments = 'segments' in candidate ? candidate.segments : buildPolygonWallSegments(points, candidate.kind === 'close')
   const active = candidate.kind !== 'invalid' && segments.at(-1)
   return (
     <>
@@ -110,9 +111,9 @@ export const polygonTool = {
   label: 'Polygon',
   gridStep: 0.25,
   Preview: PolygonWallPreview,
-  /* 按 levelId 与 height 创建 points 对应的新墙，closed 为真时补上回首点的一边 */
-  createNodes(levelId: string, height: number, points: readonly PlanPoint[], closed = true) {
-    return buildPolygonWallSegments(points, closed).map(
+  /* 将最新校验给出的 segments 按 levelId 与 height 构造成独立墙节点 */
+  createNodes(levelId: string, height: number, segments: readonly WallSegment[]) {
+    return segments.map(
       /* 每条 segment 转成一个独立的正式墙节点 */
       (segment) => createWallNode({ ...segment, parentId: levelId, height }),
     )

@@ -76,6 +76,7 @@ export function createDrawToolCursor(step: number, polygon = false) {
   let endpoints: readonly DrawingEndpoint[] = []
   let midpoints: DrawingEndpoint[] = []
   let bodies: ReadonlyMap<string, DrawingBody> | undefined
+  let second: PlanPoint | undefined
   let first: PlanPoint | undefined
   let distance: PlanScreenDistance | undefined
 
@@ -126,6 +127,13 @@ export function createDrawToolCursor(step: number, polygon = false) {
           }
         }
       }
+      /* 用楼层交点投影到首边，两个视口均以屏幕距离决定是否吸附 */
+      if (!endpoint && !midpoint && !body && !closesAtFirst && first && second && rawPoint) {
+        const projected = projectToSegmentInterior(rawPoint, first, second)
+        if (projected && distance(projected).pixels <= 10) {
+          point = snapAlongSegment(projected, first, second, step)
+        }
+      }
       /* Ctrl 沿墙取整、回首点或网格落点也可能正好落在中点，标记以最终坐标为准 */
       if (point && !endpoint && !midpoint) {
         const finalPoint = point
@@ -159,11 +167,12 @@ export function createDrawToolCursor(step: number, polygon = false) {
     store.setState({ point, step, endpoint, midpoint, body, atFirst, error: null })
   }
 
-  /* targets 为最新正式端点，closePoint 只在 Polygon 有足够顶点时提供 */
+  /* targets 为最新正式端点，closePoint 与 secondPoint 定义可供闭合的草稿首边 */
   function setTargets(
     targets: readonly DrawingEndpoint[],
     closePoint?: PlanPoint,
     wallBodies?: ReadonlyMap<string, DrawingBody>,
+    secondPoint?: PlanPoint,
   ) {
     endpoints = targets
     if (bodies !== wallBodies) {
@@ -174,6 +183,7 @@ export function createDrawToolCursor(step: number, polygon = false) {
       }
       bodies = wallBodies
     }
+    second = secondPoint
     first = closePoint
     refresh(store.getState().step)
   }
@@ -239,8 +249,6 @@ export function DrawToolCursor(
   const { point, step, endpoint, midpoint, body, atFirst, error } = useStore(source.store)
   const target = endpoint ?? midpoint ?? body
   const isEndpoint = Boolean(endpoint || (atFirst && !midpoint))
-  const snapped = Boolean(target || atFirst)
-  const stemHeight = target?.height ?? defaultStemHeight
   let badge: PlanPoint = [0, -badgeLift]
   if (point && 'pixelsPerMeter' in props) {
     const [screenX, screenY] = projectDrawingPoint(point, props)
@@ -251,6 +259,9 @@ export function DrawToolCursor(
   const opposite = point ?? preview?.vertices?.at(-1) ?? preview?.first
   const validate = preview?.validatePolygonPoint
   const candidate = preview?.vertices && opposite && validate?.(preview.vertices, opposite)
+  const splitClose = candidate?.kind === 'split-close'
+  const snapped = Boolean(target || atFirst || splitClose)
+  const stemHeight = target?.height ?? (splitClose ? preview?.height : undefined) ?? defaultStemHeight
   const draft = preview && opposite && (
     /* 两侧使用相同的首角和实时吸附点，预览与光标共享楼层坐标 */
     <preview.Preview
@@ -305,13 +316,13 @@ export function DrawToolCursor(
     )
   }
   const [x, z] = point
-  const label = isEndpoint ? 'Endpoint' : midpoint ? 'Midpoint' : body ? 'On wall' : 'Grid'
+  const label = isEndpoint ? 'Endpoint' : midpoint ? 'Midpoint' : body || splitClose ? 'On wall' : 'Grid'
   const labelColor = isEndpoint ? props.endpointColor : 'var(--editor-alignment-label-bg)'
   const labelStyle = { backgroundColor: labelColor, color: isEndpoint ? 'var(--background)' : 'var(--editor-alignment-label-fg)' }
   const last = preview?.vertices?.at(-1)
   /* 光标停在刚确认的角点时保留命中标签，重复点击的错误由确认入口提供 */
   const hovered = last?.[0] === x && last?.[1] === z ? undefined : candidate
-  const detail = error ?? (hovered?.kind === 'invalid' ? hovered.reason : null)
+  const detail = error ?? (hovered?.kind === 'invalid' ? hovered.reason : splitClose ? '点击闭合' : null)
   const caption = detail ? `${label} · ${detail}` : label
   /* 以紧凑字号估算标签宽度，为边缘落点留出文字空间 */
   const tagWidth = label.length * 7 + (detail ? (detail.length + 2) * 10 : 0) + 8
@@ -355,7 +366,7 @@ export function DrawToolCursor(
               height={10}
               fill="var(--editor-snap-endpoint, var(--editor-site-selection))"
             />
-          ) : midpoint ? midpointTriangle : body ? (
+          ) : midpoint ? midpointTriangle : body || splitClose ? (
             <circle r={7} fill="currentColor" />
           ) : (
             <>
@@ -394,7 +405,7 @@ export function DrawToolCursor(
         <group position={[x, 0, z]}>
           <mesh
             visible={!isEndpoint && !midpoint}
-            renderOrder={body ? 11 : 0}
+            renderOrder={body || splitClose ? 11 : 0}
             position-y={0.012}
             rotation-x={-Math.PI / 2}
           >
@@ -402,8 +413,8 @@ export function DrawToolCursor(
             <meshBasicMaterial
               color={color}
               transparent
-              opacity={body ? 0.85 : 0.25}
-              depthTest={!body}
+              opacity={body || splitClose ? 0.85 : 0.25}
+              depthTest={!body && !splitClose}
               depthWrite={false}
             />
           </mesh>

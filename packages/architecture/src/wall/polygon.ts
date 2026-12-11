@@ -1,5 +1,5 @@
 /** 校验多边形墙路径的追加和闭合，并从点列派生墙段 */
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { WallSegment } from './geometry.js'
@@ -131,4 +131,28 @@ export function buildPolygonWallSegments(
     if (!samePoint(start, end)) segments.push({ start, end })
   }
   return segments
+}
+
+/* points 是逐点校验过的开放草稿，point 是最终落点；合法闭合时按绘制方向给出全部墙段 */
+export function planWallPolygonClosure(points: readonly FloorPlanPoint[], point: FloorPlanPoint) {
+  const [first, second] = points
+  const last = points.at(-1)
+  const splitsFirst = points.length >= 3 && first && second && last &&
+    !samePoint(first, point) && !samePoint(second, point) &&
+    turnSign(first, second, point) === 0 && between(first, second, point)
+
+  /* 末段沿首边进入 P 时必与 AP 或 PB 重叠 */
+  if (splitsFirst && turnSign(first, second, last) === 0) {
+    return { kind: 'invalid' as const, reason: '墙段与首边重叠' }
+  }
+  const ring = splitsFirst ? [point, ...points.slice(1)] : points
+  const result = validateWallPolygonPoint(ring, point)
+  if (result.kind === 'invalid') return result
+  if (result.kind !== 'close') return { kind: 'append' as const }
+
+  const segments = buildPolygonWallSegments(ring, true)
+  if (splitsFirst) {
+    return { kind: 'split-close' as const, segments: [{ start: first, end: point }, ...segments] }
+  }
+  return { kind: 'close' as const, segments }
 }

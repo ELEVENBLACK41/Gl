@@ -1,5 +1,5 @@
 /** 管理场景文档的校验、不可变快照与原子发布 */
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 
 import { freeze, type Immutable } from "immer";
 import { z } from "zod";
@@ -51,14 +51,15 @@ export function createSceneStore(
     return snapshot;
   }
 
-  /* 将 additions 整批加入候选文档，允许子节点先于同批父节点传入，完整校验通过后只发布一次 */
-  function addNodes(
+  /* additions 新增节点，replacements 替换已有节点内容，两者在同一候选文档内校验和发布 */
+  function applyNodeChanges(
     additions: readonly SceneDocument["nodes"][string][],
+    replacements: readonly SceneDocument["nodes"][string][],
   ):
     | { success: true; data: SceneSnapshot }
     | { success: false; error: z.ZodError } {
     const document = store.getState();
-    if (additions.length === 0) return { success: true, data: document };
+    if (additions.length === 0 && replacements.length === 0) return { success: true, data: document };
 
     /* 无原型索引使特殊 ID 也按普通键写入，同一索引同时检查存量与批内重复 */
     const nodes: SceneDocument["nodes"] = Object.assign(
@@ -66,6 +67,15 @@ export function createSceneStore(
       document.nodes,
     );
     const rootNodeIds = [...document.rootNodeIds];
+    const replacedIds = new Set<string>();
+    for (const node of replacements) {
+      const original = Object.hasOwn(nodes, node.id) ? nodes[node.id] : undefined;
+      if (!original || replacedIds.has(node.id) || original.type !== node.type || original.parentId !== node.parentId) {
+        return rejectNodeAddition(node.id, "invalid_replacement", "替换节点须唯一且保留原类型和父节点");
+      }
+      replacedIds.add(node.id);
+      nodes[node.id] = node;
+    }
     for (const node of additions) {
       if (Object.hasOwn(nodes, node.id)) {
         return rejectNodeAddition(
@@ -98,7 +108,13 @@ export function createSceneStore(
     return { success: true, data: publish(result.data) };
   }
 
+  /* additions 沿用原有批量新增接口，与混合变更共用一次完整校验 */
+  function addNodes(additions: readonly SceneDocument["nodes"][string][]) {
+    return applyNodeChanges(additions, []);
+  }
+
   return {
+    applyNodeChanges,
     getState: store.getState,
     getInitialState: store.getInitialState,
     subscribe: store.subscribe,

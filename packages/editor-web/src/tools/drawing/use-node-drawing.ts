@@ -3,6 +3,7 @@
 
 import type { PlanPoint } from '@gl/viewer-web'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import type { DrawingSegment } from './drawing-measurements'
 import type { PlanToolInput } from '../plan-tool'
 import { createDrawToolCursor, type DrawingEndpoint, type DrawingBody } from './draw-tool-cursor'
 
@@ -16,7 +17,7 @@ export interface DrawingTool {
 export type PolygonPointValidator = (
   points: readonly PlanPoint[],
   point: PlanPoint,
-) => { kind: 'append' | 'close' | 'borrowed-close' } | { kind: 'invalid'; reason: string }
+) => { kind: 'append' | 'close' | 'borrowed-close' } | { kind: 'split-close'; segments: readonly DrawingSegment[] } | { kind: 'invalid'; reason: string }
 
 /* 宿主按 tool 和 levelId 提交起点 first 与最终吸附点 opposite，失败时返回提示 */
 export type TwoPointCommit<DrawTool> = (
@@ -56,9 +57,9 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
     () => {
       const enabled = drawTool?.shape === 'line' || drawTool?.shape === 'polygon'
       cursor?.setTargets(enabled ? wallEndpoints : emptyEndpoints,
-        drawTool?.shape === 'polygon' && vertices.length >= 3 ? firstCorner ?? undefined : undefined, enabled ? wallBodies : undefined)
+        drawTool?.shape === 'polygon' && vertices.length >= 3 ? firstCorner ?? undefined : undefined, enabled ? wallBodies : undefined, vertices[1])
     },
-    [cursor, drawTool, wallEndpoints, wallBodies, firstCorner, vertices.length],
+    [cursor, drawTool, wallEndpoints, wallBodies, firstCorner, vertices],
   )
   useEffect(
     /* 仅当前绘制工具接收自己的网格快捷键 */

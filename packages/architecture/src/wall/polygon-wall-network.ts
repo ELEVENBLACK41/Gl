@@ -1,18 +1,10 @@
-/** 用同层已有墙端点连通路径判断 Polygon 是否可以围合 */
+/** 规划 Polygon 与同层正式墙的接入、分段及闭合 */
 /* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 
-import type { FloorPlanPoint } from '@gl/core'
+import { projectToSegmentInterior, type FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
-import { buildPolygonWallSegments, crossesWallPolygonDraft, type PolygonPointResult, validateWallPolygonPoint } from './polygon.js'
-import { WallNodeSchema } from './schema.js'
-
-/* 指针移动时最多回退这些分支，防止复杂墙网阻塞预览 */
-const maxBacktracks = 256
-
-/* 将占用同一楼层的 point 转成精确端点键 */
-function endpointKey(point: FloorPlanPoint) {
-  return JSON.stringify(point)
-}
+import { buildPolygonWallSegments, planWallPolygonClosure } from './polygon.js'
+import { type WallNode, WallNodeSchema } from './schema.js'
 
 /* 从活动楼层已提交的墙体读取两端，保留原始坐标与所属墙 ID */
 export function collectWallEndpoints(nodes: Iterable<Readonly<BaseNode>>, levelId: string | null) {
@@ -32,90 +24,79 @@ export function collectWallSnapTargets(nodes: Iterable<Readonly<BaseNode>>, leve
   return { endpoints, bodies }
 }
 
-/* nodes 可以包含整份场景，只索引 levelId 所属墙体 */
+/* point 已由绘制工具吸附，用投影容差消除斜墙中心线的浮点误差 */
+function wallStation(wall: WallNode, point: FloorPlanPoint) {
+  const [x, z] = point
+  if (x === wall.start[0] && z === wall.start[1]) return 0
+  const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1])
+  if (x === wall.end[0] && z === wall.end[1]) return length
+  const projected = projectToSegmentInterior(point, wall.start, wall.end)
+  if (!projected || Math.hypot(x - projected[0], z - projected[1]) > 1e-8) return null
+  return Math.hypot(x - wall.start[0], z - wall.start[1])
+}
+
+/* segment 与 wall 共线时按原墙方向比较投影区间，只有正长度的交集会产生重墙 */
+function overlapsWall(wall: WallNode, segment: { start: FloorPlanPoint; end: FloorPlanPoint }) {
+  const dx = wall.end[0] - wall.start[0]
+  const dz = wall.end[1] - wall.start[1]
+  const length = Math.hypot(dx, dz)
+  const ux = dx / length
+  const uz = dz / length
+  const ax = segment.start[0] - wall.start[0]
+  const az = segment.start[1] - wall.start[1]
+  const bx = segment.end[0] - wall.start[0]
+  const bz = segment.end[1] - wall.start[1]
+  if (Math.abs(ax * uz - az * ux) > 1e-8 || Math.abs(bx * uz - bz * ux) > 1e-8) return false
+  const a = ax * ux + az * uz
+  const b = bx * ux + bz * uz
+  return Math.min(length, Math.max(a, b)) - Math.max(0, Math.min(a, b)) > 1e-8
+}
+
+/* nodes 提供正式墙快照；预览和提交都按 levelId 内原墙的存储方向计划分段 */
 export function createWallPolygonValidator(nodes: Iterable<Readonly<BaseNode>>, levelId: string | null) {
-  const neighbors = new Map<string, Map<string, FloorPlanPoint>>()
-
-  /* 从 a 指向 b 建立端点邻接，重复墙段只保留一个连通关系 */
-  function connect(a: FloorPlanPoint, b: FloorPlanPoint) {
-    const key = endpointKey(a)
-    const adjacent = neighbors.get(key) ?? new Map<string, FloorPlanPoint>()
-    adjacent.set(endpointKey(b), b)
-    neighbors.set(key, adjacent)
-  }
-
+  const walls: WallNode[] = []
   for (const node of nodes) {
-    if (node.parentId !== levelId || node.type !== WallNodeSchema.shape.type.value) continue
-    const { start, end } = WallNodeSchema.parse(node)
-    connect(start, end)
-    connect(end, start)
+    if (node.parentId === levelId && node.type === WallNodeSchema.shape.type.value) {
+      walls.push(WallNodeSchema.parse(node))
+    }
   }
 
-  /* points 是通过校验的开放草稿，point 为候选终点 */
-  return function validatePoint(points: readonly FloorPlanPoint[], point: FloorPlanPoint): PolygonPointResult {
-    const result = validateWallPolygonPoint(points, point)
+  /* points 是已接受的角点，point 是本次候选落点，规划期间不创建节点或写入场景 */
+  return function validatePoint(points: readonly FloorPlanPoint[], point: FloorPlanPoint) {
+    const result = planWallPolygonClosure(points, point)
     const first = points[0]
     const last = points.at(-1)
-    if (result.kind === 'invalid' || !first || !last) return result
-    const target = endpointKey(first)
-    const tail = endpointKey(point)
-    if (neighbors.get(endpointKey(last))?.has(tail)) {
-      return { kind: 'invalid', reason: '该墙段已经存在' }
-    }
-    if (result.kind !== 'append') return result
-    if (!neighbors.has(target) || !neighbors.has(tail)) return result
+    if (result.kind === 'invalid') return result
+    if (!first || !last) return { kind: 'append' as const }
 
-    const taken = new Set(points.map(endpointKey))
-    taken.delete(target)
+    const segments = result.segments ?? [{ start: last, end: point }]
+    const splits = []
+    let joins = false
+    for (const wall of walls) {
+      const endStation = wallStation(wall, point)
+      if (endStation !== null) joins = true
+      /* 草稿与旧墙部分或全部重叠都会产生双层墙，独立的 T 接仍可通过 */
+      if (segments.some(
+        /* segment 是待创建的新墙，包括草稿首边拆出的两个部分 */
+        (segment) => overlapsWall(wall, segment),
+      )) return { kind: 'invalid' as const, reason: '墙段与已有墙重叠' }
 
-    const route = [...points, point]
-    const draft = buildPolygonWallSegments(route)
-    const available = new Map<string, Map<string, FloorPlanPoint>>()
-    const distances = new Map([[target, 0]])
-    const pending = [{ key: target, point: first }]
-    /* 剔除与草稿相交的墙，从首点记录可达性和最少墙段数 */
-    for (const current of pending) {
-      const edges = new Map<string, FloorPlanPoint>()
-      available.set(current.key, edges)
-      for (const [key, next] of neighbors.get(current.key) ?? []) {
-        if (taken.has(key) || crossesWallPolygonDraft(current.point, next, draft)) continue
-        edges.set(key, next)
-        if (distances.has(key)) continue
-        distances.set(key, distances.get(current.key)! + 1)
-        pending.push({ key, point: next })
+      const cuts = new Map<number, FloorPlanPoint>()
+      for (const contact of [first, point]) {
+        const station = contact === point ? endStation : wallStation(wall, contact)
+        if (station !== null && station > 0 &&
+          (contact[0] !== wall.end[0] || contact[1] !== wall.end[1])) cuts.set(station, contact)
+      }
+      if (cuts.size) {
+        const ordered = [...cuts].sort(/* 按原墙起点到接点的距离排序 */ ([a], [b]) => a - b)
+        splits.push({ wall, segments: buildPolygonWallSegments([
+          wall.start, ...ordered.map(/* 每个接点沿用草稿的精确坐标 */ ([, cut]) => cut), wall.end,
+        ]) })
       }
     }
-    if (!distances.has(tail)) return result
-
-    /* 从 key 优先追踪距离首点最近的路线，仍允许绕过有自交的已有墙链 */
-    function getEdges(key: string) {
-      return [...available.get(key)!.entries()].sort(
-        /* 先尝试 a、b 中距首点边数更短的分支 */
-        ([a], [b]) => distances.get(a)! - distances.get(b)!,
-      ).values()
-    }
-    const visited = new Set([...taken, tail])
-    const path = [{ key: tail, edges: getEdges(tail) }]
-    let backtracks = 0
-    while (path.length) {
-      const current = path.at(-1)!
-      const entry = current.edges.next()
-      if (entry.done) {
-        if (++backtracks > maxBacktracks) return result
-        path.pop()
-        route.pop()
-        visited.delete(current.key)
-        continue
-      }
-      const [key, next] = entry.value
-      if (visited.has(key)) continue
-      const step = validateWallPolygonPoint(route, next)
-      if (step.kind === 'close') return { kind: 'borrowed-close' }
-      if (step.kind !== 'append') continue
-      route.push(next)
-      visited.add(key)
-      path.push({ key, edges: getEdges(key) })
-    }
+    if (result.kind !== 'append') return { ...result, splits }
+    /* 与正式墙接上即可结束本条草稿，是否构成房间取决于新旧墙的实际连通关系 */
+    if (joins) return { kind: 'borrowed-close' as const, segments: buildPolygonWallSegments([...points, point]), splits }
     return result
   }
 }
