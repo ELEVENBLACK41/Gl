@@ -1,5 +1,5 @@
 /** 组装 Web 宿主的绘制工具、卡片外观和预览组件 */
-/* 最后修改时间：2026-12-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 
 import { buildPolygonWallSegments, buildRectangleWallSegments, createWallNode, validateWallPolygonPoint, type WallSegment } from '@gl/architecture'
 import { WallPreview } from '@gl/architecture/render'
@@ -15,6 +15,7 @@ interface WallPreviewProps {
   view: '2d' | '3d'
   color: string
   renderMeasurements?: (segment: WallSegment, adjacent?: WallSegment) => ReactNode
+  renderGuides?: (start: PlanPoint, end?: PlanPoint) => ReactNode
 }
 
 /* first 与 opposite 来自取点会话，其余显示参数交给共享墙段预览 */
@@ -54,10 +55,11 @@ export const rectangleTool = {
 } as const
 
 /* first 和 opposite 分别为单墙起点与实时吸附终点，display 沿用楼层高度和视口配色 */
-function SingleWallPreview({ first, opposite, renderMeasurements, ...display }: WallPreviewProps) {
+function SingleWallPreview({ first, opposite, renderMeasurements, renderGuides, ...display }: WallPreviewProps) {
   const segment = { start: first, end: opposite }
   return (
     <>
+      {renderGuides?.(first, opposite)}
       {/* 单段与矩形共用墙体预览 */}
       <WallPreview segments={[segment]} {...display} />
       {renderMeasurements?.(segment)}
@@ -85,7 +87,7 @@ export const wallTool = {
 } as const
 
 /* vertices 为固定点列，opposite 为候选终点，合法时才显示正在追加或闭合的边 */
-function PolygonWallPreview({ first, vertices = [first], opposite, validatePolygonPoint = validateWallPolygonPoint, renderMeasurements, ...display }: WallPreviewProps) {
+function PolygonWallPreview({ first, vertices = [first], opposite, validatePolygonPoint = validateWallPolygonPoint, renderMeasurements, renderGuides, ...display }: WallPreviewProps) {
   const candidate = validatePolygonPoint(vertices, opposite)
   const points = candidate.kind === 'append' || candidate.kind === 'borrowed-close'
     ? [...vertices, opposite]
@@ -94,6 +96,7 @@ function PolygonWallPreview({ first, vertices = [first], opposite, validatePolyg
   const active = candidate.kind !== 'invalid' && segments.at(-1)
   return (
     <>
+      {renderGuides?.(vertices.at(-1) ?? first, active ? active.end : undefined)}
       {/* 固定边和合法候选边共用墙段预览 */}
       <WallPreview segments={segments} {...display} />
       {active && renderMeasurements?.(active)}

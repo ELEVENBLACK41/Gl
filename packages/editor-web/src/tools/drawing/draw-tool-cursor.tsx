@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 /**
  * 此文件为 DrawToolCursor 组件及其状态管理的实现，提供绘制工具的光标显示和网格吸附功能。
  */
@@ -11,6 +11,7 @@ import { createStore } from 'zustand/vanilla'
 
 import { getNextGridStep, listenForSnappingShortcuts } from '../snapping/snapping-shortcuts'
 import { DrawingMeasurements, type DrawingSegment, projectDrawingPoint } from './drawing-measurements'
+import { DrawingGuides } from './drawing-guides'
 
 const stemHeight = 2.5
 const badgeLift = 36
@@ -71,6 +72,7 @@ export function DrawToolCursor(
         view: '2d' | '3d'
         color: string
         renderMeasurements?: (segment: DrawingSegment, adjacent?: DrawingSegment) => ReactNode
+        renderGuides?: (start: PlanPoint, end?: PlanPoint) => ReactNode
       }>
     }
   } & (
@@ -87,7 +89,7 @@ export function DrawToolCursor(
     const badgeX = Math.max(18, Math.min(props.width - 18, screenX)) - screenX
     badge = [badgeX, screenY < 54 ? badgeLift : -badgeLift]
   }
-  const opposite = point ?? preview?.vertices?.at(-1)
+  const opposite = point ?? preview?.vertices?.at(-1) ?? preview?.first
   const draft = preview && opposite && (
     /* 两侧使用相同的首角和实时吸附点，预览与光标共享楼层坐标 */
     <preview.Preview
@@ -98,6 +100,14 @@ export function DrawToolCursor(
       opposite={opposite}
       view={'pixelsPerMeter' in props ? '2d' : '3d'}
       color={color}
+      renderGuides={
+        /* start 为当前活动段起点，end 由画法校验；移出工作面后只保留起点轴 */
+        (start, end) => (
+          /* 同一楼层坐标下的绘制辅助线 */
+          <DrawingGuides start={start} end={point ? end : undefined}
+            view={'pixelsPerMeter' in props ? '2d' : '3d'} color={color} />
+        )
+      }
       renderMeasurements={
         /* 预览提供有效活动段和可选邻边，移出工作面时只保留固定墙段 */
         (segment, adjacent) => point && (
