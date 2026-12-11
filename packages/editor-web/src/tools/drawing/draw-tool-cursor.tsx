@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-10；Edit By 性感蟑螂-Sliye */
 /**
  * 此文件为 DrawToolCursor 组件及其状态管理的实现，提供绘制工具的光标显示和网格吸附功能。
  */
@@ -10,8 +10,10 @@ import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 
 import { getNextGridStep, listenForSnappingShortcuts } from '../snapping/snapping-shortcuts'
+import { DrawingMeasurements, type DrawingSegment, projectDrawingPoint } from './drawing-measurements'
 
 const stemHeight = 2.5
+const badgeLift = 36
 
 /* 用工具的 step 同步吸附和网格，连续移动只通知光标与活动预览 */
 export function createDrawToolCursor(step: number) {
@@ -68,6 +70,7 @@ export function DrawToolCursor(
         opposite: PlanPoint
         view: '2d' | '3d'
         color: string
+        renderMeasurements?: (segment: DrawingSegment, adjacent?: DrawingSegment) => ReactNode
       }>
     }
   } & (
@@ -77,6 +80,13 @@ export function DrawToolCursor(
 ) {
   const { source, icon, color, preview } = props
   const { point, step } = useStore(source.store)
+  let badge: PlanPoint = [0, -badgeLift]
+  if (point && 'pixelsPerMeter' in props) {
+    const [screenX, screenY] = projectDrawingPoint(point, props)
+    /* 靠近边缘时把徽标留在画布内，落点始终使用原吸附坐标 */
+    const badgeX = Math.max(18, Math.min(props.width - 18, screenX)) - screenX
+    badge = [badgeX, screenY < 54 ? badgeLift : -badgeLift]
+  }
   const opposite = point ?? preview?.vertices?.at(-1)
   const draft = preview && opposite && (
     /* 两侧使用相同的首角和实时吸附点，预览与光标共享楼层坐标 */
@@ -88,6 +98,22 @@ export function DrawToolCursor(
       opposite={opposite}
       view={'pixelsPerMeter' in props ? '2d' : '3d'}
       color={color}
+      renderMeasurements={
+        /* 预览提供有效活动段和可选邻边，移出工作面时只保留固定墙段 */
+        (segment, adjacent) => point && (
+          /* 两侧从同一组楼层中心线派生尺寸 */
+          <DrawingMeasurements
+            segment={segment}
+            adjacent={adjacent}
+            view={props}
+            wallHeight={preview.height}
+            vertices={preview.vertices}
+            cursor={point}
+            badge={badge}
+            stemHeight={stemHeight}
+          />
+        )
+      }
     />
   )
   if (!point) {
@@ -100,14 +126,7 @@ export function DrawToolCursor(
   }
   const [x, z] = point
   if ('pixelsPerMeter' in props) {
-    const { center, heading, pixelsPerMeter, width, height } = props
-    const dx = (x - center[0]) * pixelsPerMeter
-    const dz = (z - center[1]) * pixelsPerMeter
-    const screenX = width / 2 + dx * Math.cos(heading) - dz * Math.sin(heading)
-    const screenY = height / 2 + dx * Math.sin(heading) + dz * Math.cos(heading)
-    /* 靠近边缘时把徽标留在画布内，落点始终使用原吸附坐标 */
-    const badgeX = Math.max(18, Math.min(width - 18, screenX)) - screenX
-    const badgeY = screenY < 54 ? 36 : -36
+    const [badgeX, badgeY] = badge
     return (
       <>
         {draft}

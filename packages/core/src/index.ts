@@ -1,5 +1,5 @@
 /** 公开文档、节点注册、摆放查询与网格吸附能力 */
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-10；Edit By 性感蟑螂-Sliye */
 
 export {
   checkFloorPlacement,
@@ -7,6 +7,7 @@ export {
 } from "./placement/check-floor-placement.js";
 export type { FloorAlignmentGuide, FloorAlignmentMode } from "./spatial/alignment/floor-alignment.js";
 export { snapPointToGrid } from "./spatial/snapping/grid-snapping.js";
+export { measurePlanSegment } from "./spatial/measurement/plan-segment.js";
 export { NodeRegistry } from "./registry/registry.js";
 export type {
   FloorPlacementVolume,
