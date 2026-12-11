@@ -48,7 +48,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
   const [inputRevision, setInputRevision] = useState(0)
   const cursor = useMemo(
     /* 每次激活工具使用独立的悬停预览 */
-    () => drawTool && createDrawToolCursor(drawTool.gridStep),
+    () => drawTool && createDrawToolCursor(drawTool.gridStep, drawTool.shape === 'polygon'),
     [drawTool],
   )
   useLayoutEffect(
@@ -126,13 +126,13 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
     if (!activeLevelId || !validatePolygonPoint) return
     const result = validatePolygonPoint(vertices, point)
     if (result.kind === 'invalid') {
-      setFeedback(result.reason)
+      cursor?.store.setState({ error: result.reason })
     } else if (result.kind === 'append') {
       setVertices([...vertices, point])
-      setFeedback(null)
+      cursor?.store.setState({ error: null })
     } else if (onCommitPolygon) {
       const error = onCommitPolygon(activeLevelId, vertices, point)
-      if (error) setFeedback(error)
+      if (error) cursor?.store.setState({ error })
       else clearCorners()
     }
   }
@@ -174,8 +174,5 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
         }
       : null
 
-  const drawingFeedback = feedback ?? (
-    drawTool?.shape === 'polygon' && vertices.length >= 2 ? '点回首点，或接到已有墙端点围合' : null
-  )
-  return { drawTool, cursor, firstCorner, vertices, feedback: drawingFeedback, input, startDrawing, cancelDrawing }
+  return { drawTool, cursor, firstCorner, vertices, feedback, input, startDrawing, cancelDrawing }
 }

@@ -55,17 +55,19 @@ function nearestSnapPoint(candidates: readonly DrawingEndpoint[], distance: Plan
 /* 三角形以标记中心为固定像素坐标系原点，两个视口共用相同的中点三角形 */
 const midpointTriangle = <path d="M0 -7 L7 5 L-7 5 Z" fill="currentColor" />
 
-/* 用工具的 step 同步吸附和网格，连续移动只通知光标与活动预览 */
-export function createDrawToolCursor(step: number) {
+/* step 指定网格步长，polygon 控制多边形在落点旁的文字反馈 */
+export function createDrawToolCursor(step: number, polygon = false) {
   const store = createStore<{
     point: PlanPoint | null
+    error: string | null
+    atFirst: boolean
     step: number
     endpoint: DrawingEndpoint | null
     midpoint: DrawingEndpoint | null
     body: DrawingBody | null
   }>(
     /* 激活时使用工具默认步长 */
-    () => ({ point: null, step, endpoint: null, midpoint: null, body: null }),
+    () => ({ point: null, error: null, atFirst: false, step, endpoint: null, midpoint: null, body: null }),
   )
   let rawPoint: PlanPoint | null = null
 
@@ -142,7 +144,10 @@ export function createDrawToolCursor(step: number) {
         }
       }
     }
+    /* 网格与磁吸都可能命中首点，按最终落点统一标记 */
+    const atFirst = Boolean(first && point && first[0] === point[0] && first[1] === point[1])
     if (
+      previous.atFirst === atFirst &&
       previous.step === step &&
       previous.endpoint === endpoint &&
       previous.midpoint === midpoint &&
@@ -151,7 +156,7 @@ export function createDrawToolCursor(step: number) {
       previous.point?.[1] === point?.[1]
     )
       return
-    store.setState({ point, step, endpoint, midpoint, body })
+    store.setState({ point, step, endpoint, midpoint, body, atFirst, error: null })
   }
 
   /* targets 为最新正式端点，closePoint 只在 Polygon 有足够顶点时提供 */
@@ -198,7 +203,7 @@ export function createDrawToolCursor(step: number) {
     )
   }
 
-  return { store, onMove, listenForGridStep, setTargets }
+  return { polygon, store, onMove, listenForGridStep, setTargets }
 }
 
 /* source 提供吸附点，reference 定位工作面，preview 提供首角、可选固定点列和预览组件 */
@@ -231,9 +236,11 @@ export function DrawToolCursor(
   ),
 ) {
   const { source, icon, color, preview } = props
-  const { point, step, endpoint, midpoint, body } = useStore(source.store)
-  const snapped = endpoint ?? midpoint ?? body
-  const stemHeight = snapped?.height ?? defaultStemHeight
+  const { point, step, endpoint, midpoint, body, atFirst, error } = useStore(source.store)
+  const target = endpoint ?? midpoint ?? body
+  const isEndpoint = Boolean(endpoint || (atFirst && !midpoint))
+  const snapped = Boolean(target || atFirst)
+  const stemHeight = target?.height ?? defaultStemHeight
   let badge: PlanPoint = [0, -badgeLift]
   if (point && 'pixelsPerMeter' in props) {
     const [screenX, screenY] = projectDrawingPoint(point, props)
@@ -242,12 +249,17 @@ export function DrawToolCursor(
     badge = [badgeX, screenY < 54 ? badgeLift : -badgeLift]
   }
   const opposite = point ?? preview?.vertices?.at(-1) ?? preview?.first
+  const validate = preview?.validatePolygonPoint
+  const candidate = preview?.vertices && opposite && validate?.(preview.vertices, opposite)
   const draft = preview && opposite && (
     /* 两侧使用相同的首角和实时吸附点，预览与光标共享楼层坐标 */
     <preview.Preview
       first={preview.first}
       vertices={preview.vertices}
-      validatePolygonPoint={preview.validatePolygonPoint}
+      validatePolygonPoint={candidate && validate
+        /* 当前草稿的预览与标签复用一次判定，其他输入仍交给领域规则 */
+        ? (vertices, end) => vertices === preview.vertices && end === opposite ? candidate : validate(vertices, end)
+        : validate}
       height={preview.height}
       opposite={opposite}
       view={'pixelsPerMeter' in props ? '2d' : '3d'}
@@ -293,8 +305,39 @@ export function DrawToolCursor(
     )
   }
   const [x, z] = point
+  const label = isEndpoint ? 'Endpoint' : midpoint ? 'Midpoint' : body ? 'On wall' : 'Grid'
+  const labelColor = isEndpoint ? props.endpointColor : 'var(--editor-alignment-label-bg)'
+  const labelStyle = { backgroundColor: labelColor, color: isEndpoint ? 'var(--background)' : 'var(--editor-alignment-label-fg)' }
+  const last = preview?.vertices?.at(-1)
+  /* 光标停在刚确认的角点时保留命中标签，重复点击的错误由确认入口提供 */
+  const hovered = last?.[0] === x && last?.[1] === z ? undefined : candidate
+  const detail = error ?? (hovered?.kind === 'invalid' ? hovered.reason : null)
+  const caption = detail ? `${label} · ${detail}` : label
+  /* 以紧凑字号估算标签宽度，为边缘落点留出文字空间 */
+  const tagWidth = label.length * 7 + (detail ? (detail.length + 2) * 10 : 0) + 8
+  /* sx 为落点屏幕横坐标，width 限定标签在当前视口内可用的空间 */
+  function labelOffset(sx: number, width: number) {
+    if (sx + tagWidth + 8 <= width || sx > width) return 8
+    return Math.max(-sx, -tagWidth - 8)
+  }
+  const tag = source.polygon && (
+    <span className="pointer-events-none inline-block whitespace-nowrap rounded-sm px-1 py-0.5 text-[10px] leading-none font-bold" style={labelStyle}>
+      {caption}
+    </span>
+  )
   if ('pixelsPerMeter' in props) {
     const [badgeX, badgeY] = badge
+    const [sx, sy] = projectDrawingPoint(point, props)
+    const nearEdge = Math.min(sx, sy, props.width - sx, props.height - sy) < tagWidth + 12
+    /* 把文字角度收在可读的半圈内，沿远离徽标的方向展开 */
+    const angle = nearEdge ? 0 : Math.atan2(Math.sin(2 * props.heading), Math.cos(2 * props.heading)) / 2
+    const below = badgeY < 0
+    const extendsLeft = Math.sin(angle) * (below ? 1 : -1) < 0
+    const tagX = nearEdge ? labelOffset(sx, props.width) : extendsLeft ? -tagWidth : 0
+    const tagY = below ? 0 : -18
+    const anchorY = nearEdge
+      ? Math.max(-sy - tagY, Math.min(props.height - sy - tagY - 18, below ? 10 : -10))
+      : below ? 10 : -10
     return (
       <>
         {draft}
@@ -304,7 +347,7 @@ export function DrawToolCursor(
           color={color}
           transform={`translate(${x} ${z}) rotate(${(-props.heading * 180) / Math.PI}) scale(${1 / props.pixelsPerMeter})`}
         >
-          {endpoint ? (
+          {isEndpoint ? (
             <rect
               x={-5}
               y={-5}
@@ -319,6 +362,12 @@ export function DrawToolCursor(
               <circle r="6" fill="currentColor" opacity=".25" />
               <circle r="3" fill="currentColor" />
             </>
+          )}
+          {tag && (
+            /* 标签保持屏幕字号，沿平面坐标轴随视图转向 */
+            <g transform={`translate(${nearEdge ? 0 : 8} ${anchorY}) rotate(${angle * 180 / Math.PI})`}>
+              <foreignObject x={tagX} y={tagY} width={1} height={1} overflow="visible" className="leading-none">{tag}</foreignObject>
+            </g>
           )}
           <path d={`M0 0 L${badgeX} ${badgeY}`} stroke="currentColor" />
           <rect
@@ -344,7 +393,7 @@ export function DrawToolCursor(
         <PlacementGrid position={[x, 0, z]} step={step} color={gridColor} />
         <group position={[x, 0, z]}>
           <mesh
-            visible={!endpoint && !midpoint}
+            visible={!isEndpoint && !midpoint}
             renderOrder={body ? 11 : 0}
             position-y={0.012}
             rotation-x={-Math.PI / 2}
@@ -374,7 +423,20 @@ export function DrawToolCursor(
           </mesh>
         </group>
       </group>
-      {endpoint && (
+      {tag && (
+        /* 屏幕浮层锚定工作面实际落点 */
+        <PlanOverlay point={point} reference={reference} lift={0} screenPosition={
+          /* project 投影墙脚，靠近 size 边缘时把浮层移向视口内侧 */
+          (project, size) => {
+            const [sx, sy] = project(point)
+            return [sx + labelOffset(sx, size.width),
+              sy + (sy + 26 > size.height ? -24 : 8)]
+          }
+        }>
+          <span className="pointer-events-none absolute top-0 left-0 leading-none">{tag}</span>
+        </PlanOverlay>
+      )}
+      {isEndpoint && (
         /* 方形浮层锚定真实端点，两侧方形都保持 10 像素 */
         <PlanOverlay point={point} reference={reference} lift={0}>
           <span
