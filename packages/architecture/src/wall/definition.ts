@@ -3,7 +3,7 @@
  *  类似于组件 组件是共用得只不过参数是不同得
  *  
  */
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import type { NodeDefinition } from '@gl/core'
 import { LevelNodeSchema, validateParentType } from '@gl/nodes'
@@ -23,8 +23,9 @@ export const wallDefinition = {
   type: WallNodeSchema.shape.type.value, // type: 'architecture:wall' .shape取得内部各个字段得定义，再取type 继续范文value得到字符串architecture:wall
   schema: WallNodeSchema,
   floorplan: buildWallPlanGeometry,
-  /* 从直墙 node 的中心线派生楼层局部占用体，底面位于楼层零高度 */
-  getFloorPlacementVolume(node) {
+  /* node 提供高度和楼层，接角墙沿正式 footprint 拉伸，独立直墙保留长方体快速路径 */
+  getFloorPlacementVolume(node, footprint) {
+    if (footprint) return { levelId: node.parentId, footprint, minY: 0, maxY: node.height }
     const geometry = getWallGeometry(node)
     if (!geometry) return null
 

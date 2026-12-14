@@ -1,26 +1,18 @@
 /** 定义节点注册、平面几何和楼层摆放的公共数据契约 */
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import type { z } from "zod";
 import type { BaseNode, SceneDocument } from "../schema/index.js";
-import type { FloorBox } from "../spatial/collision/aabb.js";
+import type { FloorBox, FloorPrism } from "../spatial/collision/aabb.js";
+import type { FloorPlanPolygon } from "../spatial/collision/polygon.js";
+export type { FloorPlanPoint, FloorPlanPolygon, FloorPlanRing } from "../spatial/collision/polygon.js";
 
-/* 楼层局部坐标中的长方体占用范围，米制，绕 Y 轴旋转 */
-export interface FloorPlacementVolume extends FloorBox {
+/* 楼层局部米制占用体。规则长方体提供底面中心、尺寸和朝向，异形构件提供最终轮廓和高度区间 */
+export type FloorPlacementVolume = (FloorBox | FloorPrism) & {
   readonly levelId: string;
-  /* 当长方体本身就是实际形状的近似时标记 */
+  /* 占用体只近似表达实际形状时标记 */
   readonly approximate?: boolean;
-}
-
-/* 楼层局部 XZ 米制顶点，轮廓以点序闭合，首点只记录一次 */
-export type FloorPlanPoint = readonly [x: number, z: number];
-export type FloorPlanRing = readonly FloorPlanPoint[];
-
-/* outer 与每个 holes 环各有至少三个顶点，内孔归属于当前外环 */
-export interface FloorPlanPolygon {
-  readonly outer: FloorPlanRing;
-  readonly holes?: readonly FloorPlanRing[];
-}
+};
 
 /* 由 node 派生零个或多个平面多边形，供俯视、测量和出图复用 */
 export type FloorPlanGeometryBuilder = (
@@ -37,8 +29,8 @@ export interface NodeDefinition<N extends BaseNode = BaseNode> {
   readonly movable?: "floor";
   /* structural 在楼层摆放和平移时默认使用网格吸附 吸附策略*/
   readonly snapProfile?: "structural";
-  /* 从已解析的 node 提供占用体，position 为底面中心，返回 null 表示不参与落地查询 空间占用体 */
-  getFloorPlacementVolume?(node: Readonly<N>): FloorPlacementVolume | null;
+  /* node 为已解析的构件，footprint 为宿主按邻接关系派生的正式占地，返回 null 表示不参与查询 */
+  getFloorPlacementVolume?(node: Readonly<N>, footprint?: FloorPlanPolygon): FloorPlacementVolume | null;
   /* 校验已解析的 node 与 document 的领域关系，通过 context 返回文档路径上的错误 领域关系校验*/
   validateRelations?(
     node: N,

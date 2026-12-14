@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 /** 在平面视口中显示摆放候选的轮廓和对齐标注 */
 
 import { AlignmentGuides2D, PlanNodeGeometry, type PlanNodeRenderer } from '@gl/viewer-web'
@@ -40,7 +40,15 @@ export function PlanNodePlacementPreview({
           strokeWidth={2}
         >
           {/* 复用正式平面轮廓绘制当前候选，整层辅助图形退出拾取 */}
-          <PlanNodeGeometry node={candidate} renderer={renderer} />
+          <PlanNodeGeometry
+            node={candidate}
+            renderer={renderer}
+            footprint={
+              'volume' in result && 'footprint' in result.volume
+                ? result.volume.footprint
+                : undefined
+            }
+          />
         </g>
       )}
       {'alignment' in result && result.alignment && (

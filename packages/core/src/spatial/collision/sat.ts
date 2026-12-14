@@ -8,12 +8,13 @@
  *
  *
  * 同层摆放先用轴对齐包围盒筛选，再检查旋转占地的分离轴 */
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
-import { type FloorBounds, overlaps } from './aabb.js'
+import { type BoxBounds, type FloorBounds, getVolumeCorners, overlaps } from './aabb.js'
+import { overlapsPolygons } from './polygon.js'
 
 /* 将 other 投影到 base 的局部长宽轴，两轴都重叠才通过该矩形的分离轴检查 */
-function overlapsLocalAxes(base: FloorBounds, other: FloorBounds) {
+function overlapsLocalAxes(base: BoxBounds, other: BoxBounds) {
   const [x, , z] = base.volume.position
   const [otherX, , otherZ] = other.volume.position
   const dx = otherX - x
@@ -34,12 +35,22 @@ function overlapsLocalAxes(base: FloorBounds, other: FloorBounds) {
   )
 }
 
-/* first 和 second 共用竖直轴，楼层 XZ 粗筛已经覆盖零旋转矩形的两条局部轴 */
+/* first 和 second 共用高度与 AABB 粗筛，两个长方体直接检查局部轴，其他组合统一按轮廓精判 */
 export function overlapsFloorVolumes(first: FloorBounds, second: FloorBounds) {
+  if (
+    !overlaps(first.y, second.y) ||
+    !overlaps(first.x, second.x) ||
+    !overlaps(first.z, second.z)
+  ) {
+    return false
+  }
+  if (first.footprint || second.footprint) {
+    return overlapsPolygons(
+      first.footprint ?? { outer: getVolumeCorners(first) },
+      second.footprint ?? { outer: getVolumeCorners(second) },
+    )
+  }
   return (
-    overlaps(first.y, second.y) &&
-    overlaps(first.x, second.x) &&
-    overlaps(first.z, second.z) &&
     (first.volume.rotation === 0 || overlapsLocalAxes(first, second)) &&
     (second.volume.rotation === 0 || overlapsLocalAxes(second, first))
   )

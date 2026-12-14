@@ -21,6 +21,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "earcut": "3.2.4",
     "zustand": "catalog:",
     "zod": "catalog:",
     "immer": "catalog:"

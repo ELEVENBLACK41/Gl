@@ -1,0 +1,133 @@
+/** 用凸多边形分离轴判定楼层占地相交，支持凹形和内孔 */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+
+import earcut, { flatten } from 'earcut'
+import { CONTACT_TOLERANCE, overlaps } from './aabb.js'
+
+/* 楼层局部 XZ 米制顶点，轮廓以点序闭合，首点只记录一次 */
+export type FloorPlanPoint = readonly [x: number, z: number]
+export type FloorPlanRing = readonly FloorPlanPoint[]
+
+/* outer 与每个 holes 环各有至少三个顶点，内孔归属于当前外环 */
+export interface FloorPlanPolygon {
+  readonly outer: FloorPlanRing
+  readonly holes?: readonly FloorPlanRing[]
+}
+
+/* 简单环 ring 的非共线拐角同向时，直接用原环进行凸多边形判定 */
+function isConvex(ring: FloorPlanRing) {
+  let direction = 0
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!
+    const b = ring[(i + 1) % ring.length]!
+    const c = ring[(i + 2) % ring.length]!
+    const turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+    if (!turn) continue
+    if (direction * turn < 0) return false
+    direction = Math.sign(turn)
+  }
+  return direction !== 0
+}
+
+interface ConvexPart {
+  ring: FloorPlanRing
+  /* 剖分后的各片共享原始环的相邻点表，未剖分时所有边都是真实边界 */
+  boundary?: ReadonlyMap<FloorPlanPoint, FloorPlanPoint>
+}
+
+/* 仅分解带孔或凹形占地，outer 和 holes 共享同一套顶点索引 */
+function convexParts({ outer, holes }: FloorPlanPolygon): ConvexPart[] {
+  if (!holes?.length && isConvex(outer)) return [{ ring: outer }]
+  const rings = [outer, ...(holes ?? [])]
+  const boundary = new Map<FloorPlanPoint, FloorPlanPoint>()
+  for (const ring of rings) {
+    for (let i = 0; i < ring.length; i++) boundary.set(ring[i]!, ring[(i + 1) % ring.length]!)
+  }
+  const data = flatten(rings)
+  const indices = earcut(data.vertices, data.holes)
+  const points = rings.flat()
+  const parts: ConvexPart[] = []
+  for (let i = 0; i < indices.length; i += 3) {
+    const ring = [points[indices[i]!]!, points[indices[i + 1]!]!, points[indices[i + 2]!]!]
+    parts.push({ ring, boundary })
+  }
+  return parts
+}
+
+/* 将 ring 相对 origin 投影到单位轴 (nx, nz)，使投影区间沿用米制接触容差 */
+function project(ring: FloorPlanRing, origin: FloorPlanPoint, nx: number, nz: number) {
+  let min = Infinity
+  let max = -Infinity
+  for (const [x, z] of ring) {
+    const value = (x - origin[0]) * nx + (z - origin[1]) * nz
+    min = Math.min(min, value)
+    max = Math.max(max, value)
+  }
+  return [min, max] as const
+}
+
+/* 只对原始轮廓边 a、b 应用接触容差，boundary 没有记录的对角线属于剖分内部 */
+function isBoundary({ boundary }: ConvexPart, a: FloorPlanPoint, b: FloorPlanPoint) {
+  return !boundary || boundary.get(a) === b || boundary.get(b) === a
+}
+
+/* 以 origin 为边上原点，沿法线 (nx, nz) 检查 other 的内部剖分边是否也在接触容差内 */
+function reachesSeam(other: ConvexPart, origin: FloorPlanPoint, nx: number, nz: number) {
+  if (!other.boundary) return false
+  let a = other.ring[other.ring.length - 1]!
+  for (const b of other.ring) {
+    if (
+      !isBoundary(other, a, b) &&
+      Math.abs((a[0] - origin[0]) * nx + (a[1] - origin[1]) * nz) <= CONTACT_TOLERANCE &&
+      Math.abs((b[0] - origin[0]) * nx + (b[1] - origin[1]) * nz) <= CONTACT_TOLERANCE
+    ) {
+      return true
+    }
+    a = b
+  }
+  return false
+}
+
+/* 逐条检查 base 的边法线，任一轴能分离 base 与 other 即可排除这对凸片 */
+function separated(base: ConvexPart, other: ConvexPart) {
+  const { ring, boundary } = base
+  let a = ring[ring.length - 1]!
+  for (const b of ring) {
+    const dx = b[0] - a[0]
+    const dz = b[1] - a[1]
+    const length = Math.hypot(dx, dz)
+    if (length > 0) {
+      const nx = -dz / length
+      const nz = dx / length
+      const first = project(ring, a, nx, nz)
+      const second = project(other.ring, a, nx, nz)
+      if (!boundary && !other.boundary) {
+        if (!overlaps(first, second)) return true
+      } else {
+        /* 内部剖分线只判断是否分离，不能从两侧三角片各扣一次接触容差 */
+        if (first[1] <= second[0] || second[1] <= first[0]) return true
+        /* 未剖分的凸体在自身法线上的宽度就是实际厚度，旋转后的包围盒可能高估它 */
+        if (!boundary && first[1] - first[0] <= CONTACT_TOLERANCE) return true
+        if (isBoundary(base, a, b)) {
+          /* 当前真实边在投影原点，按本片向内的一侧量取另一片穿过此边的深度 */
+          const penetration = first[1] > -first[0] ? second[1] : -second[0]
+          if (penetration <= CONTACT_TOLERANCE && !reachesSeam(other, a, nx, nz)) return true
+        }
+      }
+    }
+    a = b
+  }
+  return false
+}
+
+/* first 和 second 已通过高度与包围盒粗筛，任一对凸片内部重叠即为冲突 */
+export function overlapsPolygons(first: FloorPlanPolygon, second: FloorPlanPolygon) {
+  const a = convexParts(first)
+  const b = convexParts(second)
+  for (const left of a) {
+    for (const right of b) {
+      if (!separated(left, right) && !separated(right, left)) return true
+    }
+  }
+  return false
+}

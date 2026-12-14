@@ -1,7 +1,9 @@
-/** 计算绕 Y 轴旋转的长方体包围盒，并按米制接触容差判断区间重叠 */
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/** 计算楼层占用体的轴对齐包围盒，并按米制接触容差判断区间重叠 */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
-const CONTACT_TOLERANCE = 1e-6
+import type { FloorPlanPoint, FloorPlanPolygon } from './polygon.js'
+
+export const CONTACT_TOLERANCE = 1e-6
 
 type Interval = readonly [min: number, max: number]
 
@@ -12,8 +14,33 @@ export interface FloorBox {
   readonly rotation: number
 }
 
-/* 从 volume 的底面中心和绕 Y 轴朝向计算楼层局部轴对齐包围盒 AABB包围盒*/
-export function getAxisAlignedBounds(volume: FloorBox) {
+/* footprint 已包含楼层局部平移和旋转，minY、maxY 是同一坐标系的下界和上界 */
+export interface FloorPrism {
+  readonly footprint: FloorPlanPolygon
+  readonly minY: number
+  readonly maxY: number
+}
+
+/* 从 volume 的实际外环或长方体尺寸计算楼层局部轴对齐包围盒 */
+export function getAxisAlignedBounds(volume: FloorBox | FloorPrism) {
+  if ('footprint' in volume) {
+    let minX = Infinity
+    let minZ = Infinity
+    let maxX = -Infinity
+    let maxZ = -Infinity
+    for (const [x, z] of volume.footprint.outer) {
+      minX = Math.min(minX, x)
+      minZ = Math.min(minZ, z)
+      maxX = Math.max(maxX, x)
+      maxZ = Math.max(maxZ, z)
+    }
+    return {
+      x: [minX, maxX] as const,
+      y: [volume.minY, volume.maxY] as const,
+      z: [minZ, maxZ] as const,
+      footprint: volume.footprint,
+    }
+  }
   const [x, y, z] = volume.position
   const [width, height, depth] = volume.size
   const cos = Math.cos(volume.rotation)
@@ -37,3 +64,24 @@ export function overlaps(first: Interval, second: Interval) {
 }
 
 export type FloorBounds = ReturnType<typeof getAxisAlignedBounds>
+export type BoxBounds = Extract<FloorBounds, { volume: FloorBox }>
+
+/* 读取占地外环，长方体复用 bounds 的朝向按环绕顺序计算四角，供吸附和精判共用 */
+export function getVolumeCorners(bounds: FloorBounds): readonly FloorPlanPoint[] {
+  if (bounds.footprint) return bounds.footprint.outer
+  const { volume, cos, sin } = bounds
+  const [x, , z] = volume.position
+  const [width, , depth] = volume.size
+  const halfX = width / 2
+  const halfZ = depth / 2
+  const offsets: FloorPlanPoint[] = [
+    [-halfX, -halfZ],
+    [halfX, -halfZ],
+    [halfX, halfZ],
+    [-halfX, halfZ],
+  ]
+  return offsets.map(
+    /* dx、dz 为构件局部偏移，转换到楼层 XZ 坐标 */
+    ([dx, dz]) => [x + dx * cos + dz * sin, z - dx * sin + dz * cos] as const,
+  )
+}

@@ -643,8 +643,9 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     alignmentMode?: FloorAlignmentMode,
   ) {
     const snapshot = sceneStore.getState()
+    /* 关闭对齐时碰撞也使用最新快照的接角轮廓 */
     const alignmentFootprints =
-      alignmentMode && snapshot.nodes !== nodes
+      snapshot.nodes !== nodes
         ? buildJoinedWallPlans(Object.values(snapshot.nodes))
         : footprints
     const result = checkFloorPlacement(

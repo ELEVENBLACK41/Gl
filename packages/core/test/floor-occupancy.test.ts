@@ -1,0 +1,163 @@
+/** 用测试节点验证楼层占用契约、双向碰撞和吸附后的实际轮廓 */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+
+import { expect, test } from 'vitest'
+import { z } from 'zod'
+import {
+  checkFloorPlacement,
+  createSceneStore,
+  type NodeDefinition,
+  NodeRegistry,
+} from '../src/index.js'
+import { BaseNodeSchema } from '../src/schema/index.js'
+
+const ring = z.array(z.tuple([z.number(), z.number()])).min(3)
+const prism = BaseNodeSchema.extend({
+  type: z.literal('test:prism'),
+  footprint: z.object({ outer: ring, holes: z.array(ring).optional() }),
+  minY: z.number().default(0),
+  maxY: z.number().default(1),
+})
+const box = BaseNodeSchema.extend({
+  type: z.literal('test:box'),
+  position: z.tuple([z.number(), z.number(), z.number()]),
+  size: z.tuple([z.number(), z.number(), z.number()]).default([1, 1, 1]),
+  rotation: z.number().default(0),
+})
+const registry = new NodeRegistry()
+registry.register({
+  type: 'test:prism',
+  schema: prism,
+  /* 测试节点直接声明楼层局部占地和上下高度，无需构造外接长方体 */
+  getFloorPlacementVolume({ footprint, minY, maxY }) {
+    return { levelId: 'floor', footprint, minY, maxY }
+  },
+} satisfies NodeDefinition<z.infer<typeof prism>>)
+registry.register({
+  type: 'test:box',
+  schema: box,
+  /* position 为长方体底面中心，沿用旧构件的尺寸与朝向契约 */
+  getFloorPlacementVolume({ position, size, rotation }) {
+    return { levelId: 'floor', position, size, rotation }
+  },
+} satisfies NodeDefinition<z.infer<typeof box>>)
+
+type Solid = z.infer<typeof prism> | z.infer<typeof box>
+
+/* 由 id、外环 outer 和可选内孔 holes 创建测试用拉伸体 */
+function solid(id: string, outer: z.infer<typeof ring>, holes?: z.infer<typeof ring>[]) {
+  return prism.parse({
+    id,
+    type: 'test:prism',
+    parentId: null,
+    footprint: holes ? { outer, holes } : { outer },
+  })
+}
+
+/* 让 moving 和 neighbor 依次成为移动原件与邻居，snap 指定是否按参考点对齐 */
+function check(moving: Solid, neighbor: Solid, snap = false) {
+  const store = createSceneStore(
+    {
+      schemaVersion: 1,
+      units: 'meters',
+      rootNodeIds: [moving.id, neighbor.id],
+      nodes: { [moving.id]: moving, [neighbor.id]: neighbor },
+    },
+    registry,
+  )
+  return checkFloorPlacement(
+    moving,
+    store.getState(),
+    registry,
+    moving.id,
+    snap ? 'snap' : undefined,
+  )
+}
+
+/* 验证两种移动方向都得到 expected，避免候选和邻居使用不同的几何规则 */
+function expectBoth(a: Solid, b: Solid, expected: 'clear' | 'conflict') {
+  expect(check(a, b).status).toBe(expected)
+  expect(check(b, a).status).toBe(expected)
+}
+
+const elbow = solid('elbow', [
+  [0, 0],
+  [3, 0],
+  [3, 1],
+  [1, 1],
+  [1, 3],
+  [0, 3],
+])
+const inset = solid('inset', [
+  [1, 1],
+  [2, 1],
+  [2, 2],
+  [1, 2],
+])
+
+const frame = solid(
+  'frame',
+  [
+    [0, 0],
+    [3, 0],
+    [3, 3],
+    [0, 3],
+  ],
+  [inset.footprint.outer],
+)
+
+/* 凹角内相邻的两个面仅贴边，横穿墙身和完全重合都应拦截 */
+test('多边形双向判定凹角、穿越、重合与高度分离', () => {
+  expectBoth(elbow, inset, 'clear')
+  const strip = solid('strip', [
+    [-1, 1.5],
+    [4, 1.5],
+    [4, 1.8],
+    [-1, 1.8],
+  ])
+  expectBoth(elbow, strip, 'conflict')
+  expectBoth(elbow, { ...elbow, id: 'copy' }, 'conflict')
+  expectBoth(elbow, { ...strip, minY: 1, maxY: 2 }, 'clear')
+})
+
+/* 边长略大于容差的方块完全位于 L 形内部，跨越剖分对角线时不能被当成两次贴边 */
+test('凹形内部的剖分线不产生接触间隙', () => {
+  const tiny = box.parse({
+    id: 'tiny',
+    type: 'test:box',
+    parentId: null,
+    position: [0.5, 0, 0.5],
+    size: [1.2e-6, 1, 1.2e-6],
+  })
+  expectBoth(elbow, tiny, 'conflict')
+  expectBoth(elbow, { ...tiny, rotation: Math.PI / 4 }, 'conflict')
+  expectBoth(elbow, { ...tiny, position: [1, 0, 2] }, 'clear')
+  /* 旋转后轴对齐范围变宽，实际宽度仍不足容差的薄片应放行 */
+  expectBoth(elbow, { ...tiny, size: [0.5e-6, 1, 0.5], rotation: Math.PI / 4 }, 'clear')
+})
+
+/* 轮廓绕向不影响孔内留空，移动任意一方都按真实占地判定 */
+test('长方体和多边形都能进入内孔，穿过孔边时拦截', () => {
+  const cube = box.parse({ id: 'cube', type: 'test:box', parentId: null, position: [1.5, 0, 1.5] })
+  expectBoth(frame, inset, 'clear')
+  expectBoth(frame, cube, 'clear')
+  expectBoth(frame, { ...cube, position: [1.4, 0, 1.5] }, 'conflict')
+  expectBoth(frame, elbow, 'conflict')
+})
+
+/* 对齐后整体移动外环和孔洞，原始草稿坐标保持不变 */
+test('按最终吸附轮廓判定碰撞并返回预览占用体', () => {
+  const target = solid('target', [
+    [2.95, 0],
+    [4, 0],
+    [4, 1],
+    [2.95, 1],
+  ])
+  expect(check(frame, target).status).toBe('conflict')
+  const result = check(frame, target, true)
+  expect(result.status).toBe('clear')
+  if (result.status !== 'clear' || !('footprint' in result.volume)) throw new Error('缺少吸附轮廓')
+  expect(result.volume.footprint.outer[1]![0]).toBeCloseTo(2.95)
+  expect(result.volume.footprint.holes![0]![0]![0]).toBeCloseTo(0.95)
+  expect(frame.footprint.outer[1]).toEqual([3, 0])
+})
