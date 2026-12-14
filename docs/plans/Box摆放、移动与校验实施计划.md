@@ -1,8 +1,8 @@
-<!-- 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye -->
 
 # Box 编辑基础实施计划
 
-> **2026-11-27 实现进度** 第 1–4 轮的新增、取消、单选、移动及同层占用校验已接入，第 5 轮已有网格、角点对齐、关闭吸附和间距标注。待做尺寸与旋转编辑、复制删除、历史、本地文件往返和自由 Mesh 编辑。[会话组装](../../apps/web/src/components/editor-session.tsx) · [空间校验](../../packages/core/src/placement/check-floor-placement.ts)
+> **2026-12-14 进度**　Box 已接入新建、单选、移动、碰撞、三种吸附模式和间距标注。[墙体 6b 贴墙与穿墙复验（已完成）](./墙体接角、分段与拾取验收（已完成）.md#6b-拾取与遮挡复验)。其余未勾选项按原清单复验。改宽见 [S2](./构件选择与编辑手柄实施计划.md#s2-box-单轴改宽)，历史、复制删除和文件往返见 [M3 专项](./编辑历史与本地持久化实施计划.md)
 >
 > 本轮按源码核对，原验收记录保留；未勾选项仍需逐项验证。返回[文档索引](../README.md)
 
@@ -91,7 +91,7 @@
 
 | 已接入范围 | 工作 |
 | --- | --- |
-| `packages/viewer-web/src/canvas/` 的 `plan-pointer-projection.ts`、`plan-drag-handle.tsx`、`scene-pointer-events.ts`、`viewer.tsx`，以及 `interaction/short-click.ts` | 共用射线投影，Viewer 提供视口内落点和短点击 |
+| `packages/viewer-web/src/canvas/` 的 `plan-pointer-projection.ts`、`plan-drag-handle.tsx`、`scene-pointer-events.ts`、`3D-viewer.tsx`，以及 `interaction/short-click.ts` | 共用射线投影，Viewer 提供视口内落点和短点击 |
 | 新增 `packages/editor-web/src/tools/placement/use-node-placement.ts`、`3D-placement-preview.tsx`，修改该包的 `src/index.ts` 和 `src/panels/editor-viewports.tsx` | 对宿主提供构件工具，视口呈现一处反馈，预览订阅候选 |
 | `packages/editor-web/src/tools/site/use-site-boundary-drag.ts`、`apps/web/src/components/editor-session.tsx` 和 `build-palette.tsx` | 用场地工具现有草稿和摆放状态决定输入归属。宿主组装卡片激活、Box 默认参数与正式提交 |
 | `packages/nodes/src/box/render.tsx` | 同一绘制入口接收预览所需的透明度和拾取设置，复用底面锚点 |
@@ -136,14 +136,14 @@
 
 ### 第五轮起 · 吸附与测量、参数编辑、复制删除和历史
 
-按下面的切片交付，每个切片有独立验收。视口与操作条复用前几轮已验证的入口
+分项验收沿用下表，执行先后统一见[近期执行顺序](../README.md#近期执行顺序)。入口沿用现有操作栏与工具会话
 
 | 切片 | 交付与验收 |
 | --- | --- |
 | 吸附与对齐距离 | 按 Pascal Block 的规则让新建和移动共用网格、对齐线和关闭吸附三种模式。匹配到附近构件时，辅助线标注两端的间距。预览和确认都校验应用模式后的落点，冲突时仍可显示有效的参考线 |
 | 一步撤销与重做 | Store 记录正式操作。一次新建或移动对应一步历史，撤销与重做各发布一次，撤销后再提交会截断 redo。连续预览、取消与失败各产生零条记录 |
 | 复制和删除 | 浮动操作条按能力接入删除，复制用现有摆放工具生成新 ID 的候选，确认前可取消。首版删除单个 Box 时核对引用和子节点，复杂联动由对应领域提供原子操作。移动、复制、删除都能各自一步撤销和重做 |
-| 参数编辑 | 操作条接入「编辑尺寸」。先做选中顶面后沿局部 Y 拖动或输入高度，两种输入生成同一 `size[1]` 候选，底面锚点固定。后续再接宽深与绕 Y 轴旋转，逻辑共用该候选到提交路径；尺寸、旋转和位置变动继续走 Box 空间检查。拖动期间零发布，确认后几何吻合、历史只记一次，Esc 恢复原值 |
+| 参数编辑 | 先按 [S2](./构件选择与编辑手柄实施计划.md#s2-box-单轴改宽) 沿局部 X 改宽并固定对侧面，再扩展深度、高度和旋转。改高保持底面锚点，拖动或数值输入共用候选与校验。拖动期间不发布，确认时一次发布，历史接入后只记一步，Esc 恢复原值 |
 | 本地文件回环 | 用总规划 M3 的导入导出与本地保存入口验证 Box。移动、尺寸、旋转和复制结果在重开后可继续使用，加载复用 `validateSceneDocument` |
 
 #### 摆放与移动的吸附模式
@@ -158,7 +158,7 @@ Pascal 的 Block 声明结构类吸附，整体摆放与移动使用默认开启
 
 **三维距离辅助线。** 在活动楼层上用蓝紫色虚线连接候选占用体与参考构件各自轴对齐包围盒的 XZ 角点，两端用绿色圆点标出，线中点显示米制距离，保留两位小数。对齐线模式显示吸附后的角点距离，网格与关闭吸附模式显示实际预览位置上的参考距离。每轴最多一条，重合端点省略距离标签。碰撞时保留有效测量线，松手确认、Esc、移出 3D 视口或切到单 2D 时随草稿清理。参考图的 `80"` 是英寸，GL 随当前文档使用米制
 
-**实现落点。** `core` 的公共查询从同一份快照派生同层占用体，复用包围盒做对齐和碰撞。所有坐标使用 GL 的楼层局部 XZ，Viewer 使用同一楼层参考将虚线和圆点变换到世界坐标，距离标签沿用现有视口浮层。新增构件通过注册定义提供占用体即可参与，工具和视口沿用同一条链路。[对齐匹配](../../packages/core/src/spatial/alignment/floor-alignment.ts) · [三维辅助线](../../packages/viewer-web/src/renderers/placement-alignment-guides.tsx) · [Pascal 三维辅助线](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/components/editor/alignment-3d-guide-layer.tsx#L12-L28)
+**实现落点。** `core` 的公共查询从同一份快照派生同层占用体，复用包围盒做对齐和碰撞。所有坐标使用 GL 的楼层局部 XZ，Viewer 使用同一楼层参考将虚线和圆点变换到世界坐标，距离标签沿用现有视口浮层。新增构件通过注册定义提供占用体即可参与，工具和视口沿用同一条链路。[对齐匹配](../../packages/core/src/spatial/alignment/floor-alignment.ts) · [三维辅助线](../../packages/viewer-web/src/renderers/3D-alignment-guides.tsx) · [Pascal 三维辅助线](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/components/editor/alignment-3d-guide-layer.tsx#L12-L28)
 
 - [ ] 在新建和移动中切换三种模式。用平移并旋转过的楼栋确认格线、草稿和正式位置一致，用不同尺寸的 Box 验证按角点对齐及单轴吸附，关闭吸附时按指针落点摆放
 - [ ] 三种模式都用本次点击和最新场景计算确认候选，再执行同层空间校验。测试原始落点合法、吸附后重叠时显示红色和原因并阻止确认。切换模式和 Esc 取消产生零次发布

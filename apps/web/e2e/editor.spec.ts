@@ -1,4 +1,4 @@
-/** 验证双视口共用草稿、取消零写入与正式分段拾取 */
+/** 验证双视口共用草稿、正式墙拾取、遮挡和 Box 贴墙摆放 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import { expect, test } from '@playwright/test'
@@ -125,3 +125,85 @@ test('Rectangle 相邻绘制只补三面墙，共墙只选中一个节点', asyn
   await expect(selected).toHaveCount(1)
   expect(original).toContain(await selected.getAttribute('data-plan-node-id'))
 })
+
+/* 固定分屏取景下分别走直墙和 45° 斜墙，两种视口交替负责创建与移动 */
+for (const diagonal of [false, true]) {
+  const title = diagonal
+    ? '斜墙旁允许包围盒相交，拦截实体穿透'
+    : '贴墙 Box 优先命中，移动穿墙不提交'
+  /* page 使用真实编辑工具，冲突时检查正式节点的数量和位置都未改变 */
+  test(title, async ({ page }) => {
+    await page.goto('/editor')
+    await page.getByRole('button', { name: 'Split' }).click()
+    const plan = page.getByRole('group', { name: '场地平面图' })
+    const scene = page.getByLabel('3D 视图').locator('canvas').first()
+    await expect(scene).toBeVisible({ timeout: 45000 })
+    const tool = page.getByRole('button', { name: 'Wall', exact: true })
+    if (!(await tool.isVisible()))
+      await page.getByRole('button', { name: 'Build', exact: true }).click()
+    await tool.click()
+    /* 直墙从 (-4, 0) 到 (4, 0)，斜墙从 (-3, -3) 到 (3, 3) */
+    await plan.click({ position: diagonal ? { x: 141, y: 344 } : { x: 106, y: 450 } })
+    await plan.click({ position: diagonal ? { x: 354, y: 556 } : { x: 389, y: 450 } })
+    await page.keyboard.press('Escape')
+    const wall = plan.locator('[data-plan-node-id^="wall_"]')
+    const box = plan.locator('[data-plan-node-id^="box_"]')
+    const path = box.locator('path')
+    /* 从正式平面轮廓读出楼层米制坐标，核对中心 (x, z)，排除画面位移但落点错误 */
+    async function expectBoxCenter(x: number, z: number) {
+      const center = await path.evaluate(
+        /* element 仅指正式 Box，不含跟随指针的草稿 */
+        (element: SVGPathElement) => {
+          const bounds = element.getBBox()
+          return [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2]
+        },
+      )
+      expect(center[0]).toBeCloseTo(x, 5)
+      expect(center[1]).toBeCloseTo(z, 5)
+    }
+    const conflict = page.getByText('与同层构件重叠', { exact: true })
+    await expect(wall).toHaveCount(1)
+    const front = { x: 176, y: 444 }
+    if (!diagonal) {
+      /* 先证明同一条射线原本能命中直墙，再用贴墙 Box 遮住它 */
+      await scene.hover({ position: front })
+      await expect(wall).toHaveAttribute('stroke', 'var(--editor-node-hover)')
+    }
+    await page.getByRole('button', { name: '放置 Box' }).click()
+    /* 网格从 0.5 m 切到 0.1 m。直墙 z=0.6 贴面，斜墙 z-x=1.2 仅包围盒相交 */
+    await page.keyboard.press('Control')
+    await page.keyboard.press('Control')
+    const createView = diagonal ? scene : plan
+    await createView.click({ position: diagonal ? { x: 265, y: 498 } : { x: 177, y: 468 } })
+    await expect(conflict).toBeVisible()
+    await expect(box).toHaveCount(0)
+    await createView.click({ position: diagonal ? { x: 265, y: 501 } : { x: 177, y: 471 } })
+    await expect(box).toHaveCount(1)
+    await expect(conflict).toHaveCount(0)
+    await expectBoxCenter(diagonal ? 0.5 : -2, diagonal ? 1.7 : 0.6)
+    if (diagonal) {
+      await box.click()
+    } else {
+      /* 平面选中后墙，三维悬停前景不改选择，点击后才将选择交给 Box */
+      await plan.click({ position: { x: 248, y: 450 } })
+      await scene.hover({ position: front })
+      await expect(wall).toHaveAttribute('stroke', 'var(--editor-node-selection)')
+      await expect(box).toHaveAttribute('stroke', 'var(--editor-node-hover)')
+      await scene.click({ position: front })
+      await expect(wall).not.toHaveAttribute('stroke', 'var(--editor-node-selection)')
+    }
+    await expect(box).toHaveAttribute('stroke', 'var(--editor-node-selection)')
+    const id = await box.getAttribute('data-plan-node-id')
+    const before = await path.getAttribute('d')
+    await page.getByRole('button', { name: '移动', exact: true }).click()
+    const moveView = diagonal ? plan : scene
+    await moveView.click({ position: diagonal ? { x: 283, y: 524 } : { x: 211, y: 465 } })
+    await expect(conflict).toBeVisible()
+    await expect(path).toHaveAttribute('d', before!)
+    await moveView.click({ position: diagonal ? { x: 283, y: 528 } : { x: 211, y: 468 } })
+    await expect(conflict).toHaveCount(0)
+    await expect(box).toBeVisible()
+    await expect(box).toHaveAttribute('data-plan-node-id', id!)
+    await expectBoxCenter(diagonal ? 1 : -1, diagonal ? 2.2 : 0.6)
+  })
+}
