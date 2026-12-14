@@ -1,5 +1,5 @@
 /** 管理场景文档的校验、不可变快照与原子发布 */
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import { freeze, type Immutable } from "immer";
 import { z } from "zod";
@@ -93,17 +93,6 @@ export function createSceneStore(
       registry,
     );
     if (!result.success) return result;
-
-    /* Zod 的字典解析会丢弃特殊属性键，确认每个新增节点都保留在结果中 */
-    for (const { id } of additions) {
-      if (!Object.hasOwn(result.data.nodes, id)) {
-        return rejectNodeAddition(
-          id,
-          "invalid_node_id",
-          `节点 ID「${id}」无法作为文档索引`,
-        );
-      }
-    }
 
     return { success: true, data: publish(result.data) };
   }

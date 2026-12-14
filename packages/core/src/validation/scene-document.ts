@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-03；Edit By 性感蟑螂-Sliye */
+/** 统一校验场景节点索引、字段、父链和已注册的领域关系 */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import type { NodeRegistry } from "../registry/registry.js";
 import { type BaseNode, SceneDocumentSchema } from "../schema/index.js";
@@ -136,7 +137,19 @@ export function validateSceneDocument(input: unknown, registry: NodeRegistry) {
   return SceneDocumentSchema.transform(
     /* 按节点类型解析 document，向 context 汇总字段错误并保留扩展数据 */
     (document, context) => {
-      for (const [nodeId, node] of Object.entries(document.nodes)) {
+      /* 文档结构已通过解析，按原始索引取回解析后的节点，避免字典过滤特殊键后静默丢失节点 */
+      const source = (input as { nodes: object }).nodes;
+      for (const nodeId of Object.keys(source)) {
+        if (!Object.hasOwn(document.nodes, nodeId)) {
+          context.addIssue({
+            code: "custom",
+            path: ["nodes", nodeId],
+            message: `节点 ID「${nodeId}」无法作为文档索引`,
+            params: { code: "invalid_node_id", nodeId },
+          });
+          continue;
+        }
+        const node = document.nodes[nodeId]!;
         const definition = registry.get(node.type);
 
         if (definition === undefined) {
