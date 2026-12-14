@@ -6,11 +6,67 @@ import { buildingDefinition, createDefaultScene, levelDefinition, siteDefinition
 import { expect, test, vi } from 'vitest'
 import {
   buildJoinedWallPlans,
+  buildRectangleWallSegments,
   createWallNode,
   createWallPolygonChanges,
   createWallPolygonValidator,
   wallDefinition,
 } from '../src/index.js'
+
+/* 已有矩形右边长 4 m，用对角点从右向左追加相邻矩形 */
+test('Rectangle 复用整边和局部墙身，确认时只切开共墙两端', () => {
+  const level = 'level'
+  const walls = buildRectangleWallSegments([0, 0], [4, 4]).map(
+    /* segment 是按外框绕向排列的墙段 */
+    (segment) => createWallNode({ ...segment, parentId: level, height: 3 }),
+  )
+  const validate = createWallPolygonValidator(walls, level)
+  const full = validate([[7, 4]], [4, 0], 'rectangle')
+  if (full.kind !== 'close') throw new Error('相邻矩形应复用整边')
+  expect(full.segments).toHaveLength(3)
+  const changes = createWallPolygonChanges(level, 3, full)
+  expect(changes.replacements).toEqual([])
+  expect(changes.additions).toHaveLength(3)
+  expect(validate([[4, 4]], [0, 0], 'rectangle').kind).toBe('invalid')
+  const partial = validate([[4, 1]], [7, 3], 'rectangle')
+  if (partial.kind !== 'close') throw new Error('短边应复用长墙中段')
+  const { additions, replacements } = createWallPolygonChanges(level, 3, partial)
+  expect(replacements).toEqual([{ ...walls[1], end: [4, 1] }])
+  expect(additions).toHaveLength(5)
+  expect(additions.slice(-2)).toMatchObject([
+    { start: [4, 1], end: [4, 3] },
+    { start: [4, 3], end: [4, 4] },
+  ])
+})
+
+/* 同一米制位置来自不同计算路径时，矩形相邻边须沿用旧墙精确端点 */
+test('共墙两端存在浮点舍入差时仍然形成接角', () => {
+  const z = 0.1 + 0.2
+  const wall = createWallNode({ parentId: 'level', start: [0, z], end: [4, z], height: 3 })
+  const plan = createWallPolygonValidator([wall], 'level')([[0, 0.3]], [4, 4], 'rectangle')
+  if (plan.kind !== 'close') throw new Error('矩形未复用已有墙')
+  const { additions } = createWallPolygonChanges('level', 3, plan)
+  expect(buildJoinedWallPlans([wall, ...additions]).size).toBe(4)
+})
+
+/* 两段反向旧墙中间留空，另一个楼层的墙不参与补缺 */
+test('Rectangle 合并同层覆盖区间，仅补齐缺口和外伸段', () => {
+  const level = 'level'
+  const walls = [
+    createWallNode({ parentId: level, start: [2, 0], end: [0, 0], height: 3 }),
+    createWallNode({ parentId: level, start: [3, 0], end: [4, 0], height: 3 }),
+    createWallNode({ parentId: 'upper', start: [2, 0], end: [3, 0], height: 3 }),
+  ]
+  const validate = createWallPolygonValidator(walls, level)
+  const plan = validate([[0, 0]], [5, 2], 'rectangle')
+  if (plan.kind !== 'close') throw new Error('多段共墙应能补齐')
+  expect(plan.segments.slice(0, 2)).toEqual([
+    { start: [2, 0], end: [3, 0] },
+    { start: [4, 0], end: [5, 0] },
+  ])
+  expect(createWallPolygonChanges(level, 3, plan).additions).toHaveLength(5)
+  expect(validate([[0, 0.05]], [5, 2], 'rectangle').kind).toBe('invalid')
+})
 
 /* 在已校验的默认场景内复现 Polygon 从墙外接入墙身中点的操作 */
 test('T 接拆墙保留原墙扩展字段，失败不发布，成功仅发布一次', () => {

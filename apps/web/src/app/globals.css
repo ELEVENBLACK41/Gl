@@ -48,6 +48,9 @@
   --editor-sky-selected: #f3edff;
   --editor-placement-grid: #fff8e9;
   --editor-ground: #c8c8c8;
+  /* 正式墙的哑光侧面与封边，保持场景材质不随面板明暗切换 */
+  --editor-wall-face: #e9e3d7;
+  --editor-wall-cap: #878b90;
   /* 地面区域的颜色 */
   --editor-site-fill: #c1c3c5;
   --editor-site-edge: #587064;

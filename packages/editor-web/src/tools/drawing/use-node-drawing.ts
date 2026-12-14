@@ -20,7 +20,7 @@ export type PolygonPointValidator = (
   shape?: DrawingTool['shape'],
 ) =>
   | { kind: 'append'; warning?: string }
-  | { kind: 'close' | 'borrowed-close' }
+  | { kind: 'close' | 'borrowed-close'; segments?: readonly DrawingSegment[] }
   | { kind: 'split-close'; segments: readonly DrawingSegment[] }
   | { kind: 'invalid'; reason: string }
 
@@ -66,7 +66,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
   useLayoutEffect(
     /* 只更新快照候选，已经确认的顶点保持原坐标 */
     () => {
-      const enabled = drawTool?.shape === 'line' || drawTool?.shape === 'polygon'
+      const enabled = drawTool?.shape !== undefined
       cursor?.setTargets(
         enabled ? wallEndpoints : emptyEndpoints,
         drawTool?.shape === 'polygon' && vertices.length >= 3

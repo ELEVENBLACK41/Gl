@@ -82,3 +82,46 @@ test('交叉的对角墙可逐段选中，另一半不跟随高亮', async ({ pa
   }
   expect(ids.size).toBe(4)
 })
+
+/* page 在分屏中从既有墙的两个角点追加相邻矩形，重复确认不得叠墙 */
+test('Rectangle 相邻绘制只补三面墙，共墙只选中一个节点', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const walls = plan.locator('[data-plan-node-id]')
+  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  /* x、y 均相对二维视口，第二个矩形从已有墙端点向右扩展 */
+  async function pick(x: number, y: number) {
+    await plan.click({ position: { x, y } })
+  }
+  await pick(106, 361)
+  await pick(248, 538)
+  await expect(walls).toHaveCount(4)
+  const original = await walls.evaluateAll(
+    /* nodes 为第一个矩形的四面墙 */ (nodes) =>
+      nodes.map(
+        /* 记录 node 的正式 ID，确认后不可被新矩形覆盖 */ (node) =>
+          node.getAttribute('data-plan-node-id'),
+      ),
+  )
+  await pick(248, 361)
+  await plan.hover({ position: { x: 389, y: 538 } })
+  const draft = plan.locator(
+    'g[aria-hidden="true"] > path[vector-effect="non-scaling-stroke"][fill="none"][stroke-width="1"]',
+  )
+  await expect(draft).toHaveAttribute('d', /^(M[^M]+L[^M]+){3}$/)
+  await pick(389, 538)
+  await expect(walls).toHaveCount(7)
+  await pick(248, 361)
+  await pick(389, 538)
+  await expect(walls).toHaveCount(7)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await pick(248, 450)
+  const selected = plan.locator('[data-plan-node-id][stroke="var(--editor-node-selection)"]')
+  await expect(selected).toHaveCount(1)
+  expect(original).toContain(await selected.getAttribute('data-plan-node-id'))
+})

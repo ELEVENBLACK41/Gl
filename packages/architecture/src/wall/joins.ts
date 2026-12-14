@@ -289,9 +289,15 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
   return true
 }
 
+/* sideEdges 记录原墙纵向边的起点索引，接角分界和削角边按封边处理 */
+export interface WallFootprint extends FloorPlanPolygon {
+  readonly sideEdges?: readonly number[]
+}
+
 /* parts 沿原墙有序，依次走右侧和反向左侧，T 接贯通侧省去往返接点的内部线 */
 function joinWallSides(parts: WallEnd[]) {
   const outer: FloorPlanPoint[] = []
+  const sideEdges: number[] = []
   for (const forward of [true, false]) {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[forward ? i : parts.length - 1 - i]!
@@ -302,14 +308,17 @@ function joinWallSides(parts: WallEnd[]) {
         /* 两侧扇区分界在交点相遇，保留交点两边各自的墙角 */
         outer.push(forward ? part.point : part.opposite, from)
       }
-      if (outer.at(-1) !== to) outer.push(to)
+      if (outer.at(-1) !== to) {
+        sideEdges.push(outer.length - 1)
+        outer.push(to)
+      }
       if (i === parts.length - 1) {
         const bevel = part.bevels.get(forward ? 1 : 3)
         if (bevel) outer.push(bevel)
       }
     }
   }
-  return outer
+  return { outer, sideEdges }
 }
 
 /* 按 nodes 中的楼层和临时分段端点求接角，向视口和摆放查询返回原墙 ID */
@@ -375,7 +384,7 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
     joined.add(a.id)
     joined.add(b.id)
   }
-  const plans = new Map<string, FloorPlanPolygon>()
-  for (const id of joined) plans.set(id, { outer: joinWallSides(parts.get(id)!) })
+  const plans = new Map<string, WallFootprint>()
+  for (const id of joined) plans.set(id, joinWallSides(parts.get(id)!))
   return plans
 }

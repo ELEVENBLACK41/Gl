@@ -4,6 +4,7 @@
 import { wallDefinition } from './wall/definition.js'
 import { WallRenderer } from './wall/render.js'
 
+export { WallMaterialProvider } from './wall/render.js'
 export { WallRenderer }
 export const wallDisplay = { type: wallDefinition.type, Renderer: WallRenderer }
 export { WallPreview } from './wall/preview.js'

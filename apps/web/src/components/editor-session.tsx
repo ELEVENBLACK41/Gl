@@ -23,6 +23,7 @@
  *  createWallPolygonValidator 用于创建墙体多边形绘制的校验器 例如用户通过鼠标绘制墙体轮廓时，需要判断用户点击的点列是否合法
  */
 import { collectWallSnapTargets, createWallPolygonValidator } from '@gl/architecture'
+import { WallMaterialProvider } from '@gl/architecture/render'
 /**
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
  * createEditorOperations 复核每次确认操作
@@ -359,7 +360,8 @@ function EditableSite({
         scene={
           /* split 为真时选中操作归分屏布局，单三维视图使用模型锚点 */
           (split) => (
-            <>
+            /* 由宿主为三维视口统一提供墙面与封边的主题颜色 */
+            <WallMaterialProvider palette={palette}>
               {/* 3D 编辑层，组装楼层构件、场地手柄和工具预览 */}
               <Editor3D
                 referenceOrigin={referenceOrigin}
@@ -412,7 +414,7 @@ function EditableSite({
                 onCloudCoverChange={setCloudCover}
                 daylight={{ ...daylightPreview, time, onChange: setTime }}
               />
-            </>
+            </WallMaterialProvider>
           )
         }
       />

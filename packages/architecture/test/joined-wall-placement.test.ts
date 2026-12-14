@@ -65,16 +65,15 @@ function createCorner(...ends: [x: number, z: number, thickness?: number][]) {
   return { check, drawing, box, snapshot, registry, upperLevel: levels[1]!.id }
 }
 
-/* 前两种画法只取两点，多边形逐段取点；重墙和占用许可应相同 */
+/* shape 只有矩形可借用一条完整旧边，所有画法都要检查其余墙段占用 */
 test.each(['line', 'rectangle', 'polygon'] as const)(
-  '%s 拒绝重墙和穿过 Box，允许合法接角',
+  '%s 遵守共墙规则并拒绝穿过 Box，允许合法接角',
   (shape) => {
     const { drawing, box, upperLevel } = createCorner([2, 0])
     const end = shape === 'rectangle' ? ([0, 2] as const) : ([0, 0] as const)
-    expect(drawing()([[2, 0]], end, shape)).toMatchObject({
-      kind: 'invalid',
-      reason: '墙段与已有墙重叠',
-    })
+    const shared = drawing()([[2, 0]], end, shape)
+    if (shape === 'rectangle') expect(shared.kind).toBe('close')
+    else expect(shared).toMatchObject({ kind: 'invalid', reason: '墙段与已有墙重叠' })
     const point = shape === 'rectangle' ? ([-2, 2] as const) : ([0, 2] as const)
     const obstacle = { ...box, position: [0, 0, 1] as [number, number, number] }
     const validate = drawing(obstacle)

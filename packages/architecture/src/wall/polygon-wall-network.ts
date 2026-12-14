@@ -18,7 +18,12 @@ import { getWallGeometry, type WallSegment } from './geometry.js'
 import { buildJoinedWallPlans } from './joins.js'
 import { buildPolygonWallSegments, planWallPolygonClosure } from './polygon.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
-import { hasShortPart, planWallIntersections, wallJunctionSegments } from './wall-junctions.js'
+import {
+  hasShortPart,
+  planWallIntersections,
+  uncoveredRectangleEdge,
+  wallJunctionSegments,
+} from './wall-junctions.js'
 
 interface WallPlan {
   /* segments 保留绘制边供预览量测，insertions 为交点切开后的正式新墙 */
@@ -301,7 +306,7 @@ export function createWallPolygonValidator(
     /* 首边在闭合规划中已切为前两段，和接入正式墙身使用相同的最短分段规则 */
     if (result?.kind === 'split-close' && hasShortPart(result.segments.slice(0, 2)))
       return { kind: 'invalid' as const, reason: '首边拆分后不足 1 厘米' }
-    const segments =
+    let segments =
       shape === 'rectangle'
         ? buildRectangleWallSegments(first, point)
         : (result?.segments ?? buildPolygonWallSegments([...points, point]))
@@ -311,6 +316,22 @@ export function createWallPolygonValidator(
         if (overlapsWall({ ...segments[i]!, thickness: defaultWallThickness }, segment))
           return { kind: 'invalid' as const, reason: '草稿平行墙体重叠' }
       }
+    }
+    /* 先按完整四边检查矩形尺寸，再只对缺口规划接角和正式写入 */
+    if (shape === 'rectangle') {
+      const gaps: WallSegment[] = []
+      const corners = new Map<FloorPlanPoint, FloorPlanPoint>()
+      for (const edge of segments) {
+        const parts = uncoveredRectangleEdge(edge, walls.values(), corners)
+        if (parts[0] !== edge && hasShortPart(parts, true))
+          return { kind: 'invalid' as const, reason: '共墙后剩余墙段不足 1 厘米' }
+        gaps.push(...parts)
+      }
+      if (!gaps.length) return { kind: 'invalid' as const, reason: '矩形四边均已存在' }
+      segments = gaps.map(
+        /* 四边扫描完成后再对齐 start、end，不依赖矩形的起笔方向 */
+        ({ start, end }) => ({ start: corners.get(start) ?? start, end: corners.get(end) ?? end }),
+      )
     }
     const pending = new Set<WallNode>()
     let joins = false

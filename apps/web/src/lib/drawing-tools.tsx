@@ -28,14 +28,18 @@ interface WallPreviewProps {
 function RectangleWallPreview({
   first,
   opposite,
+  candidate,
   renderMeasurements,
   ...display
 }: WallPreviewProps) {
   const segments = buildRectangleWallSegments(first, opposite)
   return (
     <>
-      {/* 矩形工具只组装对角取点与墙段预览 */}
-      <WallPreview segments={segments} {...display} />
+      {/* 只预览待建边，宽深量测仍使用完整矩形 */}
+      <WallPreview
+        segments={candidate?.kind === 'close' && candidate.segments ? candidate.segments : segments}
+        {...display}
+      />
       {/* 首角相邻两边远离活动光标，沿用矩形固定绕向 */}
       {segments[0] && segments[3] && renderMeasurements?.(segments[0], segments[3])}
     </>
@@ -108,7 +112,7 @@ function PolygonWallPreview({
       ? [...vertices, opposite]
       : vertices
   const segments =
-    candidate && 'segments' in candidate
+    candidate && 'segments' in candidate && candidate.segments
       ? candidate.segments
       : buildPolygonWallSegments(points, candidate?.kind === 'close')
   const active = candidate && candidate.kind !== 'invalid' && segments.at(-1)

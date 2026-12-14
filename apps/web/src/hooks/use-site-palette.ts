@@ -1,5 +1,5 @@
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
 /** 读取主题对应的场地、构件与辅助显示颜色 */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -8,6 +8,8 @@ import { useEffect, useState } from 'react'
 interface SitePalette {
   gridColor: string
   groundColor: string
+  wallFaceColor: string
+  wallCapColor: string
   fillColor: string
   edgeColor: string
   selectionColor: string
@@ -35,6 +37,8 @@ export function useSitePalette() {
         setPalette({
           gridColor: styles.getPropertyValue('--editor-placement-grid').trim(),
           groundColor: styles.getPropertyValue('--editor-ground').trim(),
+          wallFaceColor: styles.getPropertyValue('--editor-wall-face').trim(),
+          wallCapColor: styles.getPropertyValue('--editor-wall-cap').trim(),
           fillColor: styles.getPropertyValue('--editor-site-fill').trim(),
           edgeColor: styles.getPropertyValue('--editor-site-edge').trim(),
           selectionColor: styles.getPropertyValue('--editor-site-selection').trim(),

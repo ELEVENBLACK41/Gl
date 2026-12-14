@@ -83,15 +83,56 @@ function splitAxis(axis: Axis): WallSegment[] {
   return segments
 }
 
-/* 仅对实际拆分产生的墙段应用 1 cm 下限，不改变历史文档或独立短墙的合法性 */
-export function hasShortPart(parts: readonly WallSegment[]) {
+/* parts 中实际拆出的墙段应用 1 cm 下限，partial 表示扣除共墙后只剩一段也需检查 */
+export function hasShortPart(parts: readonly WallSegment[], partial = false) {
   return (
-    parts.length > 1 &&
+    (partial || parts.length > 1) &&
     parts.some(
       /* start、end 沿用同一切点表，容纳斜交的浮点误差 */
       ({ start, end }) => Math.hypot(end[0] - start[0], end[1] - start[1]) < 0.01 - tolerance,
     )
   )
+}
+
+/* 沿矩形边 edge 合并同层 walls 覆盖区间，corners 为相邻边记录共墙精确端点 */
+export function uncoveredRectangleEdge(
+  edge: WallSegment,
+  walls: Iterable<WallNode>,
+  corners: Map<FloorPlanPoint, FloorPlanPoint>,
+) {
+  const { start, end } = edge
+  const axis = start[0] === end[0] ? 1 : 0
+  const fixed = axis === 0 ? 1 : 0
+  const sign = end[axis] > start[axis] ? 1 : -1
+  /* point 到当前起点在有向长轴上的米制距离 */
+  const station = (point: FloorPlanPoint) => (point[axis] - start[axis]) * sign
+  const length = station(end)
+  const intervals = []
+  for (const wall of walls) {
+    if (
+      Math.abs(wall.start[fixed] - start[fixed]) > tolerance ||
+      Math.abs(wall.end[fixed] - start[fixed]) > tolerance
+    )
+      continue
+    const forward = station(wall.start) < station(wall.end)
+    const from = forward ? wall.start : wall.end
+    const to = forward ? wall.end : wall.start
+    if (station(to) <= tolerance || station(from) >= length - tolerance) continue
+    if (Math.abs(station(from)) <= tolerance) corners.set(start, from)
+    if (Math.abs(station(to) - length) <= tolerance) corners.set(end, to)
+    intervals.push({ from, to })
+  }
+  if (!intervals.length) return [edge]
+  intervals.sort(/* 按 a、b 进入矩形边的先后排序 */ (a, b) => station(a.from) - station(b.from))
+  const gaps: WallSegment[] = []
+  let cursor = start
+  for (const { from, to } of intervals) {
+    if (station(from) > station(cursor) + tolerance) gaps.push({ start: cursor, end: from })
+    if (station(to) > station(cursor)) cursor = to
+    if (station(cursor) >= length - tolerance) break
+  }
+  if (station(cursor) < length - tolerance) gaps.push({ start: cursor, end })
+  return gaps
 }
 
 /* 仅比较新画的 segments 和同层已有 walls，不借本次操作重写无关旧墙 */

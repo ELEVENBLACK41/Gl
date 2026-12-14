@@ -1,0 +1,116 @@
+/** 用实际三维射线验证墙面槽位、方向与节点拾取 */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+
+import {
+  BoxGeometry,
+  ExtrudeGeometry,
+  Mesh,
+  MeshStandardMaterial,
+  Raycaster,
+  Shape,
+  Vector2,
+  Vector3,
+} from 'three'
+import { expect, test } from 'vitest'
+import { buildJoinedWallPlans, buildRectangleWallSegments, createWallNode } from '../src/index.js'
+import { groupWallFaces } from '../src/wall/render.js'
+
+/* mesh 为同一正式墙，从 offset 指定的方向对准 target 检查材质槽和拾取对象 */
+function hit(mesh: Mesh, offset: Vector3, target = new Vector3(0, 1.5, 0)) {
+  mesh.updateMatrixWorld()
+  const ray = new Raycaster(target.clone().add(offset), offset.clone().normalize().negate())
+  const [result] = ray.intersectObject(mesh)
+  expect(result?.object).toBe(mesh)
+  return result?.face?.materialIndex
+}
+
+/* 平端墙的局部 +Z 为 A 面，绕 Y 旋转后保持与存储方向一致 */
+test('平端墙旋转后两侧可区分，墙顶、墙底和外露端面属于封边', () => {
+  const geometry = new BoxGeometry(4, 3, 0.2)
+  groupWallFaces(geometry)
+  const mesh = new Mesh(geometry, [
+    new MeshStandardMaterial(),
+    new MeshStandardMaterial(),
+    new MeshStandardMaterial(),
+  ])
+  mesh.position.y = 1.5
+  mesh.rotation.y = -Math.PI / 2
+  expect(hit(mesh, new Vector3(-3, 0, 0))).toBe(1)
+  expect(hit(mesh, new Vector3(3, 0, 0))).toBe(2)
+  expect(hit(mesh, new Vector3(0, 4, 0))).toBe(0)
+  expect(hit(mesh, new Vector3(0, -4, 0))).toBe(0)
+  expect(hit(mesh, new Vector3(0, 0, 4))).toBe(0)
+  expect(hit(mesh, new Vector3(0, 0, -4))).toBe(0)
+})
+
+/* 直角短臂把内角拉离原偏移线，沿长墙延伸的边仍是 A 面 */
+test('短墙限长后，轻微倾斜的长墙侧面不能变成灰色封边', () => {
+  const main = createWallNode({ start: [0, 0], end: [4, 0], parentId: 'level', height: 3 })
+  const short = createWallNode({ start: [0, 0], end: [0, 0.15], parentId: 'level', height: 3 })
+  const plan = buildJoinedWallPlans([main, short]).get(main.id)!
+  const shape = new Shape(
+    plan.outer.map(/* [x, z] 移到长墙中心 */ ([x, z]) => new Vector2(x - 2, -z)),
+  )
+  const geometry = new ExtrudeGeometry(shape, { depth: 3, bevelEnabled: false })
+  groupWallFaces(geometry, { normal: [0, 1], center: [2, 0] }, plan)
+  const mesh = new Mesh(geometry, [
+    new MeshStandardMaterial(),
+    new MeshStandardMaterial(),
+    new MeshStandardMaterial(),
+  ])
+  mesh.rotation.x = -Math.PI / 2
+  expect(hit(mesh, new Vector3(0, 0, 1))).toBe(1)
+  expect(hit(mesh, new Vector3(0, 0, -1))).toBe(2)
+})
+
+/* 旧墙网生成重合内角，拉伸合并重复点后，两条对称的斜分界仍应使用封边 */
+test('极窄外框合并顶点后侧壁槽位不偏移', () => {
+  const edges = buildRectangleWallSegments([0, 0], [4, 0.1])
+  edges.push({ start: [0, 0], end: [4, 0.1] }, { start: [0, 0.1], end: [4, 0] })
+  const walls = edges.map(
+    /* segment 是原始外框或未拆对角线 */ (segment) =>
+      createWallNode({ ...segment, parentId: 'level', height: 3 }),
+  )
+  const plan = buildJoinedWallPlans(walls).get(walls[0]!.id)!
+  const shape = new Shape(
+    plan.outer.map(/* 转换底墙楼层坐标 [x, z] */ ([x, z]) => new Vector2(x - 2, -z)),
+  )
+  const geometry = new ExtrudeGeometry(shape, { depth: 3, bevelEnabled: false })
+  groupWallFaces(geometry, { normal: [0, 1], center: [2, 0] }, plan)
+  const mesh = new Mesh(geometry, [
+    new MeshStandardMaterial(),
+    new MeshStandardMaterial(),
+    new MeshStandardMaterial(),
+  ])
+  mesh.rotation.x = -Math.PI / 2
+  for (const x of [-1, 1]) expect(hit(mesh, new Vector3(0, 0, 1), new Vector3(x, 1.5, 0))).toBe(0)
+  expect(hit(mesh, new Vector3(0, 0, -1))).toBe(2)
+})
+
+/* sign 控制墙的存储方向，固定射线从同一物理侧面命中反向重建的墙 */
+test.each([1, -1])('斜墙接角重建后按墙向 %i 识别 A/B 面', (sign) => {
+  const wall = createWallNode({
+    start: [-2 * sign, -2 * sign],
+    end: [2 * sign, 2 * sign],
+    parentId: 'level',
+    height: 3,
+  })
+  const adjacent = createWallNode({ start: [2, 2], end: [4, 1], parentId: 'level', height: 3 })
+  const plan = buildJoinedWallPlans([wall, adjacent]).get(wall.id)!
+  const shape = new Shape(
+    plan.outer.map(/* 将实际接角顶点 [x, z] 映射到拉伸平面 */ ([x, z]) => new Vector2(x, -z)),
+  )
+  const geometry = new ExtrudeGeometry(shape, { depth: 3, bevelEnabled: false })
+  const normal = [-sign * Math.SQRT1_2, sign * Math.SQRT1_2] as const
+  groupWallFaces(geometry, { normal, center: [0, 0] }, plan)
+  const mesh = new Mesh(geometry, [
+    new MeshStandardMaterial(),
+    new MeshStandardMaterial(),
+    new MeshStandardMaterial(),
+  ])
+  mesh.rotation.x = -Math.PI / 2
+  expect(hit(mesh, new Vector3(-2, 0, 2))).toBe(sign === 1 ? 1 : 2)
+  expect(hit(mesh, new Vector3(2, 0, -2))).toBe(sign === 1 ? 2 : 1)
+  expect(hit(mesh, new Vector3(0, 4, 0))).toBe(0)
+  expect(hit(mesh, new Vector3(-4, 0, -4))).toBe(0)
+})
