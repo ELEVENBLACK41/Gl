@@ -1,4 +1,4 @@
-/** 验证场景加载和正式提交都不会静默丢失节点索引 */
+/** 验证场景加载和正式提交的节点索引完整性与快照引用 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import { expect, test, vi } from 'vitest'
@@ -51,4 +51,24 @@ test('合法 ID 完整往返，拒绝丢键的批量提交并保留原快照', (
   if (!result.success) expect(result.error.issues).toContainEqual(expect.objectContaining(issue))
   expect(store.getState()).toBe(before)
   expect(publish).not.toHaveBeenCalled()
+})
+
+/* 在六节点场景中依次新增、等值替换和修改嵌套字段，检查每次发布的节点身份 */
+test('只复用校验后内容相同的节点，已发布的快照保持不可变', () => {
+  const store = createSceneStore(readScene([...ids, 'a', 'b']), registry)
+  const before = store.getState()
+  const child = { id: 'child', type: 'test', parentId: 'root', custom: { points: [1, 2] } }
+  expect(store.addNode(child).success).toBe(true)
+  const added = store.getState()
+  for (const id of Object.keys(before.nodes)) expect(added.nodes[id]).toBe(before.nodes[id])
+
+  expect(store.applyNodeChanges([], [structuredClone(child)]).success).toBe(true)
+  expect(store.getState().nodes.child).toBe(added.nodes.child)
+  expect(store.updateNode(child.id, { custom: { points: [1, 3] } })).toBe(true)
+  const updated = store.getState()
+  expect(updated.nodes.child).not.toBe(added.nodes.child)
+  expect(updated.nodes.root).toBe(before.nodes.root)
+  expect(updated.nodes.child?.custom).toEqual({ points: [1, 3] })
+  expect(added.nodes.child?.custom).toEqual({ points: [1, 2] })
+  expect(Object.isFrozen((added.nodes.child?.custom as typeof child.custom).points)).toBe(true)
 })

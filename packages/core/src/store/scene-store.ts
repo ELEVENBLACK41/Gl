@@ -11,6 +11,28 @@ import { validateSceneDocument } from "../validation/scene-document.js";
 /* 正式文档在读取、订阅和新增回执中使用同一种深只读快照 */
 export type SceneSnapshot = Immutable<SceneDocument>;
 
+/* 比较旧快照的 previous 与校验后的 next，数组按顺序比较，对象忽略键的写入顺序 */
+function sameNodeValue(previous: unknown, next: unknown): boolean {
+  if (Object.is(previous, next)) return true;
+  if (!previous || !next || typeof previous !== "object" || typeof next !== "object") return false;
+  if (Array.isArray(previous)) {
+    if (!Array.isArray(next) || previous.length !== next.length) return false;
+    for (let i = 0; i < previous.length; i++) {
+      if (!sameNodeValue(previous[i], next[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(next)) return false;
+
+  const keys = Object.keys(previous);
+  if (keys.length !== Object.keys(next).length) return false;
+  for (const key of keys) {
+    if (!Object.hasOwn(next, key)) return false;
+    if (!sameNodeValue(Reflect.get(previous, key), Reflect.get(next, key))) return false;
+  }
+  return true;
+}
+
 /* 用 nodeId 定位新增失败的节点，code 和 message 分别供调用方判断和展示 */
 function rejectNodeAddition(nodeId: string, code: string, message: string) {
   return {
@@ -46,6 +68,12 @@ export function createSceneStore(
 
   /* 将已校验的 document 冻结后一次发布，并返回同一份正式快照 */
   function publish(document: SceneDocument): SceneSnapshot {
+    /* 只复用内容未变的旧节点，新快照和索引仍独立发布 */
+    const previous = store.getState().nodes;
+    for (const id of Object.keys(previous)) {
+      const node = previous[id]!;
+      if (sameNodeValue(node, document.nodes[id])) document.nodes[id] = node;
+    }
     const snapshot = freeze(document, true);
     store.setState(snapshot, true);
     return snapshot;
