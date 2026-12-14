@@ -5,22 +5,17 @@ import {
   buildPolygonWallSegments,
   buildRectangleWallSegments,
   createWallPolygonChanges,
-  validateWallPolygonPoint,
   type WallSegment,
 } from '@gl/architecture'
 import { WallPreview } from '@gl/architecture/render'
+import type { DrawingCandidate } from '@gl/editor-web'
 import type { PlanPoint } from '@gl/viewer-web'
 import type { ReactNode } from 'react'
 
 interface WallPreviewProps {
   first: PlanPoint
   vertices?: readonly PlanPoint[]
-  validatePolygonPoint?: (
-    points: readonly PlanPoint[],
-    point: PlanPoint,
-  ) =>
-    | ReturnType<typeof validateWallPolygonPoint>
-    | { kind: 'split-close'; segments: readonly WallSegment[] }
+  candidate?: DrawingCandidate
   opposite: PlanPoint
   height: number
   view: '2d' | '3d'
@@ -103,21 +98,20 @@ function PolygonWallPreview({
   first,
   vertices = [first],
   opposite,
-  validatePolygonPoint = validateWallPolygonPoint,
+  candidate,
   renderMeasurements,
   renderGuides,
   ...display
 }: WallPreviewProps) {
-  const candidate = validatePolygonPoint(vertices, opposite)
   const points =
-    candidate.kind === 'append' || candidate.kind === 'borrowed-close'
+    candidate?.kind === 'append' || candidate?.kind === 'borrowed-close'
       ? [...vertices, opposite]
       : vertices
   const segments =
-    'segments' in candidate
+    candidate && 'segments' in candidate
       ? candidate.segments
-      : buildPolygonWallSegments(points, candidate.kind === 'close')
-  const active = candidate.kind !== 'invalid' && segments.at(-1)
+      : buildPolygonWallSegments(points, candidate?.kind === 'close')
+  const active = candidate && candidate.kind !== 'invalid' && segments.at(-1)
   return (
     <>
       {renderGuides?.(vertices.at(-1) ?? first, active ? active.end : undefined)}

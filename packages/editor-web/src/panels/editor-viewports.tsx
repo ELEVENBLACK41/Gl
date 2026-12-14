@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 /** 双视口编辑器，支持 2D 平面和 3D 场景的组合布局 */
 
 'use client'
@@ -153,7 +153,6 @@ export function EditorViewports({
   const [split, setSplit] = useState(false)
   const views = { '2d': plan, '3d': typeof scene === 'function' ? scene(split) : scene }
   const primaryView = split ? firstView : singleView
-  const layoutActions = split ? selectionActions?.scene : undefined
 
   /* 切换分屏，单视图保留上次选择的模式 */
   function toggleSplit() {
@@ -196,7 +195,9 @@ export function EditorViewports({
       {/* 两个视口共用一个活动楼层选择器 */}
       {floorSelection && <FloorPicker {...floorSelection} />}
       {/* 分屏共用常驻的选中操作入口，避免目标投影出屏时失去操作 */}
-      {/* {layoutActions && <div className="absolute bottom-8 left-2 z-20">{layoutActions}</div>} */}
+      {split && selectionActions?.scene && (
+        <div className="absolute bottom-8 left-2 z-20">{selectionActions.scene}</div>
+      )}
       <p
         role="status"
         className="pointer-events-none absolute bottom-3 left-1/2 z-20 w-max max-w-[90%] -translate-x-1/2 wrap-anywhere rounded-md border border-border bg-background px-3 py-1.5 text-center text-xs text-foreground shadow-sm empty:sr-only"
@@ -213,10 +214,10 @@ export function EditorViewports({
             className={`relative min-h-0 min-w-0 overflow-hidden [container-type:size] ${
               mode === firstView ? 'order-1' : 'order-2'
             } ${
-              floorSelection && mode === primaryView ? '[--view-tools:5.5rem]' : '[--view-tools:3rem]'
-            } ${
-              mode === (split ? '3d' : singleView) && snapping ? '[--snap-tools:2.5rem]' : ''
-            }`}
+              floorSelection && mode === primaryView
+                ? '[--view-tools:5.5rem]'
+                : '[--view-tools:3rem]'
+            } ${mode === (split ? '3d' : singleView) && snapping ? '[--snap-tools:2.5rem]' : ''}`}
           >
             <div
               role="group"

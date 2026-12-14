@@ -1,7 +1,7 @@
 /** 验证 Box 摆放与正式墙体接角轮廓一致 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
-import { checkFloorPlacement, createSceneStore, NodeRegistry } from '@gl/core'
+import { checkFloorPlacement, createSceneStore, getFloorContext, NodeRegistry } from '@gl/core'
 import {
   boxDefinition,
   buildingDefinition,
@@ -11,12 +11,7 @@ import {
   siteDefinition,
 } from '@gl/nodes'
 import { expect, test } from 'vitest'
-import {
-  buildJoinedWallPlans,
-  createWallNode,
-  createWallPolygonValidator,
-  wallDefinition,
-} from '../src/index.js'
+import { createWallNode, createWallPolygonValidator, wallDefinition } from '../src/index.js'
 
 /* ends 提供各墙终点和可选墙厚，用正式快照同时生成显示轮廓和查询输入 */
 function createCorner(...ends: [x: number, z: number, thickness?: number][]) {
@@ -45,25 +40,17 @@ function createCorner(...ends: [x: number, z: number, thickness?: number][]) {
   )
   expect(store.addNodes(walls).success).toBe(true)
   const snapshot = store.getState()
-  const footprints = buildJoinedWallPlans(Object.values(snapshot.nodes))
   const box = createBoxNode({ parentId, position: [-0.5, 0, -0.5] })
 
   /* fields 覆盖默认 Box 参数，mode 指定本次查询是否应用对齐偏移 */
   function check(fields: Partial<typeof box> = {}, mode?: 'snap' | 'reference') {
-    return checkFloorPlacement(
-      { ...box, ...fields },
-      snapshot,
-      registry,
-      undefined,
-      mode,
-      footprints,
-    )
+    return checkFloorPlacement({ ...box, ...fields }, snapshot, registry, { alignmentMode: mode })
   }
   /* extra 提供绘制前已摆放的构件，三种画法共用当前楼层 */
   function drawing(...extra: (typeof box)[]) {
     return createWallPolygonValidator([...walls, ...extra], parentId, { registry, height: 3 })
   }
-  return { check, drawing, box, upperLevel: levels[1]!.id }
+  return { check, drawing, box, snapshot, registry, upperLevel: levels[1]!.id }
 }
 
 /* 前两种画法只取两点，多边形逐段取点；重墙和占用许可应相同 */
@@ -199,4 +186,60 @@ test('极薄斜墙接角前后保持相同的接触容差', () => {
   const joined = createCorner([2, 2, 0.5e-6], [-2, 2])
   expect(single.check({ position: [1, 0, 1] }).status).toBe('clear')
   expect(joined.check({ position: [1, 0, 1] }).status).toBe('clear')
+})
+
+/* 省略可选查询参数也必须使用正式接角 */
+test('公共查询默认使用领域提供的楼层接角', () => {
+  const { snapshot, registry, box } = createCorner([2, 0], [0, 2])
+  expect(checkFloorPlacement(box, snapshot, registry).status).toBe('conflict')
+})
+
+/* 厚度 0.2 米的平行墙允许贴面和沿轴续接，拒绝正反方向穿透 */
+test('绘墙检查平行实体穿透并保留合法接角', () => {
+  const validate = createCorner([4, 0]).drawing()
+  expect(validate([[0, 0.1]], [4, 0.1], 'line').kind).toBe('invalid')
+  expect(validate([[3, 0.1]], [1, 0.1], 'line').kind).toBe('invalid')
+  expect(validate([[0, 2]], [4, 2.1], 'rectangle').kind).toBe('invalid')
+  expect(validate([[0, 0.2]], [4, 0.2], 'line').kind).toBe('close')
+  expect(validate([[4, 0]], [5, 0], 'line').kind).toBe('close')
+  expect(validate([[2, -1]], [2, 1], 'line').kind).toBe('close')
+})
+
+/* 接入长墙链时，远端历史碰撞不能当作本次变化，邻墙的外角仍须检查 */
+test('局部重算只拦截受影响墙角的碰撞', () => {
+  const { box, registry } = createCorner()
+  const chain = Array.from(
+    { length: 12 },
+    /* index 为连续墙段的起点 */ (_, index) =>
+      createWallNode({ parentId: box.parentId, height: 3, start: [index, 0], end: [index + 1, 0] }),
+  )
+  const remote = { ...box, position: [9, 0, 0] as [number, number, number] }
+  const validate = createWallPolygonValidator([...chain, remote], box.parentId, {
+    registry,
+    height: 3,
+  })
+  expect(validate([[0, 0]], [0, 2], 'line').kind).toBe('close')
+  const blocked = createWallPolygonValidator(
+    [...chain, remote, { ...box, id: 'near' }],
+    box.parentId,
+    { registry, height: 3 },
+  )
+  expect(blocked([[0, 0]], [0, 2], 'line').kind).toBe('invalid')
+})
+
+/* 旧构件尚未提供批量轮廓时沿用宿主传入值，已迁移的定义始终读取正式快照 */
+test('旧版自定义接角仍参与查询，过期轮廓不能覆盖领域计算', () => {
+  const { snapshot, registry, box } = createCorner([2, 0], [0, 2])
+  const legacy = new NodeRegistry()
+  legacy.register(boxDefinition)
+  legacy.register({ ...wallDefinition, buildFloorPlans: undefined })
+  const plans = getFloorContext(snapshot, registry).footprints
+  expect(checkFloorPlacement(box, snapshot, legacy).status).toBe('clear')
+  expect(checkFloorPlacement(box, snapshot, legacy, undefined, undefined, plans).status).toBe(
+    'conflict',
+  )
+  expect(checkFloorPlacement(box, snapshot, legacy).status).toBe('clear')
+  expect(checkFloorPlacement(box, snapshot, registry, undefined, undefined, new Map()).status).toBe(
+    'conflict',
+  )
 })

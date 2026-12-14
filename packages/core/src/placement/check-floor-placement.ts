@@ -21,6 +21,7 @@ import {
 } from '../spatial/collision/aabb.js'
 import { overlapsFloorVolumes } from '../spatial/collision/sat.js'
 import type { SceneSnapshot } from '../store/scene-store.js'
+import { getFloorContext } from './floor-context.js'
 
 export type FloorPlacementResult =
   | { status: 'clear'; volume: FloorPlacementVolume; alignment?: FloorAlignmentResult }
@@ -35,6 +36,7 @@ export type FloorPlacementResult =
     }
 
 type LevelNodes = readonly Readonly<BaseNode>[]
+const emptyLevel: LevelNodes = []
 
 /* 每份不可变快照只保留最近一次摆放的邻居，快照释放时一并回收 */
 const placementCache = new WeakMap<
@@ -42,21 +44,23 @@ const placementCache = new WeakMap<
   ReturnType<typeof getNeighborBounds> & { references?: FloorPlanPoint[] }
 >()
 
-/* 优先读取 snapshot 对应的 levelNodes，按 registry 和 footprints 派生 levelId 上排除 movingNodeId 后的占用体 */
+/* snapshot 的正式轮廓优先，legacyPlans 仅供未迁移的定义使用，movingNodeId 排除移动原件 */
 function getNeighborBounds(
   snapshot: SceneSnapshot,
   registry: NodeRegistry,
   levelId: string,
   movingNodeId?: string,
-  footprints?: ReadonlyMap<string, FloorPlanPolygon>,
-  levelNodes?: LevelNodes,
+  legacyPlans?: ReadonlyMap<string, FloorPlanPolygon>,
 ) {
+  const { footprints, nodesByLevel, directPlacementOnly } = getFloorContext(snapshot, registry)
+  const levelNodes = directPlacementOnly ? (nodesByLevel.get(levelId) ?? emptyLevel) : undefined
   const neighbors = []
   for (const node of levelNodes ?? Object.values(snapshot.nodes)) {
     if (node.id === movingNodeId) continue
 
     const definition = registry.get(node.type)
-    const volume = definition?.getFloorPlacementVolume?.(node, footprints?.get(node.id))
+    const plans = definition?.buildFloorPlans ? footprints : legacyPlans
+    const volume = definition?.getFloorPlacementVolume?.(node, plans?.get(node.id))
     if (volume?.levelId !== levelId) continue
     neighbors.push({
       nodeId: node.id,
@@ -66,7 +70,7 @@ function getNeighborBounds(
       approximate: volume.approximate,
     })
   }
-  return { registry, levelId, movingNodeId, footprints, levelNodes, neighbors }
+  return { registry, levelId, movingNodeId, legacyPlans, neighbors }
 }
 
 /* 将 volume 整体平移 dx、dz，保持内孔、外环和预览坐标一致 */
@@ -107,18 +111,24 @@ function getAlignmentCorners(
  * snapshot 已通过文档校验，movingNodeId 用于排除本次移动的原节点
  * 支持落地的候选返回本次参与判定的占用体，供编辑预览直接使用
  * alignmentMode 指定是否测量或吸附，碰撞校验始终使用偏移后的占用体
- * footprints 只提供相邻构件的正式轮廓，候选由自身定义按本次位置生成占地
- * nodesByLevel 与 footprints 必须来自同一份快照，未提供楼层分组时回退到完整节点索引
+ * 正式邻居轮廓与楼层分组由快照和注册表统一派生
  */
 export function checkFloorPlacement(
   candidate: Readonly<BaseNode>,
   snapshot: SceneSnapshot,
   registry: NodeRegistry,
-  movingNodeId?: string,
-  alignmentMode?: FloorAlignmentMode,
-  footprints?: ReadonlyMap<string, FloorPlanPolygon>,
-  nodesByLevel?: ReadonlyMap<string, LevelNodes>,
+  options?: { movingNodeId?: string; alignmentMode?: FloorAlignmentMode } | string,
+  ...legacy: [
+    alignmentMode?: FloorAlignmentMode,
+    footprints?: ReadonlyMap<string, FloorPlanPolygon>,
+    nodesByLevel?: ReadonlyMap<string, LevelNodes>,
+  ]
 ): FloorPlacementResult {
+  /* 兼容旧位置参数，历史调用传入的可选缓存不再覆盖当前快照的领域几何 */
+  const { movingNodeId, alignmentMode } =
+    typeof options === 'object' && options
+      ? options
+      : { movingNodeId: options ?? undefined, alignmentMode: legacy[0] }
   const definition = registry.get(candidate.type)
   if (!definition?.getFloorPlacementVolume) return { status: 'unsupported' }
 
@@ -133,23 +143,15 @@ export function checkFloorPlacement(
   const volume = definition.getFloorPlacementVolume(parsed.data)
   if (!volume) return { status: 'unsupported' }
   const bounds = getAxisAlignedBounds(volume)
-  const levelNodes = nodesByLevel?.get(volume.levelId)
+  const legacyPlans = legacy[1]
   let cached = placementCache.get(snapshot)
   if (
     cached?.registry !== registry ||
     cached.levelId !== volume.levelId ||
     cached.movingNodeId !== movingNodeId ||
-    cached.footprints !== footprints ||
-    cached.levelNodes !== levelNodes
+    cached.legacyPlans !== legacyPlans
   ) {
-    cached = getNeighborBounds(
-      snapshot,
-      registry,
-      volume.levelId,
-      movingNodeId,
-      footprints,
-      levelNodes,
-    )
+    cached = getNeighborBounds(snapshot, registry, volume.levelId, movingNodeId, legacyPlans)
     placementCache.set(snapshot, cached)
   }
   let alignment: FloorAlignmentResult | undefined

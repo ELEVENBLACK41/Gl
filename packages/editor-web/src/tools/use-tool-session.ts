@@ -4,6 +4,7 @@
  *  工具管理中心
  */
 
+import type { NodeRegistry } from '@gl/core'
 import type { PlanNodeRenderer, PlanPoint, PlanReference, SceneNodeRenderer } from '@gl/viewer-web'
 import { useEffectEvent, useLayoutEffect } from 'react'
 import { useNodeSelection } from '../selection/use-node-selection'
@@ -15,7 +16,11 @@ import {
   type TwoPointCommit,
   useNodeDrawing,
 } from './drawing/use-node-drawing'
-import { useNodePlacement } from './placement/use-node-placement'
+import {
+  type PlacementCommit,
+  type PlacementValidation,
+  useNodePlacement,
+} from './placement/use-node-placement'
 import { createPlanToolPointers } from './plan-tool'
 import { useSiteBoundaryDrag } from './site/use-site-boundary-drag'
 
@@ -38,7 +43,7 @@ interface ToolViewports<DrawTool> {
 
 /*
  * activeLevelId 指定取点楼层，reference 提供楼层参考面，planRenderers 和 sceneRenderers 决定各侧的摆放预览能力
- * placementArgs 沿用摆放工具的提交、校验和节点注册入口，两个绘制提交回调由宿主创建正式墙体
+ * onPlaceNode、validatePlacement 和 registry 分别提供摆放工具的提交、校验和节点注册入口，两个绘制提交回调由宿主创建正式墙体
  *
  * site 提供场地轮廓、校验与提交，DrawTool 提供工具标识、初始格距和可选的取点画法
  */
@@ -55,10 +60,12 @@ export function useToolSession<DrawTool extends DrawingTool>(
     wallEndpoints,
     wallBodies,
   }: ToolViewports<DrawTool>,
-  ...placementArgs: Parameters<typeof useNodePlacement>
+  onPlaceNode: PlacementCommit,
+  validatePlacement: PlacementValidation,
+  registry: NodeRegistry,
 ) {
   // 摆放工具
-  const placement = useNodePlacement(...placementArgs)
+  const placement = useNodePlacement(onPlaceNode, validatePlacement, registry)
   /* 绘制工具 */
   const drawing = useNodeDrawing<DrawTool>(
     activeLevelId,

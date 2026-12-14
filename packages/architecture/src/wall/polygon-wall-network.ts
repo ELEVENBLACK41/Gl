@@ -2,6 +2,7 @@
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import {
+  CONTACT_TOLERANCE,
   type FloorPlanPoint,
   getAxisAlignedBounds,
   type NodeRegistry,
@@ -58,8 +59,8 @@ function wallStation(wall: WallNode, point: FloorPlanPoint) {
   return Math.hypot(x - wall.start[0], z - wall.start[1])
 }
 
-/* segment 与 wall 共线时按原墙方向比较投影区间，只有正长度的交集会产生重墙 */
-function overlapsWall(wall: WallNode, segment: { start: FloorPlanPoint; end: FloorPlanPoint }) {
+/* 比较 wall 和 segment 的轴向交集与法向间隙，保留共线重墙规则和非平行接角 */
+function overlapsWall(wall: WallSegment & { thickness: number }, segment: WallSegment) {
   const dx = wall.end[0] - wall.start[0]
   const dz = wall.end[1] - wall.start[1]
   const length = Math.hypot(dx, dz)
@@ -69,10 +70,26 @@ function overlapsWall(wall: WallNode, segment: { start: FloorPlanPoint; end: Flo
   const az = segment.start[1] - wall.start[1]
   const bx = segment.end[0] - wall.start[0]
   const bz = segment.end[1] - wall.start[1]
-  if (Math.abs(ax * uz - az * ux) > 1e-8 || Math.abs(bx * uz - bz * ux) > 1e-8) return false
+  const offset = ax * uz - az * ux
+  const endOffset = bx * uz - bz * ux
+  const collinear = Math.abs(offset) <= 1e-8 && Math.abs(endOffset) <= 1e-8
+  if (!collinear) {
+    const delta = offset - endOffset
+    const spanX = bx - ax
+    const spanZ = bz - az
+    if (delta * delta > 1e-20 * (spanX * spanX + spanZ * spanZ)) return false
+    if (
+      Math.min(wall.thickness, defaultWallThickness) <= CONTACT_TOLERANCE ||
+      (wall.thickness + defaultWallThickness) / 2 - Math.abs(offset) <= CONTACT_TOLERANCE
+    )
+      return false
+  }
   const a = ax * ux + az * uz
   const b = bx * ux + bz * uz
-  return Math.min(length, Math.max(a, b)) - Math.max(0, Math.min(a, b)) > 1e-8
+  return (
+    Math.min(length, Math.max(a, b)) - Math.max(0, Math.min(a, b)) >
+    (collinear ? 1e-8 : CONTACT_TOLERANCE)
+  )
 }
 
 /* nodes 提供正式快照，levelId 限定工作层，placement 提供绘制层高与同层构件的占用能力 */
@@ -93,27 +110,39 @@ export function createWallPolygonValidator(
       if (volume && volume.levelId === levelId) obstacles.push(getAxisAlignedBounds(volume))
     }
   }
-  const endpoints = new Set<string>()
+  const endpoints = new Map<string, WallNode[]>()
   if (obstacles.length) {
     for (const wall of walls.values()) {
-      endpoints.add(String(wall.start))
-      endpoints.add(String(wall.end))
+      for (const point of [wall.start, wall.end]) {
+        const key = String(point)
+        const group = endpoints.get(key)
+        if (group) group.push(wall)
+        else endpoints.set(key, [wall])
+      }
     }
   }
-  let before: ReturnType<typeof buildJoinedWallPlans> | undefined
 
-  /* 用 plan 重算接角，仅复核新增和占地变化的墙，其他历史重叠不影响本次绘制 */
+  /* plan 改变的端点影响相邻墙和另一端的斜接限长，额外两圈只提供计算上下文 */
   function hasConflict(plan: WallPlan) {
     if (!obstacles.length || !placement || !levelId) return false
-    /* 只有拆墙或共享端点才会改变原墙接角，独立绘制时只计算草稿自身的轮廓 */
-    const connected =
-      plan.splits.length ||
-      plan.segments.some(
-        /* start、end 与接角计算一样按同层精确坐标匹配 */
-        ({ start, end }) => endpoints.has(String(start)) || endpoints.has(String(end)),
-      )
-    if (connected) before ??= buildJoinedWallPlans([...walls.values()])
-    const network = new Map(connected ? walls : undefined)
+    const network = new Map<string, WallNode>()
+    const affected = new Set<string>()
+    let frontier: FloorPlanPoint[] = []
+    for (const segment of plan.segments) frontier.push(segment.start, segment.end)
+    for (const { wall } of plan.splits) frontier.push(wall.start, wall.end)
+    for (let depth = 0; depth < 4 && frontier.length; depth++) {
+      const next: FloorPlanPoint[] = []
+      for (const point of frontier) {
+        for (const wall of endpoints.get(String(point)) ?? []) {
+          if (network.has(wall.id)) continue
+          network.set(wall.id, wall)
+          if (depth < 2) affected.add(wall.id)
+          next.push(wall.start, wall.end)
+        }
+      }
+      frontier = next
+    }
+    const before = buildJoinedWallPlans([...network.values()])
     let index = 0
     const { additions, replacements } = createWallPolygonChanges(
       levelId,
@@ -134,8 +163,9 @@ export function createWallPolygonValidator(
     const candidates = [...network.values(), ...additions]
     const after = buildJoinedWallPlans(candidates)
     for (const wall of candidates) {
+      if (walls.get(wall.id) === wall && !affected.has(wall.id)) continue
       const footprint = after.get(wall.id)
-      const previous = before?.get(wall.id)
+      const previous = before.get(wall.id)
       /* 原墙也可能因新接角向外延伸，仅跳过轮廓未变的原墙 */
       if (
         walls.get(wall.id) === wall &&
@@ -175,6 +205,12 @@ export function createWallPolygonValidator(
         ? buildRectangleWallSegments(first, point)
         : (result?.segments ?? buildPolygonWallSegments([...points, point]))
     if (!segments.length) return { kind: 'invalid' as const, reason: '墙段尺寸无效' }
+    for (const [index, segment] of segments.entries()) {
+      for (let i = 0; i < index; i++) {
+        if (overlapsWall({ ...segments[i]!, thickness: defaultWallThickness }, segment))
+          return { kind: 'invalid' as const, reason: '草稿平行墙体重叠' }
+      }
+    }
     const splits = []
     let joins = false
     for (const wall of walls.values()) {

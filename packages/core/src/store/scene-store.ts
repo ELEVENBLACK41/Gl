@@ -1,36 +1,36 @@
 /** 管理场景文档的校验、不可变快照与原子发布 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
-import { freeze, type Immutable } from "immer";
-import { z } from "zod";
-import { createStore } from "zustand/vanilla";
-import type { NodeRegistry } from "../registry/registry.js";
-import type { SceneDocument } from "../schema/index.js";
-import { validateSceneDocument } from "../validation/scene-document.js";
+import { freeze, type Immutable } from 'immer'
+import { z } from 'zod'
+import { createStore } from 'zustand/vanilla'
+import type { NodeRegistry } from '../registry/registry.js'
+import type { SceneDocument } from '../schema/index.js'
+import { validateSceneDocument } from '../validation/scene-document.js'
 
 /* 正式文档在读取、订阅和新增回执中使用同一种深只读快照 */
-export type SceneSnapshot = Immutable<SceneDocument>;
+export type SceneSnapshot = Immutable<SceneDocument>
 
 /* 比较旧快照的 previous 与校验后的 next，数组按顺序比较，对象忽略键的写入顺序 */
 function sameNodeValue(previous: unknown, next: unknown): boolean {
-  if (Object.is(previous, next)) return true;
-  if (!previous || !next || typeof previous !== "object" || typeof next !== "object") return false;
+  if (Object.is(previous, next)) return true
+  if (!previous || !next || typeof previous !== 'object' || typeof next !== 'object') return false
   if (Array.isArray(previous)) {
-    if (!Array.isArray(next) || previous.length !== next.length) return false;
+    if (!Array.isArray(next) || previous.length !== next.length) return false
     for (let i = 0; i < previous.length; i++) {
-      if (!sameNodeValue(previous[i], next[i])) return false;
+      if (!sameNodeValue(previous[i], next[i])) return false
     }
-    return true;
+    return true
   }
-  if (Array.isArray(next)) return false;
+  if (Array.isArray(next)) return false
 
-  const keys = Object.keys(previous);
-  if (keys.length !== Object.keys(next).length) return false;
+  const keys = Object.keys(previous)
+  if (keys.length !== Object.keys(next).length) return false
   for (const key of keys) {
-    if (!Object.hasOwn(next, key)) return false;
-    if (!sameNodeValue(Reflect.get(previous, key), Reflect.get(next, key))) return false;
+    if (!Object.hasOwn(next, key)) return false
+    if (!sameNodeValue(Reflect.get(previous, key), Reflect.get(next, key))) return false
   }
-  return true;
+  return true
 }
 
 /* 用 nodeId 定位新增失败的节点，code 和 message 分别供调用方判断和展示 */
@@ -39,95 +39,95 @@ function rejectNodeAddition(nodeId: string, code: string, message: string) {
     success: false as const,
     error: new z.ZodError([
       {
-        code: "custom",
-        path: ["nodes", nodeId],
+        code: 'custom',
+        path: ['nodes', nodeId],
         message,
         params: { code, nodeId },
       },
     ]),
-  };
+  }
 }
 
 /*
  * 为单个会话创建独立 Store，使用宿主提供的 registry 校验 initialDocument
  * 初始文档非法时抛出校验错误；通过校验的正式快照在发布前深冻结
  */
-export function createSceneStore(
-  initialDocument: unknown,
-  registry: NodeRegistry,
-) {
-  const initial = validateSceneDocument(initialDocument, registry);
+export function createSceneStore(initialDocument: unknown, registry: NodeRegistry) {
+  const initial = validateSceneDocument(initialDocument, registry)
   if (!initial.success) {
-    throw initial.error;
+    throw initial.error
   }
 
   const store = createStore<SceneSnapshot>(
     /* 使用已完成校验的初始文档创建首份快照 */
     () => freeze(initial.data, true),
-  );
+  )
 
-  /* 将已校验的 document 冻结后一次发布，并返回同一份正式快照 */
-  function publish(document: SceneDocument): SceneSnapshot {
+  /* 仅对 changed 中的新建和替换项比较内容，冻结 document 后一次发布 */
+  function publish(document: SceneDocument, changed: Set<string>): SceneSnapshot {
     /* 只复用内容未变的旧节点，新快照和索引仍独立发布 */
-    const previous = store.getState().nodes;
-    for (const id of Object.keys(previous)) {
-      const node = previous[id]!;
-      if (sameNodeValue(node, document.nodes[id])) document.nodes[id] = node;
+    const previous = store.getState().nodes
+    for (const id of changed) {
+      const node = Object.hasOwn(previous, id) ? previous[id] : undefined
+      if (node && sameNodeValue(node, document.nodes[id])) document.nodes[id] = node
     }
-    const snapshot = freeze(document, true);
-    store.setState(snapshot, true);
-    return snapshot;
+    const snapshot = freeze(document, true)
+    store.setState(snapshot, true)
+    return snapshot
   }
 
   /* additions 新增节点，replacements 替换已有节点内容，两者在同一候选文档内校验和发布 */
   function applyNodeChanges(
-    additions: readonly SceneDocument["nodes"][string][],
-    replacements: readonly SceneDocument["nodes"][string][],
-  ):
-    | { success: true; data: SceneSnapshot }
-    | { success: false; error: z.ZodError } {
-    const document = store.getState();
-    if (additions.length === 0 && replacements.length === 0) return { success: true, data: document };
+    additions: readonly SceneDocument['nodes'][string][],
+    replacements: readonly SceneDocument['nodes'][string][],
+  ): { success: true; data: SceneSnapshot } | { success: false; error: z.ZodError } {
+    const document = store.getState()
+    if (additions.length === 0 && replacements.length === 0)
+      return { success: true, data: document }
 
     /* 无原型索引使特殊 ID 也按普通键写入，同一索引同时检查存量与批内重复 */
-    const nodes: SceneDocument["nodes"] = Object.assign(
-      Object.create(null),
-      document.nodes,
-    );
-    const rootNodeIds = [...document.rootNodeIds];
-    const replacedIds = new Set<string>();
+    const nodes: SceneDocument['nodes'] = Object.assign(Object.create(null), document.nodes)
+    const rootNodeIds = [...document.rootNodeIds]
+    const changedIds = new Set<string>()
     for (const node of replacements) {
-      const original = Object.hasOwn(nodes, node.id) ? nodes[node.id] : undefined;
-      if (!original || replacedIds.has(node.id) || original.type !== node.type || original.parentId !== node.parentId) {
-        return rejectNodeAddition(node.id, "invalid_replacement", "替换节点须唯一且保留原类型和父节点");
+      const original = Object.hasOwn(nodes, node.id) ? nodes[node.id] : undefined
+      if (
+        !original ||
+        changedIds.has(node.id) ||
+        original.type !== node.type ||
+        original.parentId !== node.parentId
+      ) {
+        return rejectNodeAddition(
+          node.id,
+          'invalid_replacement',
+          '替换节点须唯一且保留原类型和父节点',
+        )
       }
-      replacedIds.add(node.id);
-      nodes[node.id] = node;
+      changedIds.add(node.id)
+      nodes[node.id] = node
     }
     for (const node of additions) {
       if (Object.hasOwn(nodes, node.id)) {
-        return rejectNodeAddition(
-          node.id,
-          "duplicate_node_id",
-          `节点 ID「${node.id}」已存在`,
-        );
+        return rejectNodeAddition(node.id, 'duplicate_node_id', `节点 ID「${node.id}」已存在`)
       }
-      nodes[node.id] = node;
-      if (node.parentId === null) rootNodeIds.push(node.id);
+      changedIds.add(node.id)
+      nodes[node.id] = node
+      if (node.parentId === null) rootNodeIds.push(node.id)
     }
 
     const result = validateSceneDocument(
       { ...document, nodes, rootNodeIds },
       registry,
-    );
-    if (!result.success) return result;
+      document.nodes,
+    )
+    if (!result.success) return result
 
-    return { success: true, data: publish(result.data) };
+    return { success: true, data: publish(result.data, changedIds) }
   }
 
   /* additions 沿用原有批量新增接口，与混合变更共用一次完整校验 */
-  function addNodes(additions: readonly SceneDocument["nodes"][string][]) {
-    return applyNodeChanges(additions, []);
+  function addNodes(additions: readonly SceneDocument['nodes'][string][]) {
+    return applyNodeChanges(additions, [])
   }
 
   return {
@@ -138,38 +138,26 @@ export function createSceneStore(
     addNodes,
 
     /* 单个 node 沿用批量新增的校验、发布和回执 */
-    addNode(node: SceneDocument["nodes"][string]) {
-      return addNodes([node]);
+    addNode(node: SceneDocument['nodes'][string]) {
+      return addNodes([node])
     },
 
     /* 按 nodeId 更新 fields 中的节点参数，完整校验通过后一次发布，返回是否成功 */
     updateNode(nodeId: string, fields: Readonly<Record<string, unknown>>) {
-      const document = store.getState();
-      const node = Object.hasOwn(document.nodes, nodeId)
-        ? document.nodes[nodeId]
-        : undefined;
-      if (!node) return false;
+      const document = store.getState()
+      const node = Object.hasOwn(document.nodes, nodeId) ? document.nodes[nodeId] : undefined
+      if (!node) return false
 
-      const updatedNode = { ...node, ...fields };
+      const updatedNode = { ...node, ...fields }
       if (
         updatedNode.id !== node.id ||
         updatedNode.type !== node.type ||
         updatedNode.parentId !== node.parentId
       ) {
-        return false;
+        return false
       }
 
-      const result = validateSceneDocument(
-        {
-          ...document,
-          nodes: { ...document.nodes, [nodeId]: updatedNode },
-        },
-        registry,
-      );
-      if (!result.success) return false;
-
-      publish(result.data);
-      return true;
+      return applyNodeChanges([], [updatedNode]).success
     },
-  };
+  }
 }

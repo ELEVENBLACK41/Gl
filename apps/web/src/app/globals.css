@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 /** 定义编辑器主题与面板样式变量 */
 
 @import "@gl/ui-web/styles.css";
@@ -13,6 +13,10 @@
 }
 
 :root {
+  /* 应用入口与编辑器载入时的底色和文字 */
+  --editor-shell-bg: #edf1f4;
+  --editor-shell-fg: #26394b;
+  --editor-entry-fg: #fff;
   /* 三维加载方块的正面、顶面和侧面沿用各自的明暗层次 */
   --editor-loader-1: #fe1e52;
   --editor-loader-1-top: #ff6488;

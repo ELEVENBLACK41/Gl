@@ -3,9 +3,9 @@
 
 import type { PlanPoint } from '@gl/viewer-web'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from 'react'
-import type { DrawingSegment } from './drawing-measurements'
 import type { PlanToolInput } from '../plan-tool'
-import { createDrawToolCursor, type DrawingEndpoint, type DrawingBody } from './draw-tool-cursor'
+import { createDrawToolCursor, type DrawingBody, type DrawingEndpoint } from './draw-tool-cursor'
+import type { DrawingSegment } from './drawing-measurements'
 
 export interface DrawingTool {
   id: string
@@ -17,7 +17,12 @@ export interface DrawingTool {
 export type PolygonPointValidator = (
   points: readonly PlanPoint[],
   point: PlanPoint,
-) => { kind: 'append'; warning?: string } | { kind: 'close' | 'borrowed-close' } | { kind: 'split-close'; segments: readonly DrawingSegment[] } | { kind: 'invalid'; reason: string }
+  shape?: DrawingTool['shape'],
+) =>
+  | { kind: 'append'; warning?: string }
+  | { kind: 'close' | 'borrowed-close' }
+  | { kind: 'split-close'; segments: readonly DrawingSegment[] }
+  | { kind: 'invalid'; reason: string }
 
 /* 宿主按 tool 和 levelId 提交起点 first 与最终吸附点 opposite，失败时返回提示 */
 export type TwoPointCommit<DrawTool> = (
@@ -28,7 +33,13 @@ export type TwoPointCommit<DrawTool> = (
 ) => string | null
 
 /* 以最新场景复核 levelId 中 points 与最终落点 point，再提交新墙 */
-export type PolygonCommit = (levelId: string, points: readonly PlanPoint[], point: PlanPoint) => string | null
+export type PolygonCommit = (
+  levelId: string,
+  points: readonly PlanPoint[],
+  point: PlanPoint,
+) => string | null
+
+export type DrawingCandidate = ReturnType<PolygonPointValidator>
 
 const emptyEndpoints: readonly DrawingEndpoint[] = []
 const emptyVertices: readonly PlanPoint[] = []
@@ -56,10 +67,20 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
     /* 只更新快照候选，已经确认的顶点保持原坐标 */
     () => {
       const enabled = drawTool?.shape === 'line' || drawTool?.shape === 'polygon'
-      cursor?.setTargets(enabled ? wallEndpoints : emptyEndpoints,
-        drawTool?.shape === 'polygon' && vertices.length >= 3 ? firstCorner ?? undefined : undefined, enabled ? wallBodies : undefined, vertices[1])
+      cursor?.setTargets(
+        enabled ? wallEndpoints : emptyEndpoints,
+        drawTool?.shape === 'polygon' && vertices.length >= 3
+          ? (firstCorner ?? undefined)
+          : undefined,
+        enabled ? wallBodies : undefined,
+        vertices[1],
+        firstCorner && validatePolygonPoint
+          ? /* 用共享点列和已吸附的 point 生成一次判定，供两个视口订阅 */
+            (point) => validatePolygonPoint(vertices, point, drawTool?.shape)
+          : undefined,
+      )
     },
-    [cursor, drawTool, wallEndpoints, wallBodies, firstCorner, vertices],
+    [cursor, drawTool, wallEndpoints, wallBodies, firstCorner, vertices, validatePolygonPoint],
   )
   const onEscape = useEffectEvent(
     /* 有取点时先丢弃草稿，再次按下才退出绘制工具 */

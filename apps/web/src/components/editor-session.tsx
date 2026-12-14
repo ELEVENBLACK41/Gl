@@ -19,26 +19,20 @@
 
 'use client'
 /** 建筑领域的相关能力
- *  buildJoinedWallPlans 根据场景中得分墙体构件，计算墙体连接后的平面占地信息
+ *  楼层派生和接角计算由 getSceneLevels 统一提供
  *  createWallPolygonValidator 用于创建墙体多边形绘制的校验器 例如用户通过鼠标绘制墙体轮廓时，需要判断用户点击的点列是否合法
  */
-import {
-  buildJoinedWallPlans,
-  collectWallSnapTargets,
-  createWallPolygonValidator,
-} from '@gl/architecture'
+import { collectWallSnapTargets, createWallPolygonValidator } from '@gl/architecture'
 /**
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
- * checkFloorPlacement 它负责检查一个构件能不能放在当前楼层的指定位置
+ * createEditorOperations 复核每次确认操作
  */
 import {
-  checkFloorPlacement,
   createSceneStore,
   type FloorAlignmentMode,
   type FloorPlacementResult,
   type FloorPlanPolygon,
   type NodeRegistry,
-  type SceneSnapshot,
 } from '@gl/core'
 /**
  * 整个场景的文档的数据结构
@@ -61,71 +55,23 @@ import {
   NodeActionMenu,
   type PlacementNode,
   PlanNodePlacementPreview,
-  resolveFloorMove,
   useToolSession,
 } from '@gl/editor-web'
-import {
-  BuildingNodeSchema,
-  getLevelHeight,
-  type LevelNode,
-  LevelNodeSchema,
-  SiteNodeSchema,
-} from '@gl/nodes'
+import { SiteNodeSchema } from '@gl/nodes'
 import { MoveIcon } from '@gl/ui-web'
 import { type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
-import {
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
 import { daylightPreview } from '@/lib/daylight-preview'
-import { type DrawTool, polygonTool } from '@/lib/drawing-tools'
+import type { DrawTool } from '@/lib/drawing-tools'
+import { createEditorOperations } from '@/lib/editor-operations'
+import { getSceneLevels } from '@/lib/scene-levels'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
 import { BuildPalette } from './build-palette'
 import { SiteDisplay } from './site-display'
 
 const siteReference: PlanReference = { origin: [0, 0, 0], rotation: 0 }
-
-/* 按 nodes 中真实的父链分组楼层，从楼栋顺序和标高派生显示标签 */
-function getLevelGroups(nodes: SceneSnapshot['nodes']) {
-  const levelsByBuilding = new Map<string, LevelNode[]>()
-  for (const node of Object.values(nodes)) {
-    if (node.type !== LevelNodeSchema.shape.type.value) continue
-    const level = LevelNodeSchema.parse(node)
-    const levels = levelsByBuilding.get(level.parentId)
-    if (levels) levels.push(level)
-    else levelsByBuilding.set(level.parentId, [level])
-  }
-
-  return [...levelsByBuilding]
-    .sort(
-      /* 按楼栋 a、b 的稳定 ID 确定首次选择和分组顺序 */
-      ([a], [b]) => a.localeCompare(b),
-    )
-    .map(
-      /* 由同栋 levels 的标高派生从高到低的列表，同标高按稳定 ID 定序 */
-      ([id, levels], index) => ({
-        id,
-        label: `楼栋 ${index + 1}`,
-        levels: levels
-          .sort(
-            /* 先比较 a、b 的标高，标高相同时再比较 ID */
-            (a, b) => b.elevation - a.elevation || a.id.localeCompare(b.id),
-          )
-          .map(
-            /* 通过 level 的标高和所在顺序生成可区分的显示标签 */
-            (level, order) => ({
-              ...level,
-              label: `${levels.length - order} 层 · ${level.elevation} m`,
-            }),
-          ),
-      }),
-    )
-}
 
 /* 校验拖动草稿 points 是否满足场地节点的边界字段约束 */
 function isSiteBoundaryValid(points: readonly PlanPoint[]) {
@@ -174,7 +120,7 @@ function EditableSite({
   registry: NodeRegistry
   activeLevelId: string | null
   levelHeight?: number
-  levelGroups: ReturnType<typeof getLevelGroups>
+  levelGroups: ReturnType<typeof getSceneLevels>['levelGroups']
   buildingId: string | null
   onSelectLevel: (levelId: string) => void
   onPlaceNode: (node: PlacementNode) => string | null
@@ -256,9 +202,6 @@ function EditableSite({
               ? {
                   first: firstCorner,
                   vertices: drawTool.shape === 'polygon' ? vertices : undefined,
-                  /* points 为已取点列，point 是当前画法的最终吸附落点 */
-                  validatePolygonPoint: (points: readonly PlanPoint[], point: PlanPoint) =>
-                    validatePolygonPoint(points, point, drawTool.shape),
                   height: levelHeight,
                   Preview: drawTool.Preview,
                 }
@@ -509,35 +452,31 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
       return { sceneStore: createSceneStore(initialDocument, registry), registry }
     },
   )
-  const { nodes, rootNodeIds } = useSyncExternalStore(
+  const snapshot = useSyncExternalStore(
     sceneStore.subscribe,
     sceneStore.getState,
     sceneStore.getInitialState,
   )
 
-  /* 从已校验的正式节点生成选择项，切层无需重新构建列表 */
-  const levelGroups = useMemo(() => getLevelGroups(nodes), [nodes])
-
-  const defaultLevel = levelGroups[0]?.levels.reduce(
-    /* 在首栋有楼层的楼栋中选择最接近零标高的楼层 */
-    (nearest, level) => (Math.abs(level.elevation) < Math.abs(nearest.elevation) ? level : nearest),
+  const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null)
+  const {
+    activeLevelId,
+    activeLevel,
+    levelHeight,
+    levelGroups,
+    levelNodes,
+    levelLayers,
+    footprints,
+    building,
+    site,
+    x,
+    y,
+    z,
+  } = useMemo(
+    /* 仅文档或选层变化时重建视口所需的数据 */
+    () => getSceneLevels(snapshot, registry, selectedLevelId),
+    [snapshot, registry, selectedLevelId],
   )
-  const [selectedLevelId, setSelectedLevelId] = useState(defaultLevel?.id ?? null)
-  const selectedLevel = selectedLevelId ? nodes[selectedLevelId] : undefined
-  const activeLevel =
-    selectedLevel?.type === LevelNodeSchema.shape.type.value
-      ? LevelNodeSchema.parse(selectedLevel)
-      : defaultLevel
-  const building = activeLevel ? BuildingNodeSchema.parse(nodes[activeLevel.parentId]) : undefined
-  const siteId =
-    building?.parentId ??
-    rootNodeIds.find(
-      /* 无活动楼层时使用第一个可用场地 */
-      (id) => nodes[id]?.type === SiteNodeSchema.shape.type.value,
-    )
-  const site = siteId ? SiteNodeSchema.parse(nodes[siteId]) : undefined
-  const [x, y, z] = building?.position ?? siteReference.origin
-  const activeLevelId = activeLevel?.id ?? null
   const activeLevelForCommit = useRef(activeLevelId)
   useLayoutEffect(
     /* 固定会话的回退选择，供交互开始时保存的提交回调读取当前楼层 */
@@ -547,163 +486,24 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     },
     [activeLevelId, selectedLevelId],
   )
-  const nodesByLevel = useMemo(
-    /* 从正式快照一次索引各楼层的直挂节点，显示多层时共用同一份索引 */
-    () => {
-      const index = new Map<string, SceneSnapshot['nodes'][string][]>()
-      for (const node of Object.values(nodes)) {
-        const levelId = node.parentId
-        if (levelId === null || nodes[levelId]?.type !== LevelNodeSchema.shape.type.value) continue
-        const children = index.get(levelId)
-        if (children) children.push(node)
-        else index.set(levelId, [node])
-      }
-      return index
-    },
-    [nodes],
-  )
-  const levelNodes = activeLevelId ? (nodesByLevel.get(activeLevelId) ?? []) : []
-  const footprints = useMemo(
-    /* 正式节点快照变化时统一派生接角，悬停、选择和相机变化复用同一份轮廓 */
-    () => buildJoinedWallPlans(Object.values(nodes)),
-    [nodes],
-  )
-  const visibleBuilding = levelGroups.find(
-    /* 显示范围只使用活动楼层所属的楼栋 */
-    (group) => group.id === building?.id,
-  )
-  const levelLayers: LevelLayer[] =
-    activeLevel && visibleBuilding
-      ? visibleBuilding.levels
-          .filter(
-            /* 当前层与更低标高的楼层可见，同标高按当前层 ID 区分 */
-            (level) => level.id === activeLevel.id || level.elevation < activeLevel.elevation,
-          )
-          .map(
-            /* 按 level 的楼栋局部标高计算世界坐标原点 */
-            (level) => ({
-              id: level.id,
-              origin: [x, y + level.elevation, z],
-              nodes: nodesByLevel.get(level.id) ?? [],
-            }),
-          )
-      : []
-
-  /* 对比 previousBoundary 和当前场地，防止把过时手势的 points 写入新轮廓 */
-  function commitSiteBoundary(
-    points: readonly PlanPoint[],
-    previousBoundary: readonly PlanPoint[],
-  ) {
-    if (!site) return false
-    const current = SiteNodeSchema.safeParse(sceneStore.getState().nodes[site.id])
-    const currentBoundary = current.success ? current.data.boundary : undefined
-    if (currentBoundary?.length !== previousBoundary.length) return false
-    const matches = currentBoundary.every(
-      /* 将当前的 [x, z] 与手势开始时相同 index 的坐标比较 */
-      ([x, z], index) => {
-        const previous = previousBoundary[index]
-        return previous?.[0] === x && previous[1] === z
-      },
-    )
-    return matches && sceneStore.updateNode(site.id, { boundary: points })
-  }
-
-  /*
-   * 从最新快照校验 node 的占用范围和 alignmentMode，并确认仍属于当前工作楼层
-   * movingNodeId 是移动时排除的原构件
-   */
-  function validatePlacement(
-    node: PlacementNode,
-    movingNodeId?: string,
-    alignmentMode?: FloorAlignmentMode,
-  ) {
-    const snapshot = sceneStore.getState()
-    /* 提交后 React 尚未刷新时，不复用旧楼层索引和接角轮廓 */
-    const current = snapshot.nodes === nodes
-    const result = checkFloorPlacement(
-      node,
-      snapshot,
-      registry,
-      movingNodeId,
-      alignmentMode,
-      current ? footprints : buildJoinedWallPlans(Object.values(snapshot.nodes)),
-      current ? nodesByLevel : undefined,
-    )
-    return 'volume' in result && result.volume.levelId !== activeLevelForCommit.current
-      ? ({ status: 'invalid', reason: '构件所属楼层已切换' } as const)
-      : result
-  }
-
-  const levelHeight =
-    activeLevel && visibleBuilding ? getLevelHeight(activeLevel, visibleBuilding.levels) : undefined
-
-  /* tool 按最终对角或端点 first 与 opposite 构造 levelId 所属的墙组 */
-  function commitTwoPointDrawing(
-    tool: DrawTool,
-    levelId: string,
-    first: PlanPoint,
-    opposite: PlanPoint,
-  ) {
-    if (tool.shape === 'polygon') return '多边形尚未闭合'
-    return commitDrawnWalls(tool, levelId, [first], opposite)
-  }
-
-  /* 用最新快照复核 levelId 的 points 与 point，已有闭合路径由文档保留 */
-  function commitPolygon(levelId: string, points: readonly PlanPoint[], point: PlanPoint) {
-    return commitDrawnWalls(polygonTool, levelId, points, point)
-  }
-
-  /* 按 tool 画法在最新 levelId 墙网上复核 points 与 point，整组通过后一次发布 */
-  function commitDrawnWalls(
-    tool: DrawTool,
-    levelId: string,
-    points: readonly PlanPoint[],
-    point: PlanPoint,
-  ) {
-    if (levelId !== activeLevelForCommit.current || levelHeight === undefined) {
-      return '绘制楼层已切换'
-    }
-    const validate = createWallPolygonValidator(
-      Object.values(sceneStore.getState().nodes),
-      levelId,
-      {
+  const {
+    validatePlacement,
+    commitSiteBoundary,
+    commitTwoPointDrawing,
+    commitPolygon,
+    commitNewNode,
+    commitNodeMove,
+  } = useMemo(
+    /* 工具保留的旧回调也必须读取最新快照与当前工作层 */
+    () =>
+      createEditorOperations(
+        sceneStore,
         registry,
-        height: levelHeight,
-      },
-    )
-    const plan = validate(points, point, tool.shape)
-    if (plan.kind === 'invalid') return plan.reason
-    if (plan.kind === 'append') return '已有墙端点未形成闭环'
-    let changes: ReturnType<typeof tool.createNodes>
-    try {
-      changes = tool.createNodes(levelId, levelHeight, plan)
-    } catch {
-      return '无法构造墙体，请调整落点或按 Esc 取消'
-    }
-    const result = sceneStore.applyNodeChanges(changes.additions, changes.replacements)
-    return result.success ? null : (result.error.issues[0]?.message ?? '无法创建墙体')
-  }
-
-  /* 新建 node 并把场景校验回执转成工具可显示的反馈 */
-  function commitNewNode(node: PlacementNode) {
-    const result = sceneStore.addNode(node)
-    return result.success ? null : (result.error.issues[0]?.message ?? '无法放置构件')
-  }
-
-  /* 核对 source 后将确认的楼层平移交给正式 Store 一次发布 */
-  function commitNodeMove(source: FloorMoveTarget, position: PlacementNode['position']) {
-    const result = resolveFloorMove(
-      source,
-      sceneStore.getState().nodes[source.node.id],
-      position,
-      registry,
-    )
-    if (result.status === 'rejected') return result.reason
-    if (result.status === 'unchanged') return null
-    return sceneStore.updateNode(source.node.id, { position: result.position })
-      ? null
-      : '未能完成移动，请调整落点或按 Esc 取消'
-  }
+        /* 操作确认时读取活动层 */ () => activeLevelForCommit.current,
+        site?.id,
+      ),
+    [sceneStore, registry, site?.id],
+  )
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-1">

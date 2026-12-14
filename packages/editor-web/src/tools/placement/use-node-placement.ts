@@ -1,7 +1,7 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 /** 摆放协调器，管理构件新建与移动的草稿、吸附和确认
  *  主要负责构件得hover和选中状态，鼠标当前悬停在哪个构件，当前选中了哪个构件，2D，3D同步hoverh和选中状态
- *  
+ *
  */
 
 import {
@@ -27,10 +27,10 @@ export type PlacementNode = SceneDocument['nodes'][string] & {
 }
 
 /* 提交 candidate 后返回失败原因，成功时返回 null */
-type PlacementCommit = (candidate: PlacementNode) => string | null
+export type PlacementCommit = (candidate: PlacementNode) => string | null
 
 /* 按 alignmentMode 解析 candidate 的对齐与碰撞，movingNodeId 是移动时排除的原节点 */
-type PlacementValidation = (
+export type PlacementValidation = (
   candidate: PlacementNode,
   movingNodeId?: string,
   alignmentMode?: FloorAlignmentMode,
@@ -176,7 +176,7 @@ export function useNodePlacement(
       draft: {
         node, //当前构建
         intent: moveCommit ? 'move' : 'create', //是新建的还是移动的
-        commit: moveCommit ?? onCommit, // 确认回调 
+        commit: moveCommit ?? onCommit, // 确认回调
         snapProfile: registry.get(node.type)?.snapProfile,
         rawPoint: null, // 鼠标原始落点
         pointView: null, // 哪个视口提供的落点

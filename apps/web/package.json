@@ -17,7 +17,7 @@
     "@gl/viewer-web": "workspace:*",
     "@gl/api-client": "workspace:*",
     "@gl/ui-web": "workspace:*",
-    "next": "16.4.2",
+    "next": "16.4.6",
     "react": "catalog:",
     "react-dom": "catalog:",
     "three": "catalog:",

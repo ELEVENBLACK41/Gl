@@ -72,3 +72,63 @@ test('只复用校验后内容相同的节点，已发布的快照保持不可�
   expect(added.nodes.child?.custom).toEqual({ points: [1, 2] })
   expect(Object.isFrozen((added.nodes.child?.custom as typeof child.custom).points)).toBe(true)
 })
+
+/* 加载和更新均不能静默过滤嵌套数组中的扩展键 */
+test('拒绝会丢失的扩展字段，错误路径指向原始键', () => {
+  const document = readScene(ids)
+  const store = createSceneStore(document, registry)
+  const before = store.getState()
+  const custom = JSON.parse('[{"__proto__":{"label":2}}]')
+  document.nodes.root.custom = custom
+  const result = validateSceneDocument(document, registry)
+  expect(result.success).toBe(false)
+  if (!result.success)
+    expect(result.error.issues[0]?.path).toEqual(['nodes', 'root', 'custom', 0, '__proto__'])
+  expect(store.updateNode('root', { custom })).toBe(false)
+  expect(store.getState()).toBe(before)
+})
+
+/* 缓存只复用字段，所有关系仍需在每次正式提交时检查 */
+test('冻结节点复用不跳过跨节点约束，失败后不改变原快照', () => {
+  const local = new NodeRegistry()
+  const parse = vi.fn(/* 保留字段值并记录实际字段校验次数 */ (value) => value)
+  local.register({
+    type: 'test',
+    schema: BaseNodeSchema.transform(parse),
+    /* 由未修改的子节点观察父级字段，验证跨节点关系 */
+    validateRelations(node, document, context) {
+      if (node.parentId && document.nodes[node.parentId]?.disabled) {
+        context.addIssue({ code: 'custom', message: '父节点已停用' })
+      }
+    },
+  })
+  const store = createSceneStore(readScene(ids), local)
+  const original = store.getState()
+  parse.mockClear()
+  expect(store.updateNode('root', { disabled: true })).toBe(false)
+  expect(parse).toHaveBeenCalledTimes(1)
+  expect(store.getState()).toBe(original)
+  expect(store.updateNode('root', { label: 'ok' })).toBe(true)
+  expect(store.getState().nodes.constructor).toBe(original.nodes.constructor)
+})
+
+/* 任意加载输入都不能通过自行冻结对象绕开注册定义 */
+test('拒绝伪造的冻结节点、父链环和非法索引', () => {
+  const input = readScene(ids)
+  input.nodes.constructor.parentId = 'toString'
+  input.nodes.toString.parentId = 'constructor'
+  expect(validateSceneDocument(input, registry).success).toBe(false)
+  input.nodes.constructor = Object.freeze({ id: 'other', type: 'test', parentId: 'root' })
+  expect(validateSceneDocument(input, registry).success).toBe(false)
+})
+
+/* 对外校验始终返回独立可写数据，Store 内部的引用复用不能泄漏 */
+test('对已发布快照再次校验返回可独立编辑的文档', () => {
+  const store = createSceneStore(readScene(ids), registry)
+  const before = store.getState()
+  const result = validateSceneDocument(before, registry)
+  if (!result.success) throw result.error
+  expect(result.data.nodes.root).not.toBe(before.nodes.root)
+  result.data.nodes.root!.label = '修改'
+  expect(before.nodes.root?.label).toBeUndefined()
+})

@@ -57,33 +57,44 @@ test('摆放复用同层占用与参考点，移动排除自身，提交后读�
   const schema = box.extend({ level: z.string() })
   /* 空轮廓触发长方体四角回退，同时记录参考点派生次数 */
   const floorplan = vi.fn(() => [])
-  local.register({ type: 'test:box', schema, getFloorPlacementVolume: volume, floorplan })
+  local.register({ type: 'floor', schema: BaseNodeSchema })
+  local.register({
+    type: 'test:box',
+    placementLevel: 'parent',
+    schema,
+    getFloorPlacementVolume: volume,
+    floorplan,
+  })
   const a = schema.parse({
     id: 'a',
     type: 'test:box',
-    parentId: null,
+    parentId: 'A',
     level: 'A',
     position: [0, 0, 0],
   })
-  const b = { ...a, id: 'b', level: 'B' }
+  const b = { ...a, id: 'b', parentId: 'B', level: 'B' }
   const store = createSceneStore(
     {
       schemaVersion: 1,
       units: 'meters',
-      rootNodeIds: ['a', 'b'],
-      nodes: { a, b },
+      rootNodeIds: ['A', 'B'],
+      nodes: {
+        A: { id: 'A', type: 'floor', parentId: null },
+        B: { id: 'B', type: 'floor', parentId: null },
+        a,
+        b,
+      },
     },
     local,
   )
   const snapshot = store.getState()
-  const groups = new Map([
-    ['A', [snapshot.nodes.a!]],
-    ['B', [snapshot.nodes.b!]],
-  ])
   const candidate = { ...a, id: 'draft', position: [1.04, 0, 0.04] } satisfies typeof a
   /* 对同一快照下的 node 切换 mode，movingId 只在移动时传入 */
   function query(node: typeof a, mode: 'reference' | 'snap', movingId?: string) {
-    return checkFloorPlacement(node, snapshot, local, movingId, mode, undefined, groups)
+    return checkFloorPlacement(node, snapshot, local, {
+      movingNodeId: movingId,
+      alignmentMode: mode,
+    })
   }
   const reference = query(candidate, 'reference')
   const snapped = query(candidate, 'snap')
@@ -100,12 +111,17 @@ test('摆放复用同层占用与参考点，移动排除自身，提交后读�
     status: 'clear',
     alignment: { guides: [] },
   })
-  /* 无分组时也必须随快照失效，不能依靠分组引用变化触发刷新 */
+  /* 历史参数仍须排除自身并返回吸附信息，旧分组不能替换快照派生 */
+  expect(checkFloorPlacement(b, snapshot, local, b.id, 'snap')).toMatchObject({
+    status: 'clear',
+    alignment: { guides: [] },
+  })
+  /* 同一楼层的缓存也必须随正式快照失效 */
   expect(checkFloorPlacement(b, snapshot, local).status).toBe('conflict')
   expect(store.updateNode('b', { position: [5, 0, 0] })).toBe(true)
-  expect(checkFloorPlacement(b, store.getState(), local, undefined, 'reference').status).toBe(
-    'clear',
-  )
+  expect(
+    checkFloorPlacement(b, store.getState(), local, { alignmentMode: 'reference' }).status,
+  ).toBe('clear')
 })
 
 /* 由 id、外环 outer 和可选内孔 holes 创建测试用拉伸体 */
@@ -129,13 +145,10 @@ function check(moving: Solid, neighbor: Solid, snap = false) {
     },
     registry,
   )
-  return checkFloorPlacement(
-    moving,
-    store.getState(),
-    registry,
-    moving.id,
-    snap ? 'snap' : undefined,
-  )
+  return checkFloorPlacement(moving, store.getState(), registry, {
+    movingNodeId: moving.id,
+    alignmentMode: snap ? 'snap' : undefined,
+  })
 }
 
 /* 验证两种移动方向都得到 expected，避免候选和邻居使用不同的几何规则 */

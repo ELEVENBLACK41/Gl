@@ -1,13 +1,14 @@
 /** 直墙节点的注册定义与归属约束
  *  此文件说明了墙体具备哪些能力，假设有100面墙，100面墙都有各自得数据，但是共用一份Definition定义，墙体的几何计算和楼层局部占用体计算都由Definition提供得能力
  *  类似于组件 组件是共用得只不过参数是不同得
- *  
+ *
  */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import type { NodeDefinition } from '@gl/core'
 import { LevelNodeSchema, validateParentType } from '@gl/nodes'
 import { getWallGeometry } from './geometry.js'
+import { buildJoinedWallPlans } from './joins.js'
 import { buildWallPlanGeometry } from './plan.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 
@@ -23,6 +24,8 @@ export const wallDefinition = {
   type: WallNodeSchema.shape.type.value, // type: 'architecture:wall' .shape取得内部各个字段得定义，再取type 继续范文value得到字符串architecture:wall
   schema: WallNodeSchema,
   floorplan: buildWallPlanGeometry,
+  placementLevel: 'parent',
+  buildFloorPlans: buildJoinedWallPlans,
   /* node 提供高度和楼层，接角墙沿正式 footprint 拉伸，独立直墙保留长方体快速路径 */
   getFloorPlacementVolume(node, footprint) {
     if (footprint) return { levelId: node.parentId, footprint, minY: 0, maxY: node.height }

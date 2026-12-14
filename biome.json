@@ -41,6 +41,22 @@
   "css": { "parser": { "tailwindDirectives": true } },
   "overrides": [
     {
+      "includes": [
+        "packages/{core,nodes,architecture,viewer-web,editor-web,ui-web}/{src,test}/**",
+        "apps/web/{src,test,e2e}/**"
+      ],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnusedImports": "error",
+            "noUnusedVariables": "error",
+            "noUnreachable": "error",
+            "useHookAtTopLevel": "error"
+          }
+        }
+      }
+    },
+    {
       "includes": ["packages/{core,nodes,architecture,viewer-web,editor-web,ui-web}/src/**"],
       "linter": { "rules": { "style": { "noCommonJs": "error" } } }
     },
