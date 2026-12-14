@@ -124,6 +124,11 @@ test('同层墙批次只在依赖变化时失效', () => {
   store.addNode(createBoxNode({ parentId: level, position: [3, 0, 5] }))
   expect(getFloorContext(store.getState(), registry).footprints.get(a.id)).toBe(before)
   store.updateNode(b.id, { start: [1, 0] })
+  /* 从共端点移动到墙身得到新的 T 接轮廓，继续移离才恢复平端 */
+  const junction = getFloorContext(store.getState(), registry).footprints.get(a.id)
+  expect(junction?.outer).toContainEqual([1, 0])
+  expect(junction).not.toBe(before)
+  store.updateNode(b.id, { start: [1, 0.5] })
   expect(getFloorContext(store.getState(), registry).footprints.has(a.id)).toBe(false)
 })
 

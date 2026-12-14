@@ -35,9 +35,35 @@ interface ConvexPart {
   boundary?: ReadonlyMap<FloorPlanPoint, FloorPlanPoint>
 }
 
+/* 将外环 outer 中仅在一个顶点相接的区域分开，避免跨越接点剖分并误判真实边界 */
+function splitTouchingRings(outer: FloorPlanRing) {
+  const rings: FloorPlanRing[] = []
+  const path: FloorPlanPoint[] = []
+  const positions = new Map<string, number>()
+  for (const point of outer) {
+    const key = String(point)
+    const index = positions.get(key)
+    if (index !== undefined) {
+      const ring = path.splice(index)
+      for (const vertex of ring) positions.delete(String(vertex))
+      if (ring.length >= 3) rings.push(ring)
+    }
+    positions.set(key, path.length)
+    path.push(point)
+  }
+  if (path.length >= 3) rings.push(path)
+  return rings
+}
+
 /* 仅分解带孔或凹形占地，outer 和 holes 共享同一套顶点索引 */
 function convexParts({ outer, holes }: FloorPlanPolygon): ConvexPart[] {
-  if (!holes?.length && isConvex(outer)) return [{ ring: outer }]
+  if (!holes?.length) {
+    if (isConvex(outer)) return [{ ring: outer }]
+    const regions = splitTouchingRings(outer)
+    if (regions.length > 1) {
+      return regions.flatMap(/* ring 为一个独立的简单区域 */ (ring) => convexParts({ outer: ring }))
+    }
+  }
   const rings = [outer, ...(holes ?? [])]
   const boundary = new Map<FloorPlanPoint, FloorPlanPoint>()
   for (const ring of rings) {

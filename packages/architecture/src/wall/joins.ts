@@ -1,19 +1,21 @@
-/** 从正式墙中心线派生同层端点斜接轮廓，保持每面墙独立拾取
+/** 从正式墙中心线派生同层端点和墙身接角轮廓，保持每面墙独立拾取
  *  墙体的斜相交的算法
  */
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import { getWallGeometry } from './geometry.js'
 import { buildWallRing } from './plan.js'
-import { WallNodeSchema } from './schema.js'
+import { wallJunctionSegments } from './wall-junctions.js'
 
 interface WallEnd {
   id: string
   point: FloorPlanPoint
   opposite: FloorPlanPoint
   levelId: string
+  height: number
+  isCut: boolean
   direction: FloorPlanPoint
   length: number
   halfThickness: number
@@ -146,6 +148,10 @@ function joinObliqueWalls(a: WallEnd, b: WallEnd, ends: ReadonlyMap<string, Wall
 
 /* group 内的墙按方向排序，ends 提供另一端的接角范围，相邻两墙共享扇区角点 */
 function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, WallEnd[]>) {
+  const crossesBody = group.some(/* end 是原墙内部临时切点或正式端点 */ (end) => end.isCut)
+  /* 异高支墙的正式端点可能恰好与同高墙的临时交点重合 */
+  if (crossesBody && group.some(/* 对照同一接点首墙高度 */ (end) => end.height !== group[0]!.height))
+    return false
   if (hasOverlappingDirections(group)) return false
   const directions = group.map(
     /* end.direction 指向墙身，angle 是楼层 XZ 平面的方向角 */
@@ -180,6 +186,8 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
       getInsetLimit(a, ends) / Math.max(0, dx * ax + dz * az),
       getInsetLimit(b, ends) / Math.max(0, dx * bx + dz * bz),
     )
+    /* 墙身两侧必须保持原宽，短余段无法容纳交点时保留整组原墙带 */
+    if (crossesBody && scale < 1) return false
     corners.push([x + dx * scale, z + dz * scale])
   }
 
@@ -192,35 +200,65 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
   return true
 }
 
-/* 按 nodes 中的楼层和精确端点分组，为同端点墙体派生共用分界 */
+/* parts 沿原墙有序，依次走右侧和反向左侧，T 接贯通侧省去往返接点的内部线 */
+function joinWallSides(parts: WallEnd[]) {
+  const outer: FloorPlanPoint[] = []
+  for (const forward of [true, false]) {
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[forward ? i : parts.length - 1 - i]!
+      const from = part.ring[forward ? 0 : 2]!
+      const to = part.ring[forward ? 1 : 3]!
+      if (i === 0) outer.push(from)
+      else if (part.bevels.has(forward ? 3 : 1) && outer.at(-1) !== from) {
+        /* 两侧扇区分界在交点相遇，保留交点两边各自的墙角 */
+        outer.push(forward ? part.point : part.opposite, from)
+      }
+      outer.push(to)
+      if (i === parts.length - 1) {
+        const bevel = part.bevels.get(forward ? 1 : 3)
+        if (bevel) outer.push(bevel)
+      }
+    }
+  }
+  return outer
+}
+
+/* 按 nodes 中的楼层和临时分段端点求接角，向视口和摆放查询返回原墙 ID */
 export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
   const ends = new Map<string, WallEnd[]>()
-  const joined = new Map<string, WallEnd>()
-  for (const node of nodes) {
-    if (node.type !== WallNodeSchema.shape.type.value) continue
-    const wall = WallNodeSchema.parse(node)
-    const geometry = getWallGeometry(wall)
+  const parts = new Map<string, WallEnd[]>()
+  const joined = new Set<string>()
+  for (const { wall, start, end } of wallJunctionSegments(nodes)) {
+    const geometry = getWallGeometry({ start, end, thickness: wall.thickness })
     if (!geometry) continue
     const { normal, length, halfThickness } = geometry
-    const ring = buildWallRing(wall.start, wall.end, geometry)
+    const ring = buildWallRing(start, end, geometry)
     const bevels = new Map<number, FloorPlanPoint>()
     for (const atStart of [true, false]) {
-      const point = atStart ? wall.start : wall.end
+      const point = atStart ? start : end
       const direction: FloorPlanPoint = atStart ? [normal[1], -normal[0]] : [-normal[1], normal[0]]
       const key = endKey(wall.parentId, point)
       const group = ends.get(key) ?? []
-      group.push({
+      const entry: WallEnd = {
         id: wall.id,
         point,
-        opposite: atStart ? wall.end : wall.start,
+        opposite: atStart ? end : start,
         levelId: wall.parentId,
+        height: wall.height,
+        isCut: atStart ? start !== wall.start : end !== wall.end,
         direction,
         length,
         halfThickness,
         ring,
         bevels,
         atStart,
-      })
+      }
+      if (atStart) {
+        const segments = parts.get(wall.id) ?? []
+        segments.push(entry)
+        parts.set(wall.id, segments)
+      }
+      group.push(entry)
       ends.set(key, group)
     }
   }
@@ -228,27 +266,17 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
   for (const group of ends.values()) {
     if (group.length > 2) {
       if (joinWallJunction(group, ends)) {
-        for (const end of group) joined.set(end.id, end)
+        for (const end of group) joined.add(end.id)
       }
       continue
     }
     const [a, b] = group
     if (group.length !== 2 || !a || !b) continue
     if (!joinRightAngle(a, b) && !joinObliqueWalls(a, b, ends)) continue
-    joined.set(a.id, a)
-    joined.set(b.id, b)
+    joined.add(a.id)
+    joined.add(b.id)
   }
   const plans = new Map<string, FloorPlanPolygon>()
-  for (const { id, ring, bevels } of joined.values()) {
-    plans.set(id, {
-      outer: ring.flatMap(
-        /* 在原端面边的 point 后插入削角分界顶点 */
-        (point, index) => {
-          const bevel = bevels.get(index)
-          return bevel ? [point, bevel] : [point]
-        },
-      ),
-    })
-  }
+  for (const id of joined) plans.set(id, { outer: joinWallSides(parts.get(id)!) })
   return plans
 }
