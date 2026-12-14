@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -690,8 +690,10 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     return commitDrawnWalls(levelId, (height) => {
       const walls = polygonTool.createNodes(levelId, height, result.segments)
       for (const split of result.splits) {
+        /* 新墙段只继承楼层和构造尺寸，原墙的扩展字段与引用留在首段 */
+        const { parentId, height: wallHeight, thickness } = split.wall
         for (const segment of split.segments.slice(1)) {
-          walls.push(createWallNode({ ...split.wall, ...segment }))
+          walls.push(createWallNode({ parentId, height: wallHeight, thickness, ...segment }))
         }
       }
       return walls

@@ -1,7 +1,7 @@
 /** 规划 Polygon 与同层正式墙的接入、分段及闭合 */
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
-import { projectToSegmentInterior, type FloorPlanPoint } from '@gl/core'
+import { type FloorPlanPoint, projectToSegmentInterior } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import { buildPolygonWallSegments, planWallPolygonClosure } from './polygon.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
@@ -12,14 +12,21 @@ export function collectWallEndpoints(nodes: Iterable<Readonly<BaseNode>>, levelI
 }
 
 /* 对 levelId 的正式墙建立端点列表与墙身索引，两种吸附共享同一次快照读取 */
-export function collectWallSnapTargets(nodes: Iterable<Readonly<BaseNode>>, levelId: string | null) {
+export function collectWallSnapTargets(
+  nodes: Iterable<Readonly<BaseNode>>,
+  levelId: string | null,
+) {
   const endpoints: { nodeId: string; point: FloorPlanPoint; height: number }[] = []
   const bodies = new Map<string, { start: FloorPlanPoint; end: FloorPlanPoint; height: number }>()
   for (const node of nodes) {
-    if (!levelId || node.parentId !== levelId || node.type !== WallNodeSchema.shape.type.value) continue
+    if (!levelId || node.parentId !== levelId || node.type !== WallNodeSchema.shape.type.value)
+      continue
     const { start, end, height } = WallNodeSchema.parse(node)
     bodies.set(node.id, { start, end, height })
-    endpoints.push({ nodeId: node.id, point: start, height }, { nodeId: node.id, point: end, height })
+    endpoints.push(
+      { nodeId: node.id, point: start, height },
+      { nodeId: node.id, point: end, height },
+    )
   }
   return { endpoints, bodies }
 }
@@ -53,11 +60,15 @@ function overlapsWall(wall: WallNode, segment: { start: FloorPlanPoint; end: Flo
 }
 
 /* nodes 提供正式墙快照；预览和提交都按 levelId 内原墙的存储方向计划分段 */
-export function createWallPolygonValidator(nodes: Iterable<Readonly<BaseNode>>, levelId: string | null) {
+export function createWallPolygonValidator(
+  nodes: Iterable<Readonly<BaseNode>>,
+  levelId: string | null,
+) {
   const walls: WallNode[] = []
   for (const node of nodes) {
     if (node.parentId === levelId && node.type === WallNodeSchema.shape.type.value) {
-      walls.push(WallNodeSchema.parse(node))
+      /* 首段沿用原墙 ID，保留快照中的扩展字段，几何计算使用校验后的墙体参数 */
+      walls.push({ ...node, ...WallNodeSchema.parse(node) })
     }
   }
 
@@ -76,27 +87,44 @@ export function createWallPolygonValidator(nodes: Iterable<Readonly<BaseNode>>, 
       const endStation = wallStation(wall, point)
       if (endStation !== null) joins = true
       /* 草稿与旧墙部分或全部重叠都会产生双层墙，独立的 T 接仍可通过 */
-      if (segments.some(
-        /* segment 是待创建的新墙，包括草稿首边拆出的两个部分 */
-        (segment) => overlapsWall(wall, segment),
-      )) return { kind: 'invalid' as const, reason: '墙段与已有墙重叠' }
+      if (
+        segments.some(
+          /* segment 是待创建的新墙，包括草稿首边拆出的两个部分 */
+          (segment) => overlapsWall(wall, segment),
+        )
+      )
+        return { kind: 'invalid' as const, reason: '墙段与已有墙重叠' }
 
       const cuts = new Map<number, FloorPlanPoint>()
       for (const contact of [first, point]) {
         const station = contact === point ? endStation : wallStation(wall, contact)
-        if (station !== null && station > 0 &&
-          (contact[0] !== wall.end[0] || contact[1] !== wall.end[1])) cuts.set(station, contact)
+        if (
+          station !== null &&
+          station > 0 &&
+          (contact[0] !== wall.end[0] || contact[1] !== wall.end[1])
+        )
+          cuts.set(station, contact)
       }
       if (cuts.size) {
         const ordered = [...cuts].sort(/* 按原墙起点到接点的距离排序 */ ([a], [b]) => a - b)
-        splits.push({ wall, segments: buildPolygonWallSegments([
-          wall.start, ...ordered.map(/* 每个接点沿用草稿的精确坐标 */ ([, cut]) => cut), wall.end,
-        ]) })
+        splits.push({
+          wall,
+          segments: buildPolygonWallSegments([
+            wall.start,
+            ...ordered.map(/* 每个接点沿用草稿的精确坐标 */ ([, cut]) => cut),
+            wall.end,
+          ]),
+        })
       }
     }
     if (result.kind !== 'append') return { ...result, splits }
     /* 与正式墙接上即可结束本条草稿，是否构成房间取决于新旧墙的实际连通关系 */
-    if (joins) return { kind: 'borrowed-close' as const, segments: buildPolygonWallSegments([...points, point]), splits }
+    if (joins)
+      return {
+        kind: 'borrowed-close' as const,
+        segments: buildPolygonWallSegments([...points, point]),
+        splits,
+      }
     return result
   }
 }
