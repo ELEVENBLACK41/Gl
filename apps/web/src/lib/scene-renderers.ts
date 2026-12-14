@@ -4,13 +4,15 @@
 import { wallDisplay } from '@gl/architecture/render'
 import { boxDisplay } from '@gl/nodes/render'
 import type { PlanNodeRenderer, SceneNodeRenderer } from '@gl/viewer-web'
+import { memo } from 'react'
 import { sceneDefinitions } from './scene-registry'
 
 const displays = [wallDisplay, boxDisplay]
 
 export const sceneRenderers: ReadonlyMap<string, SceneNodeRenderer> = new Map(
   displays.map(
-    /* 使用 type 将三维 Renderer 绑定到构件 */ ({ type, Renderer }) => [type, Renderer] as const,
+    /* 按 type 注册一次 Renderer，宿主的正式节点与接角轮廓只在变化时更换引用 */
+    ({ type, Renderer }) => [type, memo<SceneNodeRenderer>(Renderer)] as const,
   ),
 )
 

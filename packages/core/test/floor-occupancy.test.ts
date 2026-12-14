@@ -8,6 +8,7 @@ import {
   createSceneStore,
   type NodeDefinition,
   NodeRegistry,
+  validateSceneDocument,
 } from '../src/index.js'
 import { BaseNodeSchema } from '../src/schema/index.js'
 
@@ -43,6 +44,21 @@ registry.register({
 } satisfies NodeDefinition<z.infer<typeof box>>)
 
 type Solid = z.infer<typeof prism> | z.infer<typeof box>
+
+/* 公开校验返回的可写文档即便只浅冻结外壳，也不能复用上次查询的包围盒 */
+test('可写文档原地修改位置后重新计算碰撞', () => {
+  const neighbor = box.parse({ id: 'a', type: 'test:box', parentId: null, position: [10, 0, 0] })
+  const result = validateSceneDocument(
+    { schemaVersion: 1, units: 'meters', nodes: { a: neighbor }, rootNodeIds: ['a'] },
+    registry,
+  )
+  if (!result.success) throw result.error
+  const document = Object.freeze(result.data)
+  const candidate = { ...neighbor, id: 'b', position: [0, 0, 0] }
+  expect(checkFloorPlacement(candidate, document, registry).status).toBe('clear')
+  document.nodes.a!.position = [0, 0, 0]
+  expect(checkFloorPlacement(candidate, document, registry).status).toBe('conflict')
+})
 
 /* 同一快照只派生当前楼层的邻居，切层、移动原件和正式提交后不能沿用旧结果 */
 test('摆放复用同层占用与参考点，移动排除自身，提交后读取新位置', () => {

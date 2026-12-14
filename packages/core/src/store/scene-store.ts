@@ -11,6 +11,14 @@ import { validateSceneDocument } from '../validation/scene-document.js'
 /* 正式文档在读取、订阅和新增回执中使用同一种深只读快照 */
 export type SceneSnapshot = Immutable<SceneDocument>
 
+/* 仅记录 Store 真正发布的快照，外部可写文档和浅冻结对象不能共享空间缓存 */
+const snapshots = new WeakSet<SceneSnapshot>()
+
+/* 判断 snapshot 能否按对象身份复用派生结果 */
+export function isSceneSnapshot(snapshot: SceneSnapshot) {
+  return snapshots.has(snapshot)
+}
+
 /* 比较旧快照的 previous 与校验后的 next，数组按顺序比较，对象忽略键的写入顺序 */
 function sameNodeValue(previous: unknown, next: unknown): boolean {
   if (Object.is(previous, next)) return true
@@ -58,20 +66,29 @@ export function createSceneStore(initialDocument: unknown, registry: NodeRegistr
     throw initial.error
   }
 
+  snapshots.add(initial.data)
   const store = createStore<SceneSnapshot>(
     /* 使用已完成校验的初始文档创建首份快照 */
-    () => freeze(initial.data, true),
+    () => initial.data,
   )
 
-  /* 仅对 changed 中的新建和替换项比较内容，冻结 document 后一次发布 */
+  /* 对已冻结的 document 只比较 changed 中的节点，整批等值时不触发订阅 */
   function publish(document: SceneDocument, changed: Set<string>): SceneSnapshot {
-    /* 只复用内容未变的旧节点，新快照和索引仍独立发布 */
-    const previous = store.getState().nodes
+    const previous = store.getState()
+    const unchanged: string[] = []
     for (const id of changed) {
-      const node = Object.hasOwn(previous, id) ? previous[id] : undefined
-      if (node && sameNodeValue(node, document.nodes[id])) document.nodes[id] = node
+      const node = Object.hasOwn(previous.nodes, id) ? previous.nodes[id] : undefined
+      if (node && sameNodeValue(node, document.nodes[id])) unchanged.push(id)
     }
-    const snapshot = freeze(document, true)
+    if (unchanged.length === changed.size) return previous
+    let snapshot: SceneSnapshot = document
+    if (unchanged.length) {
+      /* 仅混合批次需要重新组装索引，保留等值节点引用以复用几何 */
+      const nodes = { ...document.nodes }
+      for (const id of unchanged) nodes[id] = previous.nodes[id]!
+      snapshot = freeze({ ...document, nodes }, true)
+    }
+    snapshots.add(snapshot)
     store.setState(snapshot, true)
     return snapshot
   }

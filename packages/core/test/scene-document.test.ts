@@ -73,6 +73,48 @@ test('只复用校验后内容相同的节点，已发布的快照保持不可�
   expect(Object.isFrozen((added.nodes.child?.custom as typeof child.custom).points)).toBe(true)
 })
 
+/* 等值替换不能使订阅和空间缓存失效，混合批次仍然只发布一次 */
+test('整批等值时保留快照和订阅，实际修改只替换变化的节点', () => {
+  const store = createSceneStore(readScene(['root', 'a']), registry)
+  const before = store.getState()
+  const publish = vi.fn()
+  store.subscribe(publish)
+  const root = { ...before.nodes.root! }
+  const a = { ...before.nodes.a! }
+  expect(store.applyNodeChanges([], [root, a])).toMatchObject({ success: true, data: before })
+  expect(store.updateNode('a', { parentId: 'root' })).toBe(true)
+  expect(store.getState()).toBe(before)
+  expect(publish).not.toHaveBeenCalled()
+  expect(store.applyNodeChanges([], [root, { ...a, label: '新值' }]).success).toBe(true)
+  expect(store.getState().nodes.root).toBe(before.nodes.root)
+  expect(store.getState().nodes.a?.label).toBe('新值')
+  expect(publish).toHaveBeenCalledTimes(1)
+})
+
+/* 模拟扩展回调在通用校验结束后尝试改写根列表、父链和嵌套字段 */
+test('领域校验只能读取候选，不能改写待发布的文档', () => {
+  const local = new NodeRegistry(
+    /* document 的根列表和节点字典都参与通用关系校验 */
+    (document) => {
+      expect(Reflect.set(document.rootNodeIds, 0, 'missing')).toBe(false)
+      expect(Reflect.deleteProperty(document.nodes, 'root')).toBe(false)
+    },
+  )
+  local.register({
+    type: 'test',
+    schema: BaseNodeSchema,
+    /* node 与文档索引中的节点共用深只读数据 */
+    validateRelations(node, document) {
+      expect(Reflect.set(node, 'parentId', 'missing')).toBe(false)
+      const custom = document.nodes[node.id]?.custom
+      if (custom && typeof custom === 'object') expect(Reflect.set(custom, 'x', 2)).toBe(false)
+    },
+  })
+  const store = createSceneStore(readScene(['root']), local)
+  expect(store.updateNode('root', { custom: { x: 1 } })).toBe(true)
+  expect(store.getState().nodes.root).toMatchObject({ parentId: null, custom: { x: 1 } })
+})
+
 /* 加载和更新均不能静默过滤嵌套数组中的扩展键 */
 test('拒绝会丢失的扩展字段，错误路径指向原始键', () => {
   const document = readScene(ids)

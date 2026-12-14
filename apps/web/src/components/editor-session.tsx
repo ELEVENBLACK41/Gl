@@ -27,13 +27,7 @@ import { collectWallSnapTargets, createWallPolygonValidator } from '@gl/architec
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
  * createEditorOperations 复核每次确认操作
  */
-import {
-  createSceneStore,
-  type FloorAlignmentMode,
-  type FloorPlacementResult,
-  type FloorPlanPolygon,
-  type NodeRegistry,
-} from '@gl/core'
+import { createSceneStore, type NodeRegistry } from '@gl/core'
 /**
  * 整个场景的文档的数据结构
  */
@@ -49,11 +43,8 @@ import {
   Editor3D,
   EditorViewports,
   EnvironmentPanel,
-  type FloorMoveTarget,
   getFloorMoveTarget,
-  type LevelLayer,
   NodeActionMenu,
-  type PlacementNode,
   PlanNodePlacementPreview,
   useToolSession,
 } from '@gl/editor-web'
@@ -79,6 +70,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
 }
 
 /*
+ * levels 提供工作范围和楼层坐标，operations 提供预览校验与正式提交入口
  * 将 boundary 和拖动草稿同时交给二维、三维视口，onCommit 校对正式点列后提交确认坐标
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
  * levelNodes 提供活动楼层的可编辑构件，levelLayers 提供三维显示范围和各层原点，footprints 提供共享占地
@@ -91,57 +83,42 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
  * scene 由 Editor3D 组装三维画布和编辑工具，宿主提供 SiteDisplay
  */
 function EditableSite({
-  boundary,
-  onCommit,
-  referenceOrigin,
-  referenceRotation,
-  levelNodes,
-  levelLayers,
-  footprints,
+  levels,
+  operations,
   registry,
-  activeLevelId,
-  levelHeight,
-  levelGroups,
-  buildingId,
   onSelectLevel,
-  onPlaceNode,
-  onCommitTwoPointDrawing,
-  onCommitPolygon,
-  onMoveNode,
-  validatePlacement,
 }: {
-  boundary: readonly PlanPoint[] | undefined
-  onCommit: (points: readonly PlanPoint[], previousBoundary: readonly PlanPoint[]) => boolean
-  referenceOrigin: [number, number, number]
-  referenceRotation: number
-  levelNodes: readonly SceneDocument['nodes'][string][]
-  levelLayers: readonly LevelLayer[]
-  footprints: ReadonlyMap<string, FloorPlanPolygon>
+  levels: ReturnType<typeof getSceneLevels>
+  operations: ReturnType<typeof createEditorOperations>
   registry: NodeRegistry
-  activeLevelId: string | null
-  levelHeight?: number
-  levelGroups: ReturnType<typeof getSceneLevels>['levelGroups']
-  buildingId: string | null
   onSelectLevel: (levelId: string) => void
-  onPlaceNode: (node: PlacementNode) => string | null
-  onCommitTwoPointDrawing: (
-    tool: DrawTool,
-    levelId: string,
-    first: PlanPoint,
-    opposite: PlanPoint,
-  ) => string | null
-  onCommitPolygon: (
-    levelId: string,
-    points: readonly PlanPoint[],
-    point: PlanPoint,
-  ) => string | null
-  onMoveNode: (source: FloorMoveTarget, position: PlacementNode['position']) => string | null
-  validatePlacement: (
-    node: PlacementNode,
-    movingNodeId?: string,
-    alignmentMode?: FloorAlignmentMode,
-  ) => FloorPlacementResult
 }) {
+  const {
+    activeLevelId,
+    activeLevel,
+    levelHeight,
+    levelGroups,
+    levelNodes,
+    levelLayers,
+    footprints,
+    building,
+    site,
+    x,
+    y,
+    z,
+  } = levels
+  const {
+    commitSiteBoundary: onCommit,
+    commitTwoPointDrawing: onCommitTwoPointDrawing,
+    commitPolygon: onCommitPolygon,
+    commitNewNode: onPlaceNode,
+    commitNodeMove: onMoveNode,
+    validatePlacement,
+  } = operations
+  const boundary = site?.boundary
+  const buildingId = building?.id ?? null
+  const referenceOrigin: [number, number, number] = [x, y + (activeLevel?.elevation ?? 0), z]
+  const referenceRotation = building?.rotation ?? siteReference.rotation
   const reference: PlanReference = { origin: referenceOrigin, rotation: referenceRotation }
   const [navigation] = useState(
     /* 两个视口共用一个取景会话，场地编辑和正式文档更新不重建它 */
@@ -459,24 +436,12 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
   )
 
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null)
-  const {
-    activeLevelId,
-    activeLevel,
-    levelHeight,
-    levelGroups,
-    levelNodes,
-    levelLayers,
-    footprints,
-    building,
-    site,
-    x,
-    y,
-    z,
-  } = useMemo(
+  const levels = useMemo(
     /* 仅文档或选层变化时重建视口所需的数据 */
     () => getSceneLevels(snapshot, registry, selectedLevelId),
     [snapshot, registry, selectedLevelId],
   )
+  const { activeLevelId, site } = levels
   const activeLevelForCommit = useRef(activeLevelId)
   useLayoutEffect(
     /* 固定会话的回退选择，供交互开始时保存的提交回调读取当前楼层 */
@@ -486,14 +451,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     },
     [activeLevelId, selectedLevelId],
   )
-  const {
-    validatePlacement,
-    commitSiteBoundary,
-    commitTwoPointDrawing,
-    commitPolygon,
-    commitNewNode,
-    commitNodeMove,
-  } = useMemo(
+  const operations = useMemo(
     /* 工具保留的旧回调也必须读取最新快照与当前工作层 */
     () =>
       createEditorOperations(
@@ -509,24 +467,10 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     <div className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-1">
       {/* 当前场地的双视口编辑会话 */}
       <EditableSite
-        boundary={site?.boundary}
-        onCommit={commitSiteBoundary}
-        referenceOrigin={[x, y + (activeLevel?.elevation ?? 0), z]}
-        referenceRotation={building?.rotation ?? siteReference.rotation}
-        activeLevelId={activeLevelId}
-        levelHeight={levelHeight}
-        levelGroups={levelGroups}
-        buildingId={building?.id ?? null}
-        onSelectLevel={setSelectedLevelId}
-        onPlaceNode={commitNewNode}
-        onCommitTwoPointDrawing={commitTwoPointDrawing}
-        onCommitPolygon={commitPolygon}
-        onMoveNode={commitNodeMove}
-        validatePlacement={validatePlacement}
-        levelNodes={levelNodes}
-        levelLayers={levelLayers}
-        footprints={footprints}
+        levels={levels}
+        operations={operations}
         registry={registry}
+        onSelectLevel={setSelectedLevelId}
       />
     </div>
   )

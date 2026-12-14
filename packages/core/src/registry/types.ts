@@ -1,6 +1,7 @@
 /** 定义节点注册、平面几何和楼层摆放的公共数据契约 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
+import type { Immutable } from 'immer'
 import type { z } from 'zod'
 import type { BaseNode, SceneDocument } from '../schema/index.js'
 import type { FloorBox, FloorPrism } from '../spatial/collision/aabb.js'
@@ -44,7 +45,11 @@ export interface NodeDefinition<N extends BaseNode = BaseNode> {
     footprint?: FloorPlanPolygon,
   ): FloorPlacementVolume | null
   /* 校验已解析的 node 与 document 的领域关系，通过 context 返回文档路径上的错误 领域关系校验*/
-  validateRelations?(node: N, document: Readonly<SceneDocument>, context: z.RefinementCtx): void
+  validateRelations?(
+    node: Immutable<N>,
+    document: Immutable<SceneDocument>,
+    context: z.RefinementCtx,
+  ): void
 }
 
 /**

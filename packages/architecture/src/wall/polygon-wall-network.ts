@@ -2,7 +2,6 @@
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import {
-  CONTACT_TOLERANCE,
   type FloorPlanPoint,
   getAxisAlignedBounds,
   type NodeRegistry,
@@ -13,7 +12,7 @@ import type { BaseNode } from '@gl/core/schema'
 import { createWallNode, defaultWallThickness } from './create.js'
 import { wallDefinition } from './definition.js'
 import { buildRectangleWallSegments } from './draft.js'
-import type { WallSegment } from './geometry.js'
+import { getWallGeometry, type WallSegment } from './geometry.js'
 import { buildJoinedWallPlans } from './joins.js'
 import { buildPolygonWallSegments, planWallPolygonClosure } from './polygon.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
@@ -59,7 +58,19 @@ function wallStation(wall: WallNode, point: FloorPlanPoint) {
   return Math.hypot(x - wall.start[0], z - wall.start[1])
 }
 
-/* 比较 wall 和 segment 的轴向交集与法向间隙，保留共线重墙规则和非平行接角 */
+/* 用 segment 的实际长度和 thickness 构造平端墙带，同层平面相交统一按单位高度精判 */
+function wallBounds(segment: WallSegment, thickness: number) {
+  const geometry = getWallGeometry({ ...segment, thickness })
+  if (!geometry) return null
+  const { center, length, rotation } = geometry
+  return getAxisAlignedBounds({
+    position: [center[0], 0, center[1]],
+    size: [length, 1, thickness],
+    rotation,
+  })
+}
+
+/* 比较已有 wall 和草稿 segment，中心线真正相交时允许接角，其余斜墙按墙带精判 */
 function overlapsWall(wall: WallSegment & { thickness: number }, segment: WallSegment) {
   const dx = wall.end[0] - wall.start[0]
   const dz = wall.end[1] - wall.start[1]
@@ -72,24 +83,33 @@ function overlapsWall(wall: WallSegment & { thickness: number }, segment: WallSe
   const bz = segment.end[1] - wall.start[1]
   const offset = ax * uz - az * ux
   const endOffset = bx * uz - bz * ux
-  const collinear = Math.abs(offset) <= 1e-8 && Math.abs(endOffset) <= 1e-8
-  if (!collinear) {
-    const delta = offset - endOffset
-    const spanX = bx - ax
-    const spanZ = bz - az
-    if (delta * delta > 1e-20 * (spanX * spanX + spanZ * spanZ)) return false
-    if (
-      Math.min(wall.thickness, defaultWallThickness) <= CONTACT_TOLERANCE ||
-      (wall.thickness + defaultWallThickness) / 2 - Math.abs(offset) <= CONTACT_TOLERANCE
-    )
-      return false
-  }
   const a = ax * ux + az * uz
   const b = bx * ux + bz * uz
-  return (
-    Math.min(length, Math.max(a, b)) - Math.max(0, Math.min(a, b)) >
-    (collinear ? 1e-8 : CONTACT_TOLERANCE)
-  )
+  const min = Math.min(a, b)
+  const max = Math.max(a, b)
+  const axialOverlap = Math.min(length, max) - Math.max(0, min)
+  if (Math.abs(offset) <= 1e-8 && Math.abs(endOffset) <= 1e-8) return axialOverlap > 1e-8
+
+  /* 草稿在原墙轴向最多外扩半个墙厚，法向两侧都无交集时也无需构造占用体 */
+  const half = defaultWallThickness / 2
+  const reach = wall.thickness / 2 + half
+  if (min >= length + half || max <= -half) return false
+  if (Math.min(offset, endOffset) >= reach || Math.max(offset, endOffset) <= -reach) return false
+
+  const delta = offset - endOffset
+  const spanX = bx - ax
+  const spanZ = bz - az
+  /* 交点须同时落在两条有限中心线上，近似平行时直接按完整墙带精判 */
+  if (delta * delta > 1e-20 * (spanX * spanX + spanZ * spanZ)) {
+    const t = offset / delta
+    if (t >= -1e-10 && t <= 1 + 1e-10) {
+      const station = a + (b - a) * t
+      if (station >= -1e-8 && station <= length + 1e-8) return false
+    }
+  }
+  const first = wallBounds(wall, wall.thickness)
+  const second = wallBounds(segment, defaultWallThickness)
+  return !!first && !!second && overlapsFloorVolumes(first, second)
 }
 
 /* nodes 提供正式快照，levelId 限定工作层，placement 提供绘制层高与同层构件的占用能力 */

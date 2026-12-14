@@ -1,6 +1,7 @@
 /** 统一校验场景节点索引、字段、父链和已注册的领域关系 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
+import { freeze } from 'immer'
 import { z } from 'zod'
 import type { NodeRegistry } from '../registry/registry.js'
 import { type BaseNode, type SceneDocument, SceneDocumentSchema } from '../schema/index.js'
@@ -237,6 +238,8 @@ export function validateSceneDocument(
     .transform(
       /* 通用关系有效后，使用 registry 中的领域规则校验 document，并向 context 报错 */
       (document, context) => {
+        /* 通用关系已确定，领域规则只读同一候选，禁止回写父链或嵌套参数 */
+        freeze(document, true)
         registry.validateDocument?.(document, context)
         for (const node of Object.values(document.nodes)) {
           registry.get(node.type)?.validateRelations?.(node, document, context)

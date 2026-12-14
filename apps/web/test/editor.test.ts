@@ -101,6 +101,18 @@ test('创建、移动与画墙复核最新快照，失败不发布且不影响�
   expect(other.store.getState()).toBe(original)
 })
 
+/* 非正方形绕 Y 轴转动后，平面轮廓保留原起角和绕向 */
+test('Box 平面四角使用楼层坐标，忽略高度并保留旋转方向', () => {
+  const box = createBoxNode({ parentId: 'level', position: [3, 7, 5] })
+  const rotated = { ...box, size: [4, 1, 2], rotation: Math.PI / 2 }
+  expect(boxDefinition.floorplan(rotated)[0]?.outer).toEqual([
+    [2, 7],
+    [2, 3],
+    [4, 3],
+    [4, 7],
+  ])
+})
+
 /* 其他构件变化保留轮廓，邻墙变化重算当前层的接角 */
 test('同层墙批次只在依赖变化时失效', () => {
   const { store, registry, level } = session()

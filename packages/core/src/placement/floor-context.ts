@@ -3,7 +3,7 @@
 
 import type { NodeRegistry } from '../registry/registry.js'
 import type { FloorPlanPolygon, NodeDefinition } from '../registry/types.js'
-import type { SceneSnapshot } from '../store/scene-store.js'
+import { isSceneSnapshot, type SceneSnapshot } from '../store/scene-store.js'
 
 type Node = SceneSnapshot['nodes'][string]
 interface FloorContext {
@@ -40,8 +40,10 @@ function getPlans(nodes: Node[], definition: NodeDefinition) {
 
 /* 从同一 snapshot 和 registry 获取只读索引，正式轮廓不由查询调用者手工拼接 */
 export function getFloorContext(snapshot: SceneSnapshot, registry: NodeRegistry): FloorContext {
-  const entries = contexts.get(snapshot) ?? new WeakMap<NodeRegistry, FloorContext>()
-  const cached = entries.get(registry)
+  const entries = isSceneSnapshot(snapshot)
+    ? (contexts.get(snapshot) ?? new WeakMap<NodeRegistry, FloorContext>())
+    : undefined
+  const cached = entries?.get(registry)
   if (cached) return cached
   const nodesByLevel = new Map<string, Node[]>()
   const footprints = new Map<string, FloorPlanPolygon>()
@@ -65,11 +67,14 @@ export function getFloorContext(snapshot: SceneSnapshot, registry: NodeRegistry)
       else groups.set(definition, [node])
     }
     for (const [definition, group] of groups) {
-      for (const [id, plan] of getPlans(group, definition)) footprints.set(id, plan)
+      const plans = entries ? getPlans(group, definition) : definition.buildFloorPlans!(group)
+      for (const [id, plan] of plans) footprints.set(id, plan)
     }
   }
   const context = { nodesByLevel, footprints, directPlacementOnly }
-  entries.set(registry, context)
-  contexts.set(snapshot, entries)
+  if (entries) {
+    entries.set(registry, context)
+    contexts.set(snapshot, entries)
+  }
   return context
 }

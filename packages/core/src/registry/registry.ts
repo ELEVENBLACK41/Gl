@@ -1,6 +1,7 @@
 /** 注册宿主启用的节点类型和业务文档规则 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
+import type { Immutable } from 'immer'
 import type { z } from 'zod'
 import type { SceneDocument } from '../schema/index.js'
 import type { NodeDefinition } from './types.js'
@@ -10,7 +11,7 @@ export class NodeRegistry {
   /* validateDocument 由宿主按业务文档类型提供，允许通用注册表加载空场景 */
   constructor(
     readonly validateDocument?: (
-      document: Readonly<SceneDocument>,
+      document: Immutable<SceneDocument>,
       context: z.RefinementCtx,
     ) => void,
   ) {}

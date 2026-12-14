@@ -20,7 +20,7 @@ import {
   getVolumeCorners,
 } from '../spatial/collision/aabb.js'
 import { overlapsFloorVolumes } from '../spatial/collision/sat.js'
-import type { SceneSnapshot } from '../store/scene-store.js'
+import { isSceneSnapshot, type SceneSnapshot } from '../store/scene-store.js'
 import { getFloorContext } from './floor-context.js'
 
 export type FloorPlacementResult =
@@ -70,7 +70,7 @@ function getNeighborBounds(
       approximate: volume.approximate,
     })
   }
-  return { registry, levelId, movingNodeId, legacyPlans, neighbors }
+  return { registry, levelId, movingNodeId, neighbors }
 }
 
 /* 将 volume 整体平移 dx、dz，保持内孔、外环和预览坐标一致 */
@@ -144,15 +144,16 @@ export function checkFloorPlacement(
   if (!volume) return { status: 'unsupported' }
   const bounds = getAxisAlignedBounds(volume)
   const legacyPlans = legacy[1]
-  let cached = placementCache.get(snapshot)
+  /* 旧调用传入的轮廓可能原地变化，和普通可写文档一样逐次查询 */
+  const cacheable = isSceneSnapshot(snapshot) && !legacyPlans
+  let cached = cacheable ? placementCache.get(snapshot) : undefined
   if (
     cached?.registry !== registry ||
     cached.levelId !== volume.levelId ||
-    cached.movingNodeId !== movingNodeId ||
-    cached.legacyPlans !== legacyPlans
+    cached.movingNodeId !== movingNodeId
   ) {
     cached = getNeighborBounds(snapshot, registry, volume.levelId, movingNodeId, legacyPlans)
-    placementCache.set(snapshot, cached)
+    if (cacheable) placementCache.set(snapshot, cached)
   }
   let alignment: FloorAlignmentResult | undefined
   if (alignmentMode) {

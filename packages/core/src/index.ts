@@ -19,7 +19,11 @@ export type {
   FloorAlignmentGuide,
   FloorAlignmentMode,
 } from './spatial/alignment/floor-alignment.js'
-export { CONTACT_TOLERANCE, getAxisAlignedBounds } from './spatial/collision/aabb.js'
+export {
+  CONTACT_TOLERANCE,
+  getAxisAlignedBounds,
+  getVolumeCorners,
+} from './spatial/collision/aabb.js'
 export { overlapsFloorVolumes } from './spatial/collision/sat.js'
 export { projectToSegmentInterior } from './spatial/geometry/project-to-segment.js'
 export { measureNearestAxisAngle, measurePlanSegment } from './spatial/measurement/plan-segment.js'
@@ -29,7 +33,9 @@ export { createSceneStore, type SceneSnapshot } from './store/scene-store.js'
 import type { NodeRegistry } from './registry/registry.js'
 import { validateSceneDocument as validate } from './validation/scene-document.js'
 
-/* 对外校验 input 始终按 registry 重新解析，只有 Store 内部能提供可信的旧索引 */
+/* 对外按 registry 校验 input 后返回独立可写文档，Store 内部直接使用冻结候选 */
 export function validateSceneDocument(input: unknown, registry: NodeRegistry) {
-  return validate(input, registry)
+  const result = validate(input, registry)
+  if (result.success) result.data = structuredClone(result.data)
+  return result
 }

@@ -1,7 +1,13 @@
 /** 验证 Box 摆放与正式墙体接角轮廓一致 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
-import { checkFloorPlacement, createSceneStore, getFloorContext, NodeRegistry } from '@gl/core'
+import {
+  checkFloorPlacement,
+  createSceneStore,
+  getFloorContext,
+  NodeRegistry,
+  validateSceneDocument,
+} from '@gl/core'
 import {
   boxDefinition,
   buildingDefinition,
@@ -205,6 +211,28 @@ test('绘墙检查平行实体穿透并保留合法接角', () => {
   expect(validate([[2, -1]], [2, 1], 'line').kind).toBe('close')
 })
 
+/* 非平行墙只有中心线实际交汇时才可接角，墙身贴面和接触容差仍然有效 */
+test('微小斜率不能绕过墙身穿透检查，保留真实的 T 接和斜交', () => {
+  const validate = createCorner([4, 0]).drawing()
+  expect(validate([[1, 0.1]], [3, 0.1001], 'line').kind).toBe('invalid')
+  expect(validate([[3, 0.15]], [1, 0.1], 'line').kind).toBe('invalid')
+  expect(validate([[1, 5e-9]], [3, 1.5e-8], 'line').kind).toBe('invalid')
+  expect(validate([[3, 1.5e-8]], [1, 5e-9], 'line').kind).toBe('invalid')
+  expect(validate([[1, 0.2]], [3, 0.2001], 'line').kind).toBe('close')
+  expect(validate([[1, 0.1]], [3, 0], 'line').kind).toBe('close')
+  expect(validate([[1, 0.1]], [3, -0.1], 'line').kind).toBe('close')
+  expect(validate([[4, 0]], [5, 0.1], 'line').kind).toBe('close')
+})
+
+/* 长墙两端的穿入量分处接触容差两侧，调转画法仍应拦截同一处穿透 */
+test('近似平行墙按完整墙带判定，正反绘制结果相同', () => {
+  const validate = createCorner([5000, 0]).drawing()
+  const start = [0, 0.19999925] as const
+  const end = [5000, 0.199998751] as const
+  expect(validate([start], end, 'line').kind).toBe('invalid')
+  expect(validate([end], start, 'line').kind).toBe('invalid')
+})
+
 /* 接入长墙链时，远端历史碰撞不能当作本次变化，邻墙的外角仍须检查 */
 test('局部重算只拦截受影响墙角的碰撞', () => {
   const { box, registry } = createCorner()
@@ -227,6 +255,20 @@ test('局部重算只拦截受影响墙角的碰撞', () => {
   expect(blocked([[0, 0]], [0, 2], 'line').kind).toBe('invalid')
 })
 
+/* 可写文档复用节点引用时，楼层分组和构件批次都不能命中旧轮廓 */
+test('修改可写文档的墙端和父级后，重新派生接角与楼层分组', () => {
+  const { snapshot, registry, box, upperLevel } = createCorner([2, 0], [0, 2])
+  const result = validateSceneDocument(snapshot, registry)
+  if (!result.success) throw result.error
+  const document = result.data
+  const wall = getFloorContext(document, registry).nodesByLevel.get(box.parentId)![0]!
+  expect(getFloorContext(document, registry).footprints.has(wall.id)).toBe(true)
+  document.nodes[wall.id]!.start = [1, 0]
+  expect(getFloorContext(document, registry).footprints.has(wall.id)).toBe(false)
+  document.nodes[wall.id]!.parentId = upperLevel
+  expect(getFloorContext(document, registry).nodesByLevel.get(upperLevel)).toEqual([wall])
+})
+
 /* 旧构件尚未提供批量轮廓时沿用宿主传入值，已迁移的定义始终读取正式快照 */
 test('旧版自定义接角仍参与查询，过期轮廓不能覆盖领域计算', () => {
   const { snapshot, registry, box } = createCorner([2, 0], [0, 2])
@@ -237,6 +279,14 @@ test('旧版自定义接角仍参与查询，过期轮廓不能覆盖领域计�
   expect(checkFloorPlacement(box, snapshot, legacy).status).toBe('clear')
   expect(checkFloorPlacement(box, snapshot, legacy, undefined, undefined, plans).status).toBe(
     'conflict',
+  )
+  const mutable = new Map(plans)
+  expect(checkFloorPlacement(box, snapshot, legacy, undefined, undefined, mutable).status).toBe(
+    'conflict',
+  )
+  mutable.clear()
+  expect(checkFloorPlacement(box, snapshot, legacy, undefined, undefined, mutable).status).toBe(
+    'clear',
   )
   expect(checkFloorPlacement(box, snapshot, legacy).status).toBe('clear')
   expect(checkFloorPlacement(box, snapshot, registry, undefined, undefined, new Map()).status).toBe(
