@@ -34,28 +34,39 @@ export type FloorPlacementResult =
       alignment?: FloorAlignmentResult
     }
 
-/* 从 snapshot 提取 levelId 上的占用体，registry 按需使用正式 footprints，排除 movingNodeId 原件 */
-function* getNeighborBounds(
+type LevelNodes = readonly Readonly<BaseNode>[]
+
+/* 每份不可变快照只保留最近一次摆放的邻居，快照释放时一并回收 */
+const placementCache = new WeakMap<
+  SceneSnapshot,
+  ReturnType<typeof getNeighborBounds> & { references?: FloorPlanPoint[] }
+>()
+
+/* 优先读取 snapshot 对应的 levelNodes，按 registry 和 footprints 派生 levelId 上排除 movingNodeId 后的占用体 */
+function getNeighborBounds(
   snapshot: SceneSnapshot,
   registry: NodeRegistry,
   levelId: string,
   movingNodeId?: string,
   footprints?: ReadonlyMap<string, FloorPlanPolygon>,
+  levelNodes?: LevelNodes,
 ) {
-  for (const node of Object.values(snapshot.nodes)) {
+  const neighbors = []
+  for (const node of levelNodes ?? Object.values(snapshot.nodes)) {
     if (node.id === movingNodeId) continue
 
     const definition = registry.get(node.type)
     const volume = definition?.getFloorPlacementVolume?.(node, footprints?.get(node.id))
     if (volume?.levelId !== levelId) continue
-    yield {
+    neighbors.push({
       nodeId: node.id,
       node,
       floorplan: definition?.floorplan,
       bounds: getAxisAlignedBounds(volume),
       approximate: volume.approximate,
-    }
+    })
   }
+  return { registry, levelId, movingNodeId, footprints, levelNodes, neighbors }
 }
 
 /* 将 volume 整体平移 dx、dz，保持内孔、外环和预览坐标一致 */
@@ -82,12 +93,12 @@ function getAlignmentCorners(
   bounds: FloorBounds,
   floorplan?: FloorPlanGeometryBuilder,
 ) {
+  if (bounds.footprint) return bounds.footprint.outer
+  const polygons = floorplan?.(node)
   const corners =
-    bounds.footprint?.outer ??
-    floorplan?.(node).flatMap(
-      /* 取注册轮廓中每个多边形的外环顶点 */
-      ({ outer }) => outer,
-    )
+    polygons?.length === 1
+      ? polygons[0]!.outer
+      : polygons?.flatMap(/* 复合构件取各部分的外环顶点 */ ({ outer }) => outer)
   return corners?.length ? corners : getVolumeCorners(bounds)
 }
 
@@ -97,6 +108,7 @@ function getAlignmentCorners(
  * 支持落地的候选返回本次参与判定的占用体，供编辑预览直接使用
  * alignmentMode 指定是否测量或吸附，碰撞校验始终使用偏移后的占用体
  * footprints 只提供相邻构件的正式轮廓，候选由自身定义按本次位置生成占地
+ * nodesByLevel 与 footprints 必须来自同一份快照，未提供楼层分组时回退到完整节点索引
  */
 export function checkFloorPlacement(
   candidate: Readonly<BaseNode>,
@@ -105,6 +117,7 @@ export function checkFloorPlacement(
   movingNodeId?: string,
   alignmentMode?: FloorAlignmentMode,
   footprints?: ReadonlyMap<string, FloorPlanPolygon>,
+  nodesByLevel?: ReadonlyMap<string, LevelNodes>,
 ): FloorPlacementResult {
   const definition = registry.get(candidate.type)
   if (!definition?.getFloorPlacementVolume) return { status: 'unsupported' }
@@ -120,25 +133,48 @@ export function checkFloorPlacement(
   const volume = definition.getFloorPlacementVolume(parsed.data)
   if (!volume) return { status: 'unsupported' }
   const bounds = getAxisAlignedBounds(volume)
-  const neighbors = getNeighborBounds(snapshot, registry, volume.levelId, movingNodeId, footprints)
-  const measured = alignmentMode ? [...neighbors] : undefined
-  const alignment =
-    measured && alignmentMode
-      ? resolveFloorAlignment(
-          getAlignmentCorners(parsed.data, bounds, definition.floorplan),
-          measured.flatMap(
-            /* 优先使用视口同款正式轮廓，其次使用构件登记的平面几何 */
-            ({ node, floorplan, bounds }) => getAlignmentCorners(node, bounds, floorplan),
-          ),
-          alignmentMode,
-        )
-      : undefined
+  const levelNodes = nodesByLevel?.get(volume.levelId)
+  let cached = placementCache.get(snapshot)
+  if (
+    cached?.registry !== registry ||
+    cached.levelId !== volume.levelId ||
+    cached.movingNodeId !== movingNodeId ||
+    cached.footprints !== footprints ||
+    cached.levelNodes !== levelNodes
+  ) {
+    cached = getNeighborBounds(
+      snapshot,
+      registry,
+      volume.levelId,
+      movingNodeId,
+      footprints,
+      levelNodes,
+    )
+    placementCache.set(snapshot, cached)
+  }
+  let alignment: FloorAlignmentResult | undefined
+  if (alignmentMode) {
+    /* 参考线和吸附共用正式角点，候选角点仍随指针位置实时计算 */
+    if (!cached.references) {
+      const references: FloorPlanPoint[] = []
+      for (const neighbor of cached.neighbors) {
+        const { node, bounds, floorplan } = neighbor
+        for (const point of getAlignmentCorners(node, bounds, floorplan)) references.push(point)
+      }
+      cached.references = references
+    }
+    alignment = resolveFloorAlignment(
+      getAlignmentCorners(parsed.data, bounds, definition.floorplan),
+      cached.references,
+      alignmentMode,
+    )
+  }
   const [dx, dz] = alignment?.offset ?? [0, 0]
   const resolvedVolume = offsetVolume(volume, dx, dz)
   const resolvedBounds = resolvedVolume === volume ? bounds : getAxisAlignedBounds(resolvedVolume)
   const feedback = alignment ? { volume: resolvedVolume, alignment } : { volume: resolvedVolume }
 
-  for (const { nodeId, bounds: otherBounds, approximate } of measured ?? neighbors) {
+  for (const { nodeId, bounds: otherBounds, approximate } of cached.neighbors) {
     if (overlapsFloorVolumes(resolvedBounds, otherBounds)) {
       return {
         status: 'conflict',

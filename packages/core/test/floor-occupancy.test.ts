@@ -1,7 +1,7 @@
 /** 用测试节点验证楼层占用契约、双向碰撞和吸附后的实际轮廓 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import {
   checkFloorPlacement,
@@ -43,6 +43,70 @@ registry.register({
 } satisfies NodeDefinition<z.infer<typeof box>>)
 
 type Solid = z.infer<typeof prism> | z.infer<typeof box>
+
+/* 同一快照只派生当前楼层的邻居，切层、移动原件和正式提交后不能沿用旧结果 */
+test('摆放复用同层占用与参考点，移动排除自身，提交后读取新位置', () => {
+  const local = new NodeRegistry()
+  /* 记录每次从 node 读取占用的情况，用楼层字段区分上下层 */
+  const volume = vi.fn((node: z.infer<typeof box> & { level: string }) => ({
+    levelId: node.level,
+    position: node.position,
+    size: node.size,
+    rotation: node.rotation,
+  }))
+  const schema = box.extend({ level: z.string() })
+  /* 空轮廓触发长方体四角回退，同时记录参考点派生次数 */
+  const floorplan = vi.fn(() => [])
+  local.register({ type: 'test:box', schema, getFloorPlacementVolume: volume, floorplan })
+  const a = schema.parse({
+    id: 'a',
+    type: 'test:box',
+    parentId: null,
+    level: 'A',
+    position: [0, 0, 0],
+  })
+  const b = { ...a, id: 'b', level: 'B' }
+  const store = createSceneStore(
+    {
+      schemaVersion: 1,
+      units: 'meters',
+      rootNodeIds: ['a', 'b'],
+      nodes: { a, b },
+    },
+    local,
+  )
+  const snapshot = store.getState()
+  const groups = new Map([
+    ['A', [snapshot.nodes.a!]],
+    ['B', [snapshot.nodes.b!]],
+  ])
+  const candidate = { ...a, id: 'draft', position: [1.04, 0, 0.04] } satisfies typeof a
+  /* 对同一快照下的 node 切换 mode，movingId 只在移动时传入 */
+  function query(node: typeof a, mode: 'reference' | 'snap', movingId?: string) {
+    return checkFloorPlacement(node, snapshot, local, movingId, mode, undefined, groups)
+  }
+  const reference = query(candidate, 'reference')
+  const snapped = query(candidate, 'snap')
+  expect(reference).toMatchObject({ status: 'clear', volume: { position: candidate.position } })
+  expect(snapped).toMatchObject({
+    status: 'clear',
+    volume: { position: [1, 0, expect.closeTo(0, 9)] },
+  })
+  expect(volume).toHaveBeenCalledTimes(3)
+  expect(floorplan).toHaveBeenCalledTimes(3)
+  /* 排除项不变时单独切层，再在同层排除移动原件 */
+  expect(query(b, 'snap')).toMatchObject({ nodeId: 'b' })
+  expect(query(b, 'snap', b.id)).toMatchObject({
+    status: 'clear',
+    alignment: { guides: [] },
+  })
+  /* 无分组时也必须随快照失效，不能依靠分组引用变化触发刷新 */
+  expect(checkFloorPlacement(b, snapshot, local).status).toBe('conflict')
+  expect(store.updateNode('b', { position: [5, 0, 0] })).toBe(true)
+  expect(checkFloorPlacement(b, store.getState(), local, undefined, 'reference').status).toBe(
+    'clear',
+  )
+})
 
 /* 由 id、外环 outer 和可选内孔 holes 创建测试用拉伸体 */
 function solid(id: string, outer: z.infer<typeof ring>, holes?: z.infer<typeof ring>[]) {

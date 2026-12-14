@@ -653,16 +653,16 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     alignmentMode?: FloorAlignmentMode,
   ) {
     const snapshot = sceneStore.getState()
-    /* 关闭对齐时碰撞也使用最新快照的接角轮廓 */
-    const alignmentFootprints =
-      snapshot.nodes !== nodes ? buildJoinedWallPlans(Object.values(snapshot.nodes)) : footprints
+    /* 提交后 React 尚未刷新时，不复用旧楼层索引和接角轮廓 */
+    const current = snapshot.nodes === nodes
     const result = checkFloorPlacement(
       node,
       snapshot,
       registry,
       movingNodeId,
       alignmentMode,
-      alignmentFootprints,
+      current ? footprints : buildJoinedWallPlans(Object.values(snapshot.nodes)),
+      current ? nodesByLevel : undefined,
     )
     return 'volume' in result && result.volume.levelId !== activeLevelForCommit.current
       ? ({ status: 'invalid', reason: '构件所属楼层已切换' } as const)
