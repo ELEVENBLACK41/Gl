@@ -45,9 +45,7 @@ import {
  */
 import type { SceneDocument } from '@gl/core/schema'
 /**
- * useNodeSelection 管理节点选择
- * useSiteBoundaryDrag 管理场地边界拖动
- * useToolSession 管理当前工具会话，例如绘制和摆放
+ * useToolSession 协调绘制、摆放、场地边界拖动和构件选择
  */
 import {
   type CloudCover,
@@ -64,8 +62,6 @@ import {
   type PlacementNode,
   PlanNodePlacementPreview,
   resolveFloorMove,
-  useNodeSelection,
-  useSiteBoundaryDrag,
   useToolSession,
 } from '@gl/editor-web'
 import {
@@ -78,7 +74,6 @@ import {
 import { MoveIcon } from '@gl/ui-web'
 import { type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
 import {
-  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -234,6 +229,7 @@ function EditableSite({
   )
   const toolSession = useToolSession<DrawTool>(
     {
+      site: { boundary, isBoundaryValid: isSiteBoundaryValid, onCommit },
       reference,
       planRenderers,
       sceneRenderers,
@@ -270,21 +266,12 @@ function EditableSite({
         }
       : undefined
 
-  const drag = useSiteBoundaryDrag(
-    boundary,
-    isSiteBoundaryValid,
-    onCommit,
-    !toolSession.active,
-    /* 场地选边或手柄接管后，退出共用构件单选 */
-    () => setSelectedNodeId(null),
-  )
+  const { drag, dragging, selectionEnabled, selectLevelNode, selection } = toolSession
+  const { hoveredNodeId, selectedNodeId, setHoveredNodeId } = selection
   const palette = useSitePalette()
   const [cloudCover, setCloudCover] = useState<CloudCover>(0)
   const [time, setTime] = useState<string>(daylightPreview.times[1])
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
-  const selectionEnabled = !toolSession.active && drag.draft === null
-  const { hoveredNodeId, selectedNodeId, setHoveredNodeId, clearHoveredNodeId, setSelectedNodeId } =
-    useNodeSelection(selectionEnabled)
   const moveTarget = selectionEnabled
     ? getFloorMoveTarget(
         levelNodes.find(
@@ -303,12 +290,6 @@ function EditableSite({
     selectLevelNode(null)
   }
 
-  /* 选中 nodeId 对应的构件，清除场地选边 */
-  function selectLevelNode(nodeId: string | null) {
-    drag.selectEdge(null)
-    setSelectedNodeId(nodeId)
-  }
-
   /* 将平面图命中的 nodeId 写入共用悬停状态 */
   function hoverFromPlan(nodeId: string | null) {
     setHoveredNodeId('2d', nodeId)
@@ -321,26 +302,10 @@ function EditableSite({
 
   /* 布局变化后等待当前视口重新提供悬停命中和摆放落点 */
   function clearViewportInput() {
-    clearHoveredNodeId()
     toolSession.clearPoint()
     /* 用 revision 通知两个视口丢弃换位前尚未完成的手势 */
     setLayoutRevision((revision) => revision + 1)
   }
-
-  const resetLevelInteraction = useEffectEvent(
-    /* 取消旧楼层的草稿、指针捕获与两侧命中 */
-    () => {
-      toolSession.cancel()
-      drag.resetBoundaryInteraction()
-      clearHoveredNodeId()
-      setSelectedNodeId(null)
-    },
-  )
-  useLayoutEffect(
-    () => resetLevelInteraction(),
-    /* 活动楼层变化后在下一次输入前清理旧范围，显示布局继续保留 */
-    [activeLevelId],
-  )
 
   /* 用选中构件建立移动草稿，确认时只把候选位置交给宿主 */
   function startSelectedMove() {
@@ -391,13 +356,13 @@ function EditableSite({
       <BuildPalette
         levelId={activeLevelId}
         activeToolId={toolSession.activeToolId}
-        disabled={drag.draft !== null}
+        disabled={dragging}
         onDraw={toolSession.startDrawing}
         onStart={toolSession.startPlacement}
       />
       {/* 编辑器主视口，负责排布二维和三维内容 */}
       <EditorViewports
-        isEditing={drag.draft !== null}
+        isEditing={dragging}
         feedback={toolSession.feedback}
         snapping={placement.snapping}
         selectionActions={{

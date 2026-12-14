@@ -2,7 +2,7 @@
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import type { PlanPoint } from '@gl/viewer-web'
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from 'react'
 import type { DrawingSegment } from './drawing-measurements'
 import type { PlanToolInput } from '../plan-tool'
 import { createDrawToolCursor, type DrawingEndpoint, type DrawingBody } from './draw-tool-cursor'
@@ -61,39 +61,21 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
     },
     [cursor, drawTool, wallEndpoints, wallBodies, firstCorner, vertices],
   )
-  useEffect(
-    /* 仅当前绘制工具接收自己的网格快捷键 */
-    () => cursor?.listenForGridStep(),
-    [cursor],
-  )
-
-  useEffect(
-    /* 绘制工具共用退出键 */
+  const onEscape = useEffectEvent(
+    /* 有取点时先丢弃草稿，再次按下才退出绘制工具 */
     () => {
-      if (!drawTool) return
-      const controller = new AbortController()
-      window.addEventListener(
-        'keydown',
-        /* event 提供按键，已由面板处理的 Esc 留给面板 */
-        (event) => {
-          if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) return
-          event.preventDefault()
-          if (!firstCorner) {
-            setDrawTool(null)
-            return
-          }
-          clearCorners()
-          setInputRevision(
-            /* 让两侧释放取消前的按压，避免松手时误取下一次首角 */
-            (revision) => revision + 1,
-          )
-        },
-        { signal: controller.signal },
+      if (!firstCorner) return cancelDrawing()
+      clearCorners()
+      setInputRevision(
+        /* 让两侧释放取消前的按压，避免松手时误取下一次首角 */
+        (revision) => revision + 1,
       )
-      /* 退出工具或卸载会话时释放监听 */
-      return () => controller.abort()
     },
-    [drawTool, firstCorner, cursor],
+  )
+  useEffect(
+    /* 同一次订阅处理当前绘制工具的格距和退出键 */
+    () => cursor?.listenForGridStep(onEscape),
+    [cursor],
   )
 
   /* 结束本次取点，等待新的起点 */
@@ -138,9 +120,8 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
     }
   }
 
-  /* 激活 tool 时放弃上一工具的未完成取点 */
+  /* 会话结束旧操作后激活 tool */
   function startDrawing(tool: DrawTool) {
-    clearCorners()
     setDrawTool(tool)
   }
 

@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 /** 为工作面工具提供网格档位轮换和吸附快捷键识别 */
 
 /* 两种工具沿用相同的米制网格档位 */
@@ -22,9 +22,10 @@ export function listenForSnappingShortcuts(
   /* event 为 Esc 时取消草稿，其他键用于识别是否形成组合键 */
   function handleKeyDown(event: KeyboardEvent) {
     if (event.key === 'Escape' && onEscape) {
+      pendingTap = null
+      if (event.repeat || event.defaultPrevented) return
       event.preventDefault()
       onEscape()
-      pendingTap = null
       return
     }
     if (event.repeat && event.key === pendingTap) return

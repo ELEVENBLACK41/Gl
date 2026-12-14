@@ -201,8 +201,8 @@ export function createDrawToolCursor(step: number, polygon = false) {
     refresh(store.getState().step)
   }
 
-  /* 复用吸附快捷键判定，在一次更新内切换格距和落点 */
-  function listenForGridStep() {
+  /* 格距和落点同步切换，onEscape 交由绘制工具决定取消取点或退出 */
+  function listenForGridStep(onEscape: () => void) {
     return listenForSnappingShortcuts(
       /* key 是单独轻按后释放的修饰键 */
       (key) => {
@@ -210,6 +210,7 @@ export function createDrawToolCursor(step: number, polygon = false) {
         const next = getNextGridStep(store.getState().step)
         refresh(next)
       },
+      onEscape,
     )
   }
 
