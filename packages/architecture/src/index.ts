@@ -1,11 +1,16 @@
 /** 公开建筑构件的纯数据定义与类型 */
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 export { type CreateWallNodeInput, createWallNode } from './wall/create.js'
 export { wallDefinition } from './wall/definition.js'
 export { buildRectangleWallSegments } from './wall/draft.js'
 export { buildJoinedWallPlans } from './wall/joins.js'
 export { buildPolygonWallSegments, planWallPolygonClosure, validateWallPolygonPoint } from './wall/polygon.js'
-export { collectWallEndpoints, collectWallSnapTargets, createWallPolygonValidator } from './wall/polygon-wall-network.js'
+export {
+  collectWallEndpoints,
+  collectWallSnapTargets,
+  createWallPolygonChanges,
+  createWallPolygonValidator,
+} from './wall/polygon-wall-network.js'
 export type { WallSegment } from './wall/geometry.js'
 export { type WallNode, WallNodeSchema } from './wall/schema.js'

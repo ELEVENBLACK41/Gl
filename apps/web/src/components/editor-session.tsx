@@ -22,7 +22,12 @@
  *  buildJoinedWallPlans 根据场景中得分墙体构件，计算墙体连接后的平面占地信息
  *  createWallPolygonValidator 用于创建墙体多边形绘制的校验器 例如用户通过鼠标绘制墙体轮廓时，需要判断用户点击的点列是否合法
  */
-import { buildJoinedWallPlans, collectWallSnapTargets, createWallNode, createWallPolygonValidator, type WallNode } from '@gl/architecture'
+import {
+  buildJoinedWallPlans,
+  collectWallSnapTargets,
+  createWallPolygonValidator,
+  type WallNode,
+} from '@gl/architecture'
 /**
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
  * checkFloorPlacement 它负责检查一个构件能不能放在当前楼层的指定位置
@@ -645,9 +650,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     const snapshot = sceneStore.getState()
     /* 关闭对齐时碰撞也使用最新快照的接角轮廓 */
     const alignmentFootprints =
-      snapshot.nodes !== nodes
-        ? buildJoinedWallPlans(Object.values(snapshot.nodes))
-        : footprints
+      snapshot.nodes !== nodes ? buildJoinedWallPlans(Object.values(snapshot.nodes)) : footprints
     const result = checkFloorPlacement(
       node,
       snapshot,
@@ -673,7 +676,9 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
   ) {
     if (tool.shape === 'polygon') return '多边形尚未闭合'
     /* height 由当前楼层提供，两个落点保留操作顺序 */
-    return commitDrawnWalls(levelId, (height) => tool.createNodes(levelId, height, first, opposite))
+    return commitDrawnWalls(levelId, (height) => ({
+      additions: tool.createNodes(levelId, height, first, opposite),
+    }))
   }
 
   /* 用最新快照复核 levelId 的 points 与 point，已有闭合路径由文档保留 */
@@ -683,36 +688,25 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     const result = validate(points, point)
     if (result.kind === 'invalid') return result.reason
     if (result.kind === 'append') return '已有墙端点未形成闭环'
-    /* 原墙起点一侧保留原 ID，其余片段继承墙厚和墙高，和草稿墙一起发布 */
-    const replacements = result.splits.map(
-      /* split 的首段保留原墙起点、ID 与构造属性 */
-      (split): WallNode => ({ ...split.wall, end: [...split.segments[0]!.end] }),
-    )
-    return commitDrawnWalls(levelId, (height) => {
-      const walls = polygonTool.createNodes(levelId, height, result.segments)
-      for (const split of result.splits) {
-        /* 新墙段只继承楼层和构造尺寸，原墙的扩展字段与引用留在首段 */
-        const { parentId, height: wallHeight, thickness } = split.wall
-        for (const segment of split.segments.slice(1)) {
-          walls.push(createWallNode({ parentId, height: wallHeight, thickness, ...segment }))
-        }
-      }
-      return walls
-    }, replacements)
+    /* height 仅用于新绘制的墙，拆分方案由建筑领域生成 */
+    return commitDrawnWalls(levelId, (height) => polygonTool.createNodes(levelId, height, result))
   }
 
   /* 确认 levelId 仍是活动层，由 createWalls 构造整组墙并交给 Store 一次发布 */
-  function commitDrawnWalls(levelId: string, createWalls: (height: number) => WallNode[], replacements: readonly WallNode[] = []) {
+  function commitDrawnWalls(
+    levelId: string,
+    createWalls: (height: number) => { additions: WallNode[]; replacements?: WallNode[] },
+  ) {
     if (levelId !== activeLevelForCommit.current || levelHeight === undefined) {
       return '绘制楼层已切换'
     }
-    let walls: WallNode[]
+    let changes: ReturnType<typeof createWalls>
     try {
-      walls = createWalls(levelHeight)
+      changes = createWalls(levelHeight)
     } catch {
       return '无法构造墙体，请调整落点或按 Esc 取消'
     }
-    const result = sceneStore.applyNodeChanges(walls, replacements)
+    const result = sceneStore.applyNodeChanges(changes.additions, changes.replacements ?? [])
     return result.success ? null : (result.error.issues[0]?.message ?? '无法创建墙体')
   }
 

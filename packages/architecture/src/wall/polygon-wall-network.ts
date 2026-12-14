@@ -3,6 +3,8 @@
 
 import { type FloorPlanPoint, projectToSegmentInterior } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
+import { createWallNode } from './create.js'
+import type { WallSegment } from './geometry.js'
 import { buildPolygonWallSegments, planWallPolygonClosure } from './polygon.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 
@@ -127,4 +129,29 @@ export function createWallPolygonValidator(
       }
     return result
   }
+}
+
+/* 确认后将 plan 中的草稿按 levelId 和 height 建墙，原墙按已排序的切点分段 */
+export function createWallPolygonChanges(
+  levelId: string,
+  height: number,
+  plan: {
+    segments: readonly WallSegment[]
+    splits: readonly { wall: WallNode; segments: readonly WallSegment[] }[]
+  },
+) {
+  const additions = plan.segments.map(
+    /* 每条草稿 segment 使用当前楼层的层高 */
+    (segment) => createWallNode({ ...segment, parentId: levelId, height }),
+  )
+  const replacements: WallNode[] = []
+  for (const { wall, segments } of plan.splits) {
+    /* 首段只改终点，保留原 ID 和扩展字段；后续段只继承楼层和构造尺寸 */
+    replacements.push({ ...wall, end: [...segments[0]!.end] })
+    const { parentId, height: wallHeight, thickness } = wall
+    for (const segment of segments.slice(1)) {
+      additions.push(createWallNode({ parentId, height: wallHeight, thickness, ...segment }))
+    }
+  }
+  return { additions, replacements }
 }
