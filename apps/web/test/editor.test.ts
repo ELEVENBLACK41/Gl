@@ -13,7 +13,7 @@ import {
   siteDefinition,
 } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
-import { wallTool } from '../src/lib/drawing-tools'
+import { rectangleTool, wallTool } from '../src/lib/drawing-tools'
 import { createEditorOperations } from '../src/lib/editor-operations'
 import { createEditorSceneRegistry, sceneDefinitions } from '../src/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '../src/lib/scene-renderers'
@@ -111,6 +111,34 @@ test('Box 平面四角使用楼层坐标，忽略高度并保留旋转方向', (
     [4, 3],
     [4, 7],
   ])
+})
+
+/* 四条外墙加两条对角线，最后一次落笔同时切开两条对角线 */
+test('矩形交叉墙提交一次，四个半段独立拾取且重开后保留 ID', () => {
+  const { store, registry, operations, level } = session()
+  const draw = operations.commitTwoPointDrawing
+  expect(draw(rectangleTool, level, [-3, -2], [3, 2])).toBeNull()
+  expect(draw(wallTool, level, [-3, -2], [3, 2])).toBeNull()
+  const publish = vi.fn()
+  store.subscribe(publish)
+  expect(draw(wallTool, level, [-3, 2], [3, -2])).toBeNull()
+  expect(publish).toHaveBeenCalledTimes(1)
+  const snapshot = store.getState()
+  const walls = Object.values(snapshot.nodes).filter(
+    /* 仅统计当前场景的正式墙节点 */ (node) => node.type === wallDefinition.type,
+  )
+  expect(walls).toHaveLength(8)
+  const diagonals = walls.filter(
+    /* 以中心端点区分四个可独立拾取的半段 */
+    (node) => {
+      const { start, end } = wallDefinition.schema.parse(node)
+      return Math.hypot(...start) < 1e-8 || Math.hypot(...end) < 1e-8
+    },
+  )
+  expect(diagonals).toHaveLength(4)
+  const reopened = createSceneStore(JSON.parse(JSON.stringify(snapshot)), registry)
+  const { footprints } = getFloorContext(reopened.getState(), registry)
+  for (const wall of diagonals) expect(footprints.has(wall.id)).toBe(true)
 })
 
 /* 其他构件变化保留轮廓，邻墙变化重算当前层的接角 */

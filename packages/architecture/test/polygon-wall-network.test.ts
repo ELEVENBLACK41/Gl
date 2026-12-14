@@ -1,10 +1,11 @@
-/** 验证 Polygon 接入墙身后，原墙扩展字段与整组变更的发布行为 */
+/** 验证三种画法穿过墙网时的分段、原墙继承和整组发布 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import { createSceneStore, NodeRegistry } from '@gl/core'
 import { buildingDefinition, createDefaultScene, levelDefinition, siteDefinition } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
 import {
+  buildJoinedWallPlans,
   createWallNode,
   createWallPolygonChanges,
   createWallPolygonValidator,
@@ -57,6 +58,113 @@ test('T 接拆墙保留原墙扩展字段，失败不发布，成功仅发布一
   expect(new Set([original.id, tail.id, branch.id]).size).toBe(3)
   expect(nodes[tail.id]).toMatchObject({ start: [0, 0], end: [2, 0], height: 3, thickness: 0.3 })
   expect(nodes[tail.id]).not.toHaveProperty('custom')
+})
+
+/* 旧墙端点落在新墙内部时只切新墙，反向绘制保持原取点顺序 */
+test('反向穿过两个墙身和一个端点，按交点顺序拆分且跳过异层墙', () => {
+  const walls = [-2, 0, 2, 3].map(
+    /* x 为墙的横坐标，中央墙只有端点相接，最右一面在其他层 */
+    (x) =>
+      createWallNode({
+        parentId: x === 3 ? 'upper' : 'level',
+        height: 3,
+        start: [x, x === 0 ? 0 : -2],
+        end: [x, 2],
+      }),
+  )
+  const validate = createWallPolygonValidator(walls, 'level')
+  const result = validate([[4, 0]], [-4, 0], 'line')
+  if (result.kind !== 'close') throw new Error('直墙未完成')
+  const { additions, replacements } = createWallPolygonChanges('level', 3, result)
+  expect(replacements).toHaveLength(2)
+  expect(additions).toHaveLength(6)
+  expect(additions.slice(0, 4)).toMatchObject([
+    { start: [4, 0], end: [2, 0] },
+    { start: [2, 0], end: [0, 0] },
+    { start: [0, 0], end: [-2, 0] },
+    { start: [-2, 0], end: [-4, 0] },
+  ])
+})
+
+/* 一次画出完整外框，穿过横墙两次，横墙一次替换并追加两段 */
+test.each(['rectangle', 'polygon'] as const)('%s 逐边切开新旧墙', (shape) => {
+  const wall = createWallNode({ parentId: 'level', height: 3, start: [-3, 0], end: [3, 0] })
+  const validate = createWallPolygonValidator([wall], 'level')
+  const result =
+    shape === 'rectangle'
+      ? validate([[-2, -2]], [2, 2], shape)
+      : validate(
+          [
+            [-2, -2],
+            [2, -2],
+            [2, 2],
+            [-2, 2],
+          ],
+          [-2, -2],
+          shape,
+        )
+  if (result.kind !== 'close') throw new Error('外框未完成')
+  const { additions, replacements } = createWallPolygonChanges('level', 3, result)
+  expect(replacements).toEqual([{ ...wall, end: [-2, 0] }])
+  expect(additions).toHaveLength(8)
+  expect(additions.slice(-2)).toMatchObject([
+    { start: [-2, 0], end: [2, 0] },
+    { start: [2, 0], end: [3, 0] },
+  ])
+})
+
+/* 避免在正式墙上留下不足一厘米的短尾，端点本身无需切分 */
+test('近端拆分拒绝整组，精确共端点不重复拆分', () => {
+  const wall = createWallNode({ parentId: 'level', height: 3, start: [0, 0], end: [2, 0] })
+  const validate = createWallPolygonValidator([wall], 'level')
+  expect(validate([[0.005, -2]], [0.005, 2], 'line').kind).toBe('invalid')
+  expect(validate([[1, -2]], [1, 0.005], 'line').kind).toBe('invalid')
+  expect(validate([[0, 0]], [0, 2], 'line')).toMatchObject({ kind: 'close', splits: [] })
+  const polygon = createWallPolygonValidator([], 'level')
+  const points = [
+    [0, 0],
+    [2, 0],
+    [1, 2],
+  ] as const
+  expect(polygon(points, [0.005, 0]).kind).toBe('invalid')
+  expect(polygon(points, [1.995, 0]).kind).toBe('invalid')
+  expect(polygon(points, [0.01, 0]).kind).toBe('split-close')
+})
+
+/* 先求出带舍入误差的斜交点，再遇到精确端点时，旧墙和新墙均须同步校正 */
+test('第三面墙端点校正交点后，五个方向共享精确坐标', () => {
+  const main = createWallNode({ parentId: 'level', height: 3, start: [-7, -7], end: [7, 7] })
+  const branch = createWallNode({ parentId: 'level', height: 3, start: [0, 0], end: [0, 4] })
+  for (const nodes of [
+    [main, branch],
+    [branch, main],
+  ]) {
+    const validate = createWallPolygonValidator(nodes, 'level')
+    const result = validate([[-5, 0]], [5, 0], 'line')
+    if (result.kind !== 'close') throw new Error('多墙交汇未完成')
+    const { additions, replacements } = createWallPolygonChanges('level', 3, result)
+    const walls = [branch, ...replacements, ...additions]
+    expect(walls).toHaveLength(5)
+    for (const node of walls) expect([node.start, node.end]).toContainEqual([0, 0])
+    expect(buildJoinedWallPlans(walls).size).toBe(5)
+  }
+})
+
+/* 临时接点变成独立墙段后，也不能裁掉高墙或挤压靠近端点的短臂 */
+test('拆成四个正式节点后仍保留异高和短余段的原始墙带', () => {
+  const wall = createWallNode({ parentId: 'level', height: 3, start: [-2, 0], end: [2, 0] })
+  const validate = createWallPolygonValidator([wall], 'level')
+  for (const [x, height] of [
+    [0, 1],
+    [1.96, 3],
+  ] as const) {
+    const result = validate([[x, -2]], [x, 2], 'line')
+    if (result.kind !== 'close') throw new Error('交叉墙未完成')
+    const { additions, replacements } = createWallPolygonChanges('level', height, result)
+    const walls = [...replacements, ...additions]
+    expect(walls).toHaveLength(4)
+    expect(buildJoinedWallPlans(walls).size).toBe(0)
+  }
 })
 
 /* 独立三角形闭合时只新增三段，不改动已有墙 */

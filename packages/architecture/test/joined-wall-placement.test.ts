@@ -233,6 +233,24 @@ test('近似平行墙按完整墙带判定，正反绘制结果相同', () => {
   expect(validate([end], start, 'line').kind).toBe('invalid')
 })
 
+/* 原墙被切为两段时，两个远端的历史碰撞保持不变，新画支墙的碰撞仍须拦截 */
+test('切开旧墙不把未扩大的历史重叠当作新增碰撞', () => {
+  const { box, registry } = createCorner()
+  const parentId = box.parentId
+  const wall = createWallNode({ parentId, height: 3, start: [-10, 0], end: [10, 0] })
+  const corner = createWallNode({ parentId, height: 3, start: [10, 0], end: [10, 2] })
+  for (const x of [-9, 9, 0]) {
+    const obstacle = { ...box, position: [x, 0, 0], size: [0.02, 1, 0.02] } satisfies typeof box
+    const validate = createWallPolygonValidator([wall, obstacle], parentId, { registry, height: 3 })
+    expect(validate([[0, 0]], [0, 2], 'line').kind).toBe(x === 0 ? 'invalid' : 'close')
+    const joined = createWallPolygonValidator([wall, corner, obstacle], parentId, {
+      registry,
+      height: 3,
+    })
+    expect(joined([[0, 0]], [0, 2], 'line').kind).toBe(x === 0 ? 'invalid' : 'close')
+  }
+})
+
 /* 接入长墙链时，远端历史碰撞不能当作本次变化，邻墙的外角仍须检查 */
 test('局部重算只拦截受影响墙角的碰撞', () => {
   const { box, registry } = createCorner()

@@ -1,13 +1,16 @@
-/** 在同层直墙的有限中心线上查找接点，仅为接角计算提供临时墙段 */
+/** 在同层直墙的有限中心线上查找接点，供接角轮廓和绘墙提交共用 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
-import { getWallGeometry } from './geometry.js'
+import { defaultWallThickness } from './create.js'
+import { getWallGeometry, type WallSegment } from './geometry.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 
-interface Axis {
-  wall: WallNode
+type WallAxisInput = WallSegment & { thickness: number }
+
+interface Axis<T extends WallAxisInput = WallAxisInput> {
+  wall: T
   length: number
   dx: number
   dz: number
@@ -16,6 +19,14 @@ interface Axis {
 
 /* 与绘墙时判断墙身落点的米制容差一致，不使用屏幕吸附半径 */
 const tolerance = 1e-8
+
+/* 从 wall 的中心线构造带方向的米制轴，交点只写入本轮 cuts */
+function createAxis<T extends WallAxisInput>(wall: T): Axis<T> | null {
+  const geometry = getWallGeometry(wall)
+  if (!geometry) return null
+  const { length, normal } = geometry
+  return { wall, length, dx: normal[1], dz: -normal[0], cuts: new Map() }
+}
 
 /* 按沿墙距离 station 查找 axis 上已有切点，多面墙共用同一接点记录 */
 function existingPoint(axis: Axis, station: number) {
@@ -30,8 +41,8 @@ function endpoint(axis: Axis, station: number) {
   if (station >= axis.length - tolerance) return axis.wall.end
 }
 
-/* a、b 为包围范围相交的墙轴，按单位方向求交，仅在墙身内部追加切点 */
-function intersectWalls(a: Axis, b: Axis) {
+/* a、b 为有限墙轴，临时轮廓可跳过未穿出墙带的短臂，正式拆分须检查每个切点 */
+function intersectWalls(a: Axis, b: Axis, mode: 'outline' | 'insertion') {
   const cross = a.dx * b.dz - a.dz * b.dx
   if (Math.abs(cross) <= 1e-10) return
   const x = b.wall.start[0] - a.wall.start[0]
@@ -44,7 +55,7 @@ function intersectWalls(a: Axis, b: Axis) {
   const endB = endpoint(b, t)
   if (endA && endB) return
   /* X 接的短臂尚未穿出对方墙带时，不切断相邻接点可用的墙长 */
-  if (!endA && !endB) {
+  if (mode === 'outline' && !endA && !endB) {
     const sine = Math.abs(cross)
     if (Math.min(s, a.length - s) * sine <= b.wall.thickness / 2) return
     if (Math.min(t, b.length - t) * sine <= a.wall.thickness / 2) return
@@ -58,9 +69,75 @@ function intersectWalls(a: Axis, b: Axis) {
   if (!endB && !second) b.cuts.set(t, cut)
 }
 
+/* 沿 axis 的原始方向依序切分，相邻段共享切点的精确坐标 */
+function splitAxis(axis: Axis): WallSegment[] {
+  const segments: WallSegment[] = []
+  let start = axis.wall.start
+  for (const [, { point: end }] of [...axis.cuts].sort(
+    /* a、b 按距原墙起点的距离排序 */ ([a], [b]) => a - b,
+  )) {
+    segments.push({ start, end })
+    start = end
+  }
+  segments.push({ start, end: axis.wall.end })
+  return segments
+}
+
+/* 仅对实际拆分产生的墙段应用 1 cm 下限，不改变历史文档或独立短墙的合法性 */
+export function hasShortPart(parts: readonly WallSegment[]) {
+  return (
+    parts.length > 1 &&
+    parts.some(
+      /* start、end 沿用同一切点表，容纳斜交的浮点误差 */
+      ({ start, end }) => Math.hypot(end[0] - start[0], end[1] - start[1]) < 0.01 - tolerance,
+    )
+  )
+}
+
+/* 仅比较新画的 segments 和同层已有 walls，不借本次操作重写无关旧墙 */
+export function planWallIntersections(segments: readonly WallSegment[], walls: Iterable<WallNode>) {
+  const drafts = []
+  for (const segment of segments) {
+    const axis = createAxis({ ...segment, thickness: defaultWallThickness })
+    if (!axis) return { kind: 'invalid' as const, reason: '墙段尺寸无效' }
+    drafts.push(axis)
+  }
+  const hosts: Axis<WallNode>[] = []
+  for (const wall of walls) {
+    let host: Axis<WallNode> | null = null
+    for (const draft of drafts) {
+      const { start, end } = draft.wall
+      if (
+        Math.max(start[0], end[0]) < Math.min(wall.start[0], wall.end[0]) - tolerance ||
+        Math.min(start[0], end[0]) > Math.max(wall.start[0], wall.end[0]) + tolerance ||
+        Math.max(start[1], end[1]) < Math.min(wall.start[1], wall.end[1]) - tolerance ||
+        Math.min(start[1], end[1]) > Math.max(wall.start[1], wall.end[1]) + tolerance
+      )
+        continue
+      host ??= createAxis(wall)
+      if (host) intersectWalls(host, draft, 'insertion')
+    }
+    if (host?.cuts.size) hosts.push(host)
+  }
+  /* 所有墙端点都参与校正后再取坐标，避免先遍历的旧墙留有浮点偏差 */
+  const splits = []
+  for (const host of hosts) {
+    const parts = splitAxis(host)
+    if (hasShortPart(parts)) return { kind: 'invalid' as const, reason: '原墙拆分后不足 1 厘米' }
+    splits.push({ wall: host.wall, segments: parts })
+  }
+  const insertions = []
+  for (const draft of drafts) {
+    const parts = splitAxis(draft)
+    if (hasShortPart(parts)) return { kind: 'invalid' as const, reason: '新墙拆分后不足 1 厘米' }
+    insertions.push(...parts)
+  }
+  return { kind: 'ready' as const, insertions, splits }
+}
+
 /* nodes 可跨层，沿墙中心分布较宽的方向扫描，避免逐对精算不相邻的墙 */
 export function* wallJunctionSegments(nodes: readonly Readonly<BaseNode>[]) {
-  const axes: Axis[] = []
+  const axes: Axis<WallNode>[] = []
   let minX = Infinity
   let minZ = Infinity
   let maxX = -Infinity
@@ -68,11 +145,11 @@ export function* wallJunctionSegments(nodes: readonly Readonly<BaseNode>[]) {
   for (const node of nodes) {
     if (node.type !== WallNodeSchema.shape.type.value) continue
     const wall = WallNodeSchema.parse(node)
-    const geometry = getWallGeometry(wall)
-    if (!geometry) continue
-    const { length, normal } = geometry
-    axes.push({ wall, length, dx: normal[1], dz: -normal[0], cuts: new Map() })
-    const [x, z] = geometry.center
+    const axis = createAxis(wall)
+    if (!axis) continue
+    axes.push(axis)
+    const x = (wall.start[0] + wall.end[0]) / 2
+    const z = (wall.start[1] + wall.end[1]) / 2
     minX = Math.min(x, minX)
     minZ = Math.min(z, minZ)
     maxX = Math.max(x, maxX)
@@ -105,17 +182,10 @@ export function* wallJunctionSegments(nodes: readonly Readonly<BaseNode>[]) {
         a.axis.wall.height !== b.axis.wall.height
       )
         continue
-      intersectWalls(a.axis, b.axis)
+      intersectWalls(a.axis, b.axis, 'outline')
     }
   }
-  for (const { wall, cuts } of axes) {
-    let start: FloorPlanPoint = wall.start
-    for (const [, { point: end }] of [...cuts].sort(
-      /* a、b 按距原墙起点的距离排序 */ ([a], [b]) => a - b,
-    )) {
-      yield { wall, start, end }
-      start = end
-    }
-    yield { wall, start, end: wall.end }
+  for (const axis of axes) {
+    for (const segment of splitAxis(axis)) yield { wall: axis.wall, ...segment }
   }
 }

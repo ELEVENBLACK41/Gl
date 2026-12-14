@@ -1,4 +1,4 @@
-/** 验证双视口共用草稿并且取消不写入正式场景 */
+/** 验证双视口共用草稿、取消零写入与正式分段拾取 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import { expect, test } from '@playwright/test'
@@ -42,4 +42,43 @@ test('分屏绘墙可取消，重新确认只出现一面墙', async ({ page }) 
   await page.getByRole('button', { name: /^1 层/ }).click()
   await expect(walls).toHaveCount(1)
   expect(errors).toEqual([])
+})
+
+/* page 在同一个分屏平面图内绘制外框与两条对角线，分别命中交点两侧 */
+test('交叉的对角墙可逐段选中，另一半不跟随高亮', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const walls = plan.locator('[data-plan-node-id]')
+  const rectangle = page.getByRole('button', { name: 'Rectangle', exact: true })
+  if (!(await rectangle.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  /* x、y 为固定测试视口内相对平面图左上角的落点 */
+  async function pick(x: number, y: number) {
+    await plan.click({ position: { x, y } })
+  }
+  await rectangle.click()
+  await pick(141, 344)
+  await pick(354, 556)
+  await expect(walls).toHaveCount(4)
+  await page.getByRole('button', { name: 'Wall', exact: true }).click()
+  await pick(141, 344)
+  await pick(354, 556)
+  await expect(walls).toHaveCount(5)
+  await pick(141, 556)
+  await pick(354, 344)
+  await expect(walls).toHaveCount(8)
+  await page.keyboard.press('Escape')
+  const selected = plan.locator('[data-plan-node-id][stroke="var(--editor-node-selection)"]')
+  const ids = new Set<string>()
+  for (const x of [194, 301]) {
+    for (const y of [397, 503]) {
+      await pick(x, y)
+      await expect(selected).toHaveCount(1)
+      const id = await selected.getAttribute('data-plan-node-id')
+      expect(id).toBeTruthy()
+      ids.add(id!)
+    }
+  }
+  expect(ids.size).toBe(4)
 })

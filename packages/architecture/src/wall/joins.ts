@@ -15,7 +15,6 @@ interface WallEnd {
   opposite: FloorPlanPoint
   levelId: string
   height: number
-  isCut: boolean
   direction: FloorPlanPoint
   length: number
   halfThickness: number
@@ -148,8 +147,14 @@ function joinObliqueWalls(a: WallEnd, b: WallEnd, ends: ReadonlyMap<string, Wall
 
 /* group 内的墙按方向排序，ends 提供另一端的接角范围，相邻两墙共享扇区角点 */
 function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, WallEnd[]>) {
-  const crossesBody = group.some(/* end 是原墙内部临时切点或正式端点 */ (end) => end.isCut)
-  /* 异高支墙的正式端点可能恰好与同高墙的临时交点重合 */
+  /* 同一中心线的两侧方向相反，正式拆分后与临时接点沿用相同的高度和限长保护 */
+  const crossesBody = group.some(
+    /* 检查当前方向与其他墙端方向是否反向共线 */
+    ({ direction: [ax, az] }) => group.some(
+      /* 两个单位方向叉积接近零，点积为负时方向相反 */
+      ({ direction: [bx, bz] }) => Math.abs(ax * bz - az * bx) <= 1e-10 && ax * bx + az * bz < 0,
+    ),
+  )
   if (crossesBody && group.some(/* 对照同一接点首墙高度 */ (end) => end.height !== group[0]!.height))
     return false
   if (hasOverlappingDirections(group)) return false
@@ -245,7 +250,6 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
         opposite: atStart ? end : start,
         levelId: wall.parentId,
         height: wall.height,
-        isCut: atStart ? start !== wall.start : end !== wall.end,
         direction,
         length,
         halfThickness,

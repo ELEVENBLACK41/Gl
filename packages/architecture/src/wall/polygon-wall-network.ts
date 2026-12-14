@@ -1,4 +1,4 @@
-/** 统一绘制墙段的重叠和占用检查，规划 Polygon 接入、分段及闭合 */
+/** 统一三种画法的重叠检查、新旧墙分段与占用复核，规划 Polygon 闭合 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -9,16 +9,19 @@ import {
   projectToSegmentInterior,
 } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
-import { createWallNode, defaultWallThickness } from './create.js'
+import { type CreateWallNodeInput, createWallNode, defaultWallThickness } from './create.js'
 import { wallDefinition } from './definition.js'
 import { buildRectangleWallSegments } from './draft.js'
 import { getWallGeometry, type WallSegment } from './geometry.js'
 import { buildJoinedWallPlans } from './joins.js'
 import { buildPolygonWallSegments, planWallPolygonClosure } from './polygon.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
+import { hasShortPart, planWallIntersections } from './wall-junctions.js'
 
 interface WallPlan {
+  /* segments 保留绘制边供预览量测，insertions 为交点切开后的正式新墙 */
   segments: readonly WallSegment[]
+  insertions?: readonly WallSegment[]
   splits: readonly { wall: WallNode; segments: readonly WallSegment[] }[]
 }
 
@@ -112,6 +115,21 @@ function overlapsWall(wall: WallSegment & { thickness: number }, segment: WallSe
   return !!first && !!second && overlapsFloorVolumes(first, second)
 }
 
+/* 原墙 source 的轮廓按逆时针排列，仅当分段 part 在每条边的内侧时放行历史穿透 */
+function containedInSource(source: readonly FloorPlanPoint[], part: readonly FloorPlanPoint[]) {
+  let a = source[source.length - 1]!
+  for (const b of source) {
+    const dx = b[0] - a[0]
+    const dz = b[1] - a[1]
+    const tolerance = 1e-8 * Math.hypot(dx, dz)
+    for (const [x, z] of part) {
+      if (dx * (z - a[1]) - dz * (x - a[0]) < -tolerance) return false
+    }
+    a = b
+  }
+  return true
+}
+
 /* nodes 提供正式快照，levelId 限定工作层，placement 提供绘制层高与同层构件的占用能力 */
 export function createWallPolygonValidator(
   nodes: Iterable<Readonly<BaseNode>>,
@@ -148,7 +166,8 @@ export function createWallPolygonValidator(
     const network = new Map<string, WallNode>()
     const affected = new Set<string>()
     let frontier: FloorPlanPoint[] = []
-    for (const segment of plan.segments) frontier.push(segment.start, segment.end)
+    for (const segment of plan.insertions ?? plan.segments)
+      frontier.push(segment.start, segment.end)
     for (const { wall } of plan.splits) frontier.push(wall.start, wall.end)
     for (let depth = 0; depth < 4 && frontier.length; depth++) {
       const next: FloorPlanPoint[] = []
@@ -163,18 +182,22 @@ export function createWallPolygonValidator(
       frontier = next
     }
     const before = buildJoinedWallPlans([...network.values()])
+    const sources = new Map<string, WallNode>()
+    for (const { wall } of plan.splits) sources.set(wall.id, wall)
     let index = 0
     const { additions, replacements } = createWallPolygonChanges(
       levelId,
       placement.height,
       plan,
-      /* input 沿用正式尺寸，局部编号不消耗正式 ID */
-      (input) => {
+      /* input 沿用正式尺寸，source 只标记旧墙的后续段，局部编号不消耗正式 ID */
+      (input, source) => {
         while (walls.has(`draft_${index}`)) index++
+        const id = `draft_${index++}`
+        if (source) sources.set(id, source)
         return WallNodeSchema.parse({
           thickness: defaultWallThickness,
           ...input,
-          id: `draft_${index++}`,
+          id,
           type: wallDefinition.type,
         })
       },
@@ -202,7 +225,15 @@ export function createWallPolygonValidator(
       if (!volume) continue
       const bounds = getAxisAlignedBounds(volume)
       for (const other of obstacles) {
-        if (overlapsFloorVolumes(bounds, other)) return true
+        if (!overlapsFloorVolumes(bounds, other)) continue
+        const source = sources.get(wall.id)
+        /* 仅旧墙首段和后续段继承原占地，新画的墙始终独立检查 */
+        if (source) {
+          const original = before.get(source.id) ?? wallDefinition.floorplan(source)[0]
+          const part = footprint ?? wallDefinition.floorplan(wall)[0]
+          if (original && part && containedInSource(original.outer, part.outer)) break
+        }
+        return true
       }
     }
     return false
@@ -220,6 +251,9 @@ export function createWallPolygonValidator(
 
     const result = shape === 'polygon' ? planWallPolygonClosure(points, point) : null
     if (result?.kind === 'invalid') return result
+    /* 首边在闭合规划中已切为前两段，和接入正式墙身使用相同的最短分段规则 */
+    if (result?.kind === 'split-close' && hasShortPart(result.segments.slice(0, 2)))
+      return { kind: 'invalid' as const, reason: '首边拆分后不足 1 厘米' }
     const segments =
       shape === 'rectangle'
         ? buildRectangleWallSegments(first, point)
@@ -231,7 +265,6 @@ export function createWallPolygonValidator(
           return { kind: 'invalid' as const, reason: '草稿平行墙体重叠' }
       }
     }
-    const splits = []
     let joins = false
     for (const wall of walls.values()) {
       /* 草稿与旧墙部分或全部重叠都会产生双层墙，独立的 T 接仍可通过 */
@@ -243,41 +276,22 @@ export function createWallPolygonValidator(
       )
         return { kind: 'invalid' as const, reason: '墙段与已有墙重叠' }
 
-      if (!result) continue
-      const endStation = wallStation(wall, point)
-      if (endStation !== null) joins = true
-      const cuts = new Map<number, FloorPlanPoint>()
-      for (const contact of [first, point]) {
-        const station = contact === point ? endStation : wallStation(wall, contact)
-        if (
-          station !== null &&
-          station > 0 &&
-          (contact[0] !== wall.end[0] || contact[1] !== wall.end[1])
-        )
-          cuts.set(station, contact)
-      }
-      if (cuts.size) {
-        const ordered = [...cuts].sort(/* 按原墙起点到接点的距离排序 */ ([a], [b]) => a - b)
-        splits.push({
-          wall,
-          segments: buildPolygonWallSegments([
-            wall.start,
-            ...ordered.map(/* 每个接点沿用草稿的精确坐标 */ ([, cut]) => cut),
-            wall.end,
-          ]),
-        })
-      }
+      /* 中途穿过墙身只产生切点，Polygon 仍由最终落点决定是否结束 */
+      if (result?.kind === 'append' && wallStation(wall, point) !== null) joins = true
     }
-    if (hasConflict({ segments, splits })) {
+    const changes = planWallIntersections(segments, walls.values())
+    if (changes.kind === 'invalid') return changes
+    const plan = { segments, insertions: changes.insertions, splits: changes.splits }
+    if (hasConflict(plan)) {
       /* 开放草稿的端面会随下一条边收口，允许继续取点，正式闭合时再拦截 */
       if (result?.kind === 'append' && !joins)
         return { ...result, warning: '草稿与构件重叠，闭合时复核' }
       return { kind: 'invalid' as const, reason: '墙段与同层构件重叠' }
     }
-    if (!result) return { kind: 'close' as const, segments, splits }
-    if (result.kind !== 'append') return { ...result, splits }
+    if (!result) return { kind: 'close' as const, ...plan }
+    if (result.kind !== 'append') return { kind: result.kind, ...plan }
     /* 与正式墙接上即可结束本条草稿，是否构成房间取决于新旧墙的实际连通关系 */
-    if (joins) return { kind: 'borrowed-close' as const, segments, splits }
+    if (joins) return { kind: 'borrowed-close' as const, ...plan }
     return result
   }
 }
@@ -287,9 +301,9 @@ export function createWallPolygonChanges(
   levelId: string,
   height: number,
   plan: WallPlan,
-  create = createWallNode,
+  create: (input: CreateWallNodeInput, source?: WallNode) => WallNode = createWallNode,
 ) {
-  const additions = plan.segments.map(
+  const additions = (plan.insertions ?? plan.segments).map(
     /* 每条草稿 segment 使用当前楼层的层高 */
     (segment) => create({ ...segment, parentId: levelId, height }),
   )
@@ -299,7 +313,7 @@ export function createWallPolygonChanges(
     replacements.push({ ...wall, end: [...segments[0]!.end] })
     const { parentId, height: wallHeight, thickness } = wall
     for (const segment of segments.slice(1)) {
-      additions.push(create({ parentId, height: wallHeight, thickness, ...segment }))
+      additions.push(create({ parentId, height: wallHeight, thickness, ...segment }, wall))
     }
   }
   return { additions, replacements }
