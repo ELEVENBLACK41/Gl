@@ -11,7 +11,12 @@ import {
   siteDefinition,
 } from '@gl/nodes'
 import { expect, test } from 'vitest'
-import { buildJoinedWallPlans, createWallNode, wallDefinition } from '../src/index.js'
+import {
+  buildJoinedWallPlans,
+  createWallNode,
+  createWallPolygonValidator,
+  wallDefinition,
+} from '../src/index.js'
 
 /* ends 提供各墙终点和可选墙厚，用正式快照同时生成显示轮廓和查询输入 */
 function createCorner(...ends: [x: number, z: number, thickness?: number][]) {
@@ -54,8 +59,106 @@ function createCorner(...ends: [x: number, z: number, thickness?: number][]) {
       footprints,
     )
   }
-  return { check, upperLevel: levels[1]!.id }
+  /* extra 提供绘制前已摆放的构件，三种画法共用当前楼层 */
+  function drawing(...extra: (typeof box)[]) {
+    return createWallPolygonValidator([...walls, ...extra], parentId, { registry, height: 3 })
+  }
+  return { check, drawing, box, upperLevel: levels[1]!.id }
 }
+
+/* 前两种画法只取两点，多边形逐段取点；重墙和占用许可应相同 */
+test.each(['line', 'rectangle', 'polygon'] as const)(
+  '%s 拒绝重墙和穿过 Box，允许合法接角',
+  (shape) => {
+    const { drawing, box, upperLevel } = createCorner([2, 0])
+    const end = shape === 'rectangle' ? ([0, 2] as const) : ([0, 0] as const)
+    expect(drawing()([[2, 0]], end, shape)).toMatchObject({
+      kind: 'invalid',
+      reason: '墙段与已有墙重叠',
+    })
+    const point = shape === 'rectangle' ? ([-2, 2] as const) : ([0, 2] as const)
+    const obstacle = { ...box, position: [0, 0, 1] as [number, number, number] }
+    const validate = drawing(obstacle)
+    const crossing =
+      shape === 'polygon' ? validate([point], [0, 0]) : validate([[0, 0]], point, shape)
+    expect(crossing.kind).toBe('invalid')
+    expect(drawing({ ...obstacle, parentId: upperLevel })([[0, 0]], point, shape).kind).not.toBe(
+      'invalid',
+    )
+    expect(drawing({ ...obstacle, position: [0, 3, 1] })([[0, 0]], point, shape).kind).not.toBe(
+      'invalid',
+    )
+  },
+)
+
+/* 单墙平端没有接触，补上共同接角后才会穿入 Box */
+test('先放 Box 再补墙角与先画墙再放 Box 一致', () => {
+  const { drawing, box } = createCorner([2, 0])
+  expect(drawing(box)([[0, 0]], [0, 2], 'line').kind).toBe('invalid')
+  /* 这个小盒子仅被原墙延伸出的半个外角覆盖 */
+  const tiny = { ...box, position: [-0.04, 0, -0.08], size: [0.02, 1, 0.02] } satisfies typeof box
+  expect(drawing(tiny)([[0, 0]], [0, 2], 'line').kind).toBe('invalid')
+  expect(
+    createCorner([2, 0], [0, 2]).check({ position: tiny.position, size: tiny.size }).status,
+  ).toBe('conflict')
+  expect(drawing({ ...box, position: [-0.6, 0, -0.5] })([[0, 0]], [0, 2], 'line').kind).not.toBe(
+    'invalid',
+  )
+})
+
+/* 文档保留原有穿透，只有本次新增的相交关系需要拦截 */
+test('已有重叠不阻止无关绘制，矩形任一边和多边形已取边都要复核', () => {
+  const { drawing, box } = createCorner([2, 0])
+  const validate = drawing({ ...box, position: [1, 0, 0] }, { ...box, position: [5, 0, 2] })
+  expect(validate([[-2, 0]], [-2, 2], 'line').kind).not.toBe('invalid')
+  expect(validate([[3, 0]], [5, 3], 'rectangle').kind).toBe('invalid')
+  expect(
+    validate(
+      [
+        [5, 0],
+        [5, 3],
+        [3, 3],
+      ],
+      [5, 0],
+    ).kind,
+  ).toBe('invalid')
+})
+
+/* 原墙已有少量穿透时，接角不能继续扩大同一处碰撞 */
+test('有历史穿透的原墙改变占地后重新检查', () => {
+  const { drawing, box } = createCorner([2, 0])
+  const validate = drawing({ ...box, position: [-0.02, 0, -0.08], size: [0.08, 1, 0.02] })
+  expect(validate([[0, 0]], [0, 2], 'line').kind).toBe('invalid')
+})
+
+/* 临时平端压住 Box，闭合后的斜接会收回这部分墙体 */
+test('Polygon 开放边允许继续取点，闭合时以最终轮廓判定', () => {
+  const { drawing, box } = createCorner()
+  const validate = drawing(
+    { ...box, position: [0.06, 0, 0.1], size: [0.01, 1, 0.01] },
+    { ...box, id: 'other', position: [-0.43, 0, 0.19], size: [0.01, 1, 0.01] },
+  )
+  expect(validate([[0, 0]], [1, 0]).kind).toBe('append')
+  expect(
+    validate(
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [-2, 0.5],
+    ).kind,
+  ).toBe('append')
+  expect(
+    validate(
+      [
+        [0, 0],
+        [1, 0],
+        [-2, 0.5],
+      ],
+      [0, 0],
+    ).kind,
+  ).toBe('close')
+})
 
 /* 直角墙向外延伸 0.1 m，原平端长方体会漏掉这块区域 */
 test('直角外角拦截穿透，贴面、容差内接触、异层和高度分离放行', () => {

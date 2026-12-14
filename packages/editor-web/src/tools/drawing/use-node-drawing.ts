@@ -1,5 +1,5 @@
 /** 管理绘制工具的取点、光标、确认与取消 */
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import type { PlanPoint } from '@gl/viewer-web'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
@@ -17,7 +17,7 @@ export interface DrawingTool {
 export type PolygonPointValidator = (
   points: readonly PlanPoint[],
   point: PlanPoint,
-) => { kind: 'append' | 'close' | 'borrowed-close' } | { kind: 'split-close'; segments: readonly DrawingSegment[] } | { kind: 'invalid'; reason: string }
+) => { kind: 'append'; warning?: string } | { kind: 'close' | 'borrowed-close' } | { kind: 'split-close'; segments: readonly DrawingSegment[] } | { kind: 'invalid'; reason: string }
 
 /* 宿主按 tool 和 levelId 提交起点 first 与最终吸附点 opposite，失败时返回提示 */
 export type TwoPointCommit<DrawTool> = (

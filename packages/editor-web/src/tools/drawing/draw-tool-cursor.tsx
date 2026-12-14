@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 /**
  * 此文件为 DrawToolCursor 组件及其状态管理的实现，提供绘制工具的光标显示和网格吸附功能。
  */
@@ -258,10 +258,12 @@ export function DrawToolCursor(
   }
   const opposite = point ?? preview?.vertices?.at(-1) ?? preview?.first
   const validate = preview?.validatePolygonPoint
-  const candidate = preview?.vertices && opposite && validate?.(preview.vertices, opposite)
+  const candidate = preview && opposite && validate?.(preview.vertices ?? [preview.first], opposite)
   const splitClose = candidate?.kind === 'split-close'
   const snapped = Boolean(target || atFirst || splitClose)
   const stemHeight = target?.height ?? (splitClose ? preview?.height : undefined) ?? defaultStemHeight
+  /* 无效的两点草稿收回到首点，保留起点辅助轴；多边形仍显示已取边 */
+  const blocked = !source.polygon && candidate?.kind === 'invalid'
   const draft = preview && opposite && (
     /* 两侧使用相同的首角和实时吸附点，预览与光标共享楼层坐标 */
     <preview.Preview
@@ -272,7 +274,7 @@ export function DrawToolCursor(
         ? (vertices, end) => vertices === preview.vertices && end === opposite ? candidate : validate(vertices, end)
         : validate}
       height={preview.height}
-      opposite={opposite}
+      opposite={blocked ? preview.first : opposite}
       view={'pixelsPerMeter' in props ? '2d' : '3d'}
       color={color}
       renderGuides={
@@ -281,7 +283,7 @@ export function DrawToolCursor(
           /* 同一楼层坐标下的绘制辅助线 */
           <DrawingGuides
             start={start}
-            end={point ? end : undefined}
+            end={point && !blocked ? end : undefined}
             view={'pixelsPerMeter' in props ? '2d' : '3d'}
             color={color}
           />
@@ -290,7 +292,7 @@ export function DrawToolCursor(
       renderMeasurements={
         /* 预览提供有效活动段和可选邻边，移出工作面时只保留固定墙段 */
         (segment, adjacent) =>
-          point && (
+          point && !blocked && (
             /* 两侧从同一组楼层中心线派生尺寸 */
             <DrawingMeasurements
               color={color}
@@ -319,10 +321,11 @@ export function DrawToolCursor(
   const label = isEndpoint ? 'Endpoint' : midpoint ? 'Midpoint' : body || splitClose ? 'On wall' : 'Grid'
   const labelColor = isEndpoint ? props.endpointColor : 'var(--editor-alignment-label-bg)'
   const labelStyle = { backgroundColor: labelColor, color: isEndpoint ? 'var(--background)' : 'var(--editor-alignment-label-fg)' }
-  const last = preview?.vertices?.at(-1)
+  const last = preview?.vertices?.at(-1) ?? preview?.first
   /* 光标停在刚确认的角点时保留命中标签，重复点击的错误由确认入口提供 */
   const hovered = last?.[0] === x && last?.[1] === z ? undefined : candidate
-  const detail = error ?? (hovered?.kind === 'invalid' ? hovered.reason : splitClose ? '点击闭合' : null)
+  const detail = error ?? (hovered?.kind === 'invalid' ? hovered.reason :
+    hovered?.kind === 'append' ? hovered.warning : splitClose ? '点击闭合' : null)
   const caption = detail ? `${label} · ${detail}` : label
   /* 以紧凑字号估算标签宽度，为边缘落点留出文字空间 */
   const tagWidth = label.length * 7 + (detail ? (detail.length + 2) * 10 : 0) + 8
@@ -331,7 +334,7 @@ export function DrawToolCursor(
     if (sx + tagWidth + 8 <= width || sx > width) return 8
     return Math.max(-sx, -tagWidth - 8)
   }
-  const tag = source.polygon && (
+  const tag = (source.polygon || detail) && (
     <span className="pointer-events-none inline-block whitespace-nowrap rounded-sm px-1 py-0.5 text-[10px] leading-none font-bold" style={labelStyle}>
       {caption}
     </span>

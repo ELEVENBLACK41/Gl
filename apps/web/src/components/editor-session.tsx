@@ -26,7 +26,6 @@ import {
   buildJoinedWallPlans,
   collectWallSnapTargets,
   createWallPolygonValidator,
-  type WallNode,
 } from '@gl/architecture'
 /**
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
@@ -220,8 +219,13 @@ function EditableSite({
   const [layoutRevision, setLayoutRevision] = useState(0)
   const validatePolygonPoint = useMemo(
     /* 从活动楼层正式墙体派生两侧预览和取点共用的端点图 */
-    () => createWallPolygonValidator(levelNodes, activeLevelId),
-    [levelNodes, activeLevelId],
+    () =>
+      createWallPolygonValidator(
+        levelNodes,
+        activeLevelId,
+        levelHeight === undefined ? undefined : { registry, height: levelHeight },
+      ),
+    [levelNodes, activeLevelId, registry, levelHeight],
   )
   const { endpoints: wallEndpoints, bodies: wallBodies } = useMemo(
     /* 从当前正式楼层快照提取精确端点，供单墙和多边形共用 */
@@ -256,8 +260,9 @@ function EditableSite({
               ? {
                   first: firstCorner,
                   vertices: drawTool.shape === 'polygon' ? vertices : undefined,
-                  validatePolygonPoint:
-                    drawTool.shape === 'polygon' ? validatePolygonPoint : undefined,
+                  /* points 为已取点列，point 是当前画法的最终吸附落点 */
+                  validatePolygonPoint: (points: readonly PlanPoint[], point: PlanPoint) =>
+                    validatePolygonPoint(points, point, drawTool.shape),
                   height: levelHeight,
                   Preview: drawTool.Preview,
                 }
@@ -675,38 +680,42 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     opposite: PlanPoint,
   ) {
     if (tool.shape === 'polygon') return '多边形尚未闭合'
-    /* height 由当前楼层提供，两个落点保留操作顺序 */
-    return commitDrawnWalls(levelId, (height) => ({
-      additions: tool.createNodes(levelId, height, first, opposite),
-    }))
+    return commitDrawnWalls(tool, levelId, [first], opposite)
   }
 
   /* 用最新快照复核 levelId 的 points 与 point，已有闭合路径由文档保留 */
   function commitPolygon(levelId: string, points: readonly PlanPoint[], point: PlanPoint) {
-    const snapshot = sceneStore.getState()
-    const validate = createWallPolygonValidator(Object.values(snapshot.nodes), levelId)
-    const result = validate(points, point)
-    if (result.kind === 'invalid') return result.reason
-    if (result.kind === 'append') return '已有墙端点未形成闭环'
-    /* height 仅用于新绘制的墙，拆分方案由建筑领域生成 */
-    return commitDrawnWalls(levelId, (height) => polygonTool.createNodes(levelId, height, result))
+    return commitDrawnWalls(polygonTool, levelId, points, point)
   }
 
-  /* 确认 levelId 仍是活动层，由 createWalls 构造整组墙并交给 Store 一次发布 */
+  /* 按 tool 画法在最新 levelId 墙网上复核 points 与 point，整组通过后一次发布 */
   function commitDrawnWalls(
+    tool: DrawTool,
     levelId: string,
-    createWalls: (height: number) => { additions: WallNode[]; replacements?: WallNode[] },
+    points: readonly PlanPoint[],
+    point: PlanPoint,
   ) {
     if (levelId !== activeLevelForCommit.current || levelHeight === undefined) {
       return '绘制楼层已切换'
     }
-    let changes: ReturnType<typeof createWalls>
+    const validate = createWallPolygonValidator(
+      Object.values(sceneStore.getState().nodes),
+      levelId,
+      {
+        registry,
+        height: levelHeight,
+      },
+    )
+    const plan = validate(points, point, tool.shape)
+    if (plan.kind === 'invalid') return plan.reason
+    if (plan.kind === 'append') return '已有墙端点未形成闭环'
+    let changes: ReturnType<typeof tool.createNodes>
     try {
-      changes = createWalls(levelHeight)
+      changes = tool.createNodes(levelId, levelHeight, plan)
     } catch {
       return '无法构造墙体，请调整落点或按 Esc 取消'
     }
-    const result = sceneStore.applyNodeChanges(changes.additions, changes.replacements ?? [])
+    const result = sceneStore.applyNodeChanges(changes.additions, changes.replacements)
     return result.success ? null : (result.error.issues[0]?.message ?? '无法创建墙体')
   }
 
