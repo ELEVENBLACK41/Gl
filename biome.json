@@ -41,6 +41,146 @@
   "css": { "parser": { "tailwindDirectives": true } },
   "overrides": [
     {
+      "includes": ["packages/{core,nodes,architecture,viewer-web,editor-web,ui-web}/src/**"],
+      "linter": { "rules": { "style": { "noCommonJs": "error" } } }
+    },
+    {
+      "includes": ["packages/core/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@gl/**",
+                      "{react,react-dom,three}",
+                      "{react,react-dom,three,@react-three}/**",
+                      "**/../*/{src,dist}",
+                      "**/../*/{src,dist}/**"
+                    ],
+                    "message": "core 保持独立，不能导入其他 GL 包或 React、Three.js 渲染依赖"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/viewer-web/src/**", "packages/nodes/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@gl/**",
+                      "!@gl/core",
+                      "!@gl/core/schema",
+                      "**/../*/{src,dist}",
+                      "**/../*/{src,dist}/**"
+                    ],
+                    "message": "viewer-web 和 nodes 只依赖 @gl/core 的公开入口"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/architecture/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@gl/**",
+                      "!@gl/core",
+                      "!@gl/core/schema",
+                      "!@gl/nodes",
+                      "**/../*/{src,dist}",
+                      "**/../*/{src,dist}/**"
+                    ],
+                    "message": "architecture 只使用 core 和 nodes 的公开数据入口"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/editor-web/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@gl/**",
+                      "!@gl/core",
+                      "!@gl/core/schema",
+                      "!@gl/viewer-web",
+                      "!@gl/ui-web",
+                      "!@gl/ui-web/styles.css",
+                      "!@gl/ui-web/{components,hooks,lib}/**",
+                      "**/../*/{src,dist}",
+                      "**/../*/{src,dist}/**"
+                    ],
+                    "message": "editor-web 只依赖 core、viewer-web 和 ui-web，具体构件由宿主注入"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/ui-web/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@gl/**",
+                      "!@gl/ui-web",
+                      "!@gl/ui-web/styles.css",
+                      "!@gl/ui-web/{components,hooks,lib}/**",
+                      "**/../*/{src,dist}",
+                      "**/../*/{src,dist}/**"
+                    ],
+                    "message": "ui-web 保持通用，不能引入其他 GL 包"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["apps/web/public/*.svg"],
       "linter": { "rules": { "a11y": { "noSvgWithoutTitle": "off" } } }
     },
