@@ -18,6 +18,8 @@ interface WallEnd {
   direction: FloorPlanPoint
   length: number
   halfThickness: number
+  /* 沿当前方向左侧的闭合三角区域统一求出的内角 */
+  triangleCorner?: FloorPlanPoint
   ring: FloorPlanPoint[]
   bevels: Map<number, FloorPlanPoint>
   atStart: boolean
@@ -39,8 +41,9 @@ function joinRightAngle(a: WallEnd, b: WallEnd) {
   ]
 
   const left = ax * bz - az * bx > 0
-  setCorner(a, left, inner, outer)
-  setCorner(b, !left, inner, outer)
+  const corner = (left ? a : b).triangleCorner ?? inner
+  setCorner(a, left, corner, outer)
+  setCorner(b, !left, corner, outer)
   return true
 }
 
@@ -70,10 +73,11 @@ function endKey(levelId: string, point: FloorPlanPoint) {
 function hasOverlappingDirections(group: readonly WallEnd[]) {
   return group.some(
     /* 只比较 index 之前的方向，避免重复检查同一对端点 */
-    ({ direction: [ax, az] }, index) => group.slice(0, index).some(
-      /* b 与当前方向同向共线时，两个墙身重叠 */
-      ({ direction: [bx, bz] }) => Math.abs(ax * bz - az * bx) <= 1e-10 && ax * bx + az * bz > 0,
-    ),
+    ({ direction: [ax, az] }, index) =>
+      group.slice(0, index).some(
+        /* b 与当前方向同向共线时，两个墙身重叠 */
+        ({ direction: [bx, bz] }) => Math.abs(ax * bz - az * bx) <= 1e-10 && ax * bx + az * bz > 0,
+      ),
   )
 }
 
@@ -83,7 +87,11 @@ function getInsetLimit(end: WallEnd, ends: ReadonlyMap<string, WallEnd[]>) {
   if (group && group.length > 2 && !hasOverlappingDirections(group)) return end.length / 2
   if (group?.length === 2) {
     const [a, b] = group
-    if (a && b && Math.abs(a.direction[0] * b.direction[1] - a.direction[1] * b.direction[0]) > 1e-10) {
+    if (
+      a &&
+      b &&
+      Math.abs(a.direction[0] * b.direction[1] - a.direction[1] * b.direction[0]) > 1e-10
+    ) {
       return end.length / 2
     }
   }
@@ -96,7 +104,15 @@ function joinObliqueWalls(a: WallEnd, b: WallEnd, ends: ReadonlyMap<string, Wall
   const [bx, bz] = b.direction
   const cross = ax * bz - az * bx
   const sine = Math.abs(cross)
-  if (sine <= 1e-10) return false
+  if (sine <= 1e-10) {
+    /* 对角墙移除后，贯通的两个半段在原交点共用左右分界 */
+    if (!a.triangleCorner && !b.triangleCorner) return false
+    const left = a.triangleCorner ?? a.ring[a.atStart ? 3 : 1]!
+    const right = b.triangleCorner ?? b.ring[b.atStart ? 3 : 1]!
+    setCorner(a, true, left, right, a.point)
+    setCorner(b, true, right, left, a.point)
+    return true
+  }
 
   const [x, z] = a.point
   const dx = (ax * b.halfThickness + bx * a.halfThickness) / sine
@@ -111,8 +127,8 @@ function joinObliqueWalls(a: WallEnd, b: WallEnd, ends: ReadonlyMap<string, Wall
     getInsetLimit(a, ends) / Math.max(0, travelA),
     getInsetLimit(b, ends) / Math.max(0, travelB),
   )
-  const inner: FloorPlanPoint = [x + dx * scale, z + dz * scale]
   const left = cross > 0
+  const inner: FloorPlanPoint = (left ? a : b).triangleCorner ?? [x + dx * scale, z + dz * scale]
   /* 异厚钝角的外角也可能朝墙内推进，最多到墙段中点 */
   const outerScale = Math.min(
     1,
@@ -145,31 +161,99 @@ function joinObliqueWalls(a: WallEnd, b: WallEnd, ends: ReadonlyMap<string, Wall
   return true
 }
 
-/* group 内的墙按方向排序，ends 提供另一端的接角范围，相邻两墙共享扇区角点 */
+/* loop 按逆时针沿同高墙带内侧行走，同向共线的墙段保留各自的拾取分界 */
+function insetTriangle(loop: WallEnd[]) {
+  const corners: WallEnd[] = []
+  let previous = loop[loop.length - 1]!
+  for (const end of loop) {
+    const [ux, uz] = previous.direction
+    const [vx, vz] = end.direction
+    const turn = ux * vz - uz * vx
+    if (turn < -1e-10) return
+    if (turn > 1e-10) corners.push(end)
+    else if (ux * vx + uz * vz < 0 || end.halfThickness !== previous.halfThickness) return
+    previous = end
+  }
+  if (corners.length !== 3) return
+  const a = corners[0]!
+  const b = corners[1]!
+  const c = corners[2]!
+  const [x, z] = a.point
+  const bx = b.point[0] - x
+  const bz = b.point[1] - z
+  const cx = c.point[0] - x
+  const cz = c.point[1] - z
+  /* 对边长度乘半墙厚作为权重，内心到三边的距离之比等于各自的墙厚之比 */
+  const wa = Math.hypot(cx - bx, cz - bz) * b.halfThickness
+  const wb = Math.hypot(cx, cz) * c.halfThickness
+  const wc = Math.hypot(bx, bz) * a.halfThickness
+  const total = wa + wb + wc
+  const center: FloorPlanPoint = [x + (bx * wb + cx * wc) / total, z + (bz * wb + cz * wc) / total]
+  /* 同比内缩直到偏移半墙厚，净空耗尽时所有内角共用同一点 */
+  const ratio = total / (bx * cz - bz * cx)
+  for (const end of loop) {
+    const [px, pz] = end.point
+    end.triangleCorner =
+      ratio >= 1 ? center : [px + (center[0] - px) * ratio, pz + (center[1] - pz) * ratio]
+  }
+}
+
+/* 从多墙交汇处出发沿左侧找闭环，独立双墙接角继续沿用原有斜接和削角 */
+function resolveTriangleCorners(ends: ReadonlyMap<string, WallEnd[]>) {
+  const next = new Map<WallEnd, WallEnd>()
+  for (const group of ends.values()) {
+    if (group.length < 2 || hasOverlappingDirections(group)) continue
+    if (group.some(/* 异高交汇仍保留原墙带 */ (end) => end.height !== group[0]!.height)) continue
+    /* 从来向的反向边顺时针取相邻出边，避免跨过中间的支墙 */
+    for (const [i, end] of group.entries()) {
+      const incoming = ends.get(endKey(end.levelId, end.opposite))!.find(
+        /* 同一段的两端共享 ring，原墙 ID 可能对应多个临时段 */
+        (other) => other.ring === end.ring,
+      )!
+      next.set(incoming, group[(i + group.length - 1) % group.length]!)
+    }
+  }
+  for (const group of ends.values()) {
+    if (group.length < 3) continue
+    for (const start of group) {
+      const loop: WallEnd[] = []
+      let current = start
+      while (next.has(current)) {
+        loop.push(current)
+        const outgoing = next.get(current)!
+        next.delete(current)
+        current = outgoing
+        if (current === start) break
+      }
+      if (current === start && loop.length >= 3) insetTriangle(loop)
+    }
+  }
+}
+
+/* group 已按方向排序，ends 提供另一端的接角范围，相邻两墙共享扇区角点 */
 function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, WallEnd[]>) {
   /* 同一中心线的两侧方向相反，正式拆分后与临时接点沿用相同的高度和限长保护 */
   const crossesBody = group.some(
     /* 检查当前方向与其他墙端方向是否反向共线 */
-    ({ direction: [ax, az] }) => group.some(
-      /* 两个单位方向叉积接近零，点积为负时方向相反 */
-      ({ direction: [bx, bz] }) => Math.abs(ax * bz - az * bx) <= 1e-10 && ax * bx + az * bz < 0,
-    ),
+    ({ direction: [ax, az] }) =>
+      group.some(
+        /* 两个单位方向叉积接近零，点积为负时方向相反 */
+        ({ direction: [bx, bz] }) => Math.abs(ax * bz - az * bx) <= 1e-10 && ax * bx + az * bz < 0,
+      ),
   )
-  if (crossesBody && group.some(/* 对照同一接点首墙高度 */ (end) => end.height !== group[0]!.height))
+  if (
+    crossesBody &&
+    group.some(/* 对照同一接点首墙高度 */ (end) => end.height !== group[0]!.height)
+  )
     return false
   if (hasOverlappingDirections(group)) return false
-  const directions = group.map(
-    /* end.direction 指向墙身，angle 是楼层 XZ 平面的方向角 */
-    (end) => ({ end, angle: Math.atan2(end.direction[1], end.direction[0]) }),
-  ).sort(
-    /* 归并绕接点逆时针相邻的方向 */
-    (a, b) => a.angle - b.angle,
-  )
   const corners: FloorPlanPoint[] = []
-  for (const [i, current] of directions.entries()) {
-    const next = directions[(i + 1) % directions.length]!
-    const a = current.end
-    const b = next.end
+  for (const [i, a] of group.entries()) {
+    if (a.triangleCorner) {
+      corners.push(a.triangleCorner)
+      continue
+    }
+    const b = group[(i + 1) % group.length]!
     const [ax, az] = a.direction
     const [bx, bz] = b.direction
     const cross = ax * bz - az * bx
@@ -187,7 +271,7 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
     if (!Number.isFinite(distance)) return false
     const scale = Math.min(
       1,
-      cross < 0 ? miterLimit * Math.max(a.halfThickness, b.halfThickness) / distance : 1,
+      cross < 0 ? (miterLimit * Math.max(a.halfThickness, b.halfThickness)) / distance : 1,
       getInsetLimit(a, ends) / Math.max(0, dx * ax + dz * az),
       getInsetLimit(b, ends) / Math.max(0, dx * bx + dz * bz),
     )
@@ -196,7 +280,7 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
     corners.push([x + dx * scale, z + dz * scale])
   }
 
-  for (const [i, { end }] of directions.entries()) {
+  for (const [i, end] of group.entries()) {
     const left = corners[i]!
     const right = corners[(i + corners.length - 1) % corners.length]!
     /* 每面墙分到两条扇区边，分界经过共同端点，墙体轮廓可独立拾取 */
@@ -218,7 +302,7 @@ function joinWallSides(parts: WallEnd[]) {
         /* 两侧扇区分界在交点相遇，保留交点两边各自的墙角 */
         outer.push(forward ? part.point : part.opposite, from)
       }
-      outer.push(to)
+      if (outer.at(-1) !== to) outer.push(to)
       if (i === parts.length - 1) {
         const bevel = part.bevels.get(forward ? 1 : 3)
         if (bevel) outer.push(bevel)
@@ -267,6 +351,17 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
     }
   }
 
+  let hasJunction = false
+  for (const group of ends.values()) {
+    if (group.length < 3) continue
+    hasJunction = true
+    group.sort(
+      /* 按两条出边 a、b 的 XZ 方向角逆时针排序，闭环追踪和接角共用顺序 */
+      (a, b) =>
+        Math.atan2(a.direction[1], a.direction[0]) - Math.atan2(b.direction[1], b.direction[0]),
+    )
+  }
+  if (hasJunction) resolveTriangleCorners(ends)
   for (const group of ends.values()) {
     if (group.length > 2) {
       if (joinWallJunction(group, ends)) {

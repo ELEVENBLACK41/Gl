@@ -1,4 +1,4 @@
-/** 验证未拆节点的直墙在墙身接入和交叉处共用分界 */
+/** 验证直墙在墙身接入和交叉处共用分界，覆盖正式分段和未拆分的旧墙 */
 /* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, getAxisAlignedBounds, overlapsFloorVolumes } from '@gl/core'
@@ -6,6 +6,7 @@ import { ShapeUtils, Vector2 } from 'three'
 import { expect, test } from 'vitest'
 import {
   buildJoinedWallPlans,
+  buildRectangleWallSegments,
   createWallNode,
   type WallNode,
   wallDefinition,
@@ -37,6 +38,41 @@ function checkPlans(walls: WallNode[]) {
   }
   return area
 }
+
+/* base、height 为中心线三角形的底和高，perimeter 为周长，内缩半墙厚后按相似比求净空 */
+function clearArea(base: number, height: number, perimeter: number) {
+  const radius = (base * height) / perimeter
+  return ((base * height) / 2) * Math.max(0, 1 - 0.1 / radius) ** 2
+}
+
+/* 两条对角线把外框分为四个三角形，窄边一侧仍有少量净空，长边一侧可能完全被墙占满 */
+test.each([0.25, 0.4, 0.5, 4])('4 m × %s m 外框的八段墙无穿透，墙顶面积与净空互补', (depth) => {
+  const a = [0, 0] as const
+  const b = [4, 0] as const
+  const c = [4, depth] as const
+  const d = [0, depth] as const
+  const o = [2, depth / 2] as const
+  const frame = buildRectangleWallSegments(a, c).map(
+    /* 将外框中心线 start、end 转成正式墙 */ ({ start, end }) => wall(start, end),
+  )
+  const diagonal = Math.hypot(4, depth)
+  const envelope = 4.2 * (depth + 0.2)
+  const expected =
+    envelope - 2 * (clearArea(4, depth / 2, 4 + diagonal) + clearArea(depth, 2, depth + diagonal))
+  const walls = [...frame, wall(a, o), wall(o, c), wall(d, o), wall(o, b)]
+  expect(checkPlans(walls)).toBeCloseTo(expected, 9)
+  expect(checkPlans([...frame, wall(a, c), wall(b, d)])).toBeCloseTo(expected, 9)
+  /* 只保留一条对角线时，两侧净空随接角重新展开 */
+  const remaining = envelope - 2 * clearArea(4, depth, 4 + depth + diagonal)
+  expect(checkPlans([...frame, wall(a, c)])).toBeCloseTo(remaining, 9)
+  /* 只移除左下半段时，原来相邻的两个小三角形合成一个大三角形 */
+  expect(checkPlans([...frame, wall(a, o), wall(o, c), wall(o, b)])).toBeCloseTo(
+    (expected + remaining) / 2,
+    9,
+  )
+  /* 移除另一条对角线后，留下的两个半段仍有独立 ID */
+  expect(checkPlans([...frame, wall(a, o), wall(o, c)])).toBeCloseTo(remaining, 9)
+})
 
 /* 两个斜向 T 接加中央 X 交叉，交叉部分和两处半交叉只能各计一次 */
 test('三面墙保留原节点，斜接与中央交叉均无重复占地', () => {

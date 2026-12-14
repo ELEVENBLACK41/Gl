@@ -17,7 +17,13 @@ import {
   siteDefinition,
 } from '@gl/nodes'
 import { expect, test } from 'vitest'
-import { createWallNode, createWallPolygonValidator, wallDefinition } from '../src/index.js'
+import {
+  buildRectangleWallSegments,
+  createWallNode,
+  createWallPolygonChanges,
+  createWallPolygonValidator,
+  wallDefinition,
+} from '../src/index.js'
 
 /* ends 提供各墙终点和可选墙厚，用正式快照同时生成显示轮廓和查询输入 */
 function createCorner(...ends: [x: number, z: number, thickness?: number][]) {
@@ -224,6 +230,15 @@ test('微小斜率不能绕过墙身穿透检查，保留真实的 T 接和斜�
   expect(validate([[4, 0]], [5, 0.1], 'line').kind).toBe('close')
 })
 
+/* 墙与墙共用平面规则，不能因为高度低于三维接触容差而放行斜向穿透 */
+test('斜墙收口复核与平行墙使用相同的单位高度', () => {
+  const { box, registry } = createCorner()
+  const parentId = box.parentId
+  const wall = createWallNode({ parentId, height: 0.5e-6, start: [0, 0], end: [4, 0] })
+  const validate = createWallPolygonValidator([wall], parentId, { registry, height: 3 })
+  expect(validate([[1, 0.1]], [3, 0.1001], 'line').kind).toBe('invalid')
+})
+
 /* 长墙两端的穿入量分处接触容差两侧，调转画法仍应拦截同一处穿透 */
 test('近似平行墙按完整墙带判定，正反绘制结果相同', () => {
   const validate = createCorner([5000, 0]).drawing()
@@ -231,6 +246,72 @@ test('近似平行墙按完整墙带判定，正反绘制结果相同', () => {
   const end = [5000, 0.199998751] as const
   expect(validate([start], end, 'line').kind).toBe('invalid')
   expect(validate([end], start, 'line').kind).toBe('invalid')
+})
+
+/* 用真实提交入口生成八面墙，核对画墙时放置障碍和画完后摆放 Box 的判定 */
+test('窄矩形保留侧边净空，放行原墙历史穿透，拦截新对角墙的占用', () => {
+  const { box, registry, snapshot } = createCorner()
+  const parentId = box.parentId
+  const first = [0, 0] as const
+  const opposite = [4, 0.25] as const
+  const edges = buildRectangleWallSegments(first, opposite)
+  const walls = [...edges, { start: first, end: opposite }].map(
+    /* segment 为外框或第一条对角线 */
+    (segment) => createWallNode({ parentId, height: 3, ...segment }),
+  )
+  /* x、z 为微型探针中心，用于检查侧边净空、斜墙内部与外框历史碰撞 */
+  function probe(x: number, z: number) {
+    return { ...box, position: [x, 0, z], size: [0.002, 1, 0.002] } satisfies typeof box
+  }
+  /* obstacle 是已有 Box，frame 包含外框和第一条对角线 */
+  function draw(obstacle: typeof box, frame = walls) {
+    const validate = createWallPolygonValidator([...frame, obstacle], parentId, {
+      registry,
+      height: 3,
+    })
+    return validate([[0, 0.25]], [4, 0], 'line')
+  }
+  const gap = probe(0.3, 0.125)
+  const inside = probe(1, 0.14)
+  const plan = draw(gap)
+  if (plan.kind !== 'close') throw new Error('侧边净空被误判为墙体')
+  expect(draw(inside).kind).toBe('invalid')
+  expect(draw(probe(2, 0)).kind).toBe('close')
+  /* 底边已有分段时，远处接角扩张不能把另一处完全未变的穿透当成本次新增 */
+  for (const x of [0.65, 2]) {
+    const divided = [
+      createWallNode({ parentId, height: 3, start: [0, 0], end: [x, 0] }),
+      createWallNode({ parentId, height: 3, start: [x, 0], end: [4, 0] }),
+      ...walls.slice(1),
+    ]
+    /* 避开切点本身，每次只测试同一段墙上的历史重叠 */
+    expect(draw(probe(x === 2 ? 3 : 2, 0), divided).kind).toBe('close')
+    expect(draw(gap, divided).kind).toBe('close')
+    expect(draw(inside, divided).kind).toBe('invalid')
+    if (x === 2) {
+      /* 旧文档的短支墙接在第一条斜墙内部，不能只按原墙端点收集接角邻居 */
+      const branch = createWallNode({
+        parentId,
+        height: 3,
+        start: [0.17, 0.010625],
+        end: [0.17, 0.050625],
+      })
+      expect(draw(probe(5, 5), [...divided, branch]).kind).toBe('invalid')
+    }
+  }
+  /* 长边分成多段后，完整闭环会超过原先四圈的端点复核范围 */
+  const chain = Array.from(
+    { length: 12 },
+    /* i 是底边上连续三分之一米墙段的序号 */
+    (_, i) => createWallNode({ parentId, height: 3, start: [i / 3, 0], end: [(i + 1) / 3, 0] }),
+  )
+  expect(draw(gap, [...chain, ...walls.slice(1)]).kind).toBe('close')
+  const store = createSceneStore(snapshot, registry)
+  expect(store.addNodes(walls).success).toBe(true)
+  const { additions, replacements } = createWallPolygonChanges(parentId, 3, plan)
+  expect(store.applyNodeChanges(additions, replacements).success).toBe(true)
+  expect(checkFloorPlacement(gap, store.getState(), registry).status).toBe('clear')
+  expect(checkFloorPlacement(inside, store.getState(), registry).status).toBe('conflict')
 })
 
 /* 原墙被切为两段时，两个远端的历史碰撞保持不变，新画支墙的碰撞仍须拦截 */
