@@ -1,5 +1,5 @@
 /** 验证双视口共用草稿、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { expect, test } from '@playwright/test'
 
@@ -195,6 +195,22 @@ for (const diagonal of [false, true]) {
     await expect(box).toHaveAttribute('stroke', 'var(--editor-node-selection)')
     const id = await box.getAttribute('data-plan-node-id')
     const before = await path.getAttribute('d')
+    if (!diagonal) {
+      /* 贴墙时自由转动也要复核穿透，松手后保留原形状 */
+      const knob = page
+        .getByLabel('2D 视图', { exact: true })
+        .getByRole('button', { name: '旋转手柄' })
+      const rect = (await knob.boundingBox())!
+      await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      await page.keyboard.down('Alt')
+      await page.mouse.down()
+      await page.mouse.move(rect.x + rect.width / 2 + 32, rect.y + rect.height / 2)
+      await expect(plan.locator('[data-plan-placement-preview="invalid"]')).toHaveCount(1)
+      await page.mouse.up()
+      await page.keyboard.up('Alt')
+      await expect(path).toHaveAttribute('d', before!)
+      await expect(conflict).toBeVisible()
+    }
     await page.getByRole('button', { name: '移动', exact: true }).click()
     const moveView = diagonal ? plan : scene
     await moveView.click({ position: diagonal ? { x: 283, y: 524 } : { x: 211, y: 465 } })
@@ -207,3 +223,233 @@ for (const diagonal of [false, true]) {
     await expectBoxCenter(diagonal ? 1 : -1, diagonal ? 2.2 : 0.6)
   })
 }
+
+/* page 在同一分屏会话交替拖动两侧手柄，检查正式轮廓、取消、预览与选择 */
+test('Block 上方移动、侧面旋转，Alt 即时切换 15° 吸附', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  await expect(scene.locator('canvas').first()).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await page.keyboard.press('Control')
+  await page.keyboard.press('Control')
+  await plan.click({ position: { x: 255, y: 450 } })
+  const box = plan.locator('[data-plan-node-id^="box_"]')
+  await box.click()
+  const menu = page.getByRole('group', { name: '构件操作' })
+  await expect(menu).toHaveCount(1)
+  await expect(menu.getByRole('button', { name: '旋转' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '移动手柄' })).toHaveCount(0)
+  const path = box.locator('path')
+  const initial = await path.getAttribute('d')
+  const preview = plan.locator('[data-plan-placement-preview]')
+  /* view 决定手柄来源，name 提供动作名称，dx、dy 是相对抓取点的屏幕位移 */
+  async function drag(view: string, name: string, dx: number, dy: number) {
+    const handle = page.getByLabel(view, { exact: true }).getByRole('button', { name, exact: true })
+    await expect(handle).toBeVisible()
+    const rect = (await handle.boundingBox())!
+    const x = rect.x + rect.width / 2
+    const y = rect.y + rect.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y + dy, { steps: 5 })
+    await expect(preview).toHaveAttribute('data-plan-placement-preview', 'valid')
+    await expect(menu).toHaveCount(0)
+    return { x, y }
+  }
+  const angles = page.locator('[data-rotation-angle]')
+  await menu.getByRole('button', { name: '移动' }).click()
+  await plan.click({ position: { x: 230, y: 450 } })
+  await expect(path).not.toHaveAttribute('d', initial!)
+  const moved = await path.getAttribute('d')
+  /* angle 是相对抓取方向的角度，使用正式轮廓中心计算指针，避免依赖图标尺寸 */
+  async function turn(angle: number) {
+    const bounds = (await box.boundingBox())!
+    const cx = bounds.x + bounds.width / 2
+    const cy = bounds.y + bounds.height / 2
+    const handle = page
+      .getByLabel('2D 视图', { exact: true })
+      .getByRole('button', { name: '旋转手柄' })
+    const rect = (await handle.boundingBox())!
+    const x = rect.x + rect.width / 2
+    const y = rect.y + rect.height / 2
+    const start = Math.atan2(y - cy, x - cx)
+    /* degrees 为本次手势相对起始方向扫过的角度 */
+    async function move(degrees: number) {
+      const radians = start - (degrees * Math.PI) / 180
+      await page.mouse.move(cx + 100 * Math.cos(radians), cy + 100 * Math.sin(radians), {
+        steps: 4,
+      })
+    }
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await move(angle)
+    return move
+  }
+  await expect(scene.getByRole('button', { name: '侧面旋转手柄' })).toBeVisible()
+  const move = await turn(27)
+  await expect(angles).toHaveText(['30°', '30°'])
+  await page.keyboard.down('Alt')
+  await expect(page.getByText(/自由旋转 ·/)).toBeVisible()
+  const free = Number(await angles.first().getAttribute('data-rotation-angle'))
+  expect(free).toBeCloseTo(27, 0)
+  await page.keyboard.up('Alt')
+  await expect(angles).toHaveText(['30°', '30°'])
+  await move(0)
+  await expect(angles).toHaveText(['0°', '0°'])
+  await expect(page.locator('[data-rotation-guide] path')).toHaveCount(0)
+  await move(15)
+  await expect(angles).toHaveText(['15°', '15°'])
+  const styles = await angles.evaluateAll(
+    /* 两侧角标应共用同一文字颜色、描边和绘制顺序 */
+    (labels) =>
+      labels.map(
+        /* label 为各视口实际绘制角度的文字 */
+        (label) => {
+          const { fill, stroke, strokeWidth, paintOrder } = getComputedStyle(label)
+          return { fill, stroke, strokeWidth, paintOrder }
+        },
+      ),
+  )
+  expect(styles[0]).toEqual(styles[1])
+  expect(styles[0]?.paintOrder).toContain('stroke')
+  expect(styles[0]?.strokeWidth).toBe('3px')
+  expect(styles[0]?.stroke).not.toBe('none')
+  expect(styles[0]?.stroke).not.toBe(styles[0]?.fill)
+  const rings = page.locator('[data-rotation-guide] circle')
+  await expect(rings).toHaveCount(1)
+  for (const ring of await rings.all()) {
+    await expect(ring).toBeVisible()
+    /* 默认取景的中心线直径原为 76px，浏览器边界框还包含两侧各 1px 描边 */
+    expect((await ring.boundingBox())!.width).toBeCloseTo(76 * 1.15 + 2, 0)
+  }
+  await page.mouse.up()
+  await expect(path).not.toHaveAttribute('d', moved!)
+  const rotated = await path.getAttribute('d')
+  await drag('3D 视图', '侧面旋转手柄', 0, 30)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', rotated!)
+  await page.keyboard.down('Alt')
+  await drag('3D 视图', '侧面旋转手柄', 0, -25)
+  await expect(page.getByText(/自由旋转 ·/)).toBeVisible()
+  await page.keyboard.up('Alt')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', rotated!)
+  await expect(angles).toHaveCount(0)
+  await expect(menu).toHaveCount(1)
+  await turn(-15)
+  /* 反向拖动只改变扇形方向，两个视口都显示转角大小 */
+  await expect(angles).toHaveText(['15°', '15°'], { timeout: 2000 })
+  await page.evaluate(/* 模拟窗口失去焦点 */ () => window.dispatchEvent(new Event('blur')))
+  await page.mouse.up()
+  await expect(preview).toHaveCount(0)
+  await expect(menu).toHaveCount(1)
+  /* 放大构件后在侧面箭头偏离中心的位置抓取，确保可见箭头两端也能命中 */
+  await box.hover()
+  await page.mouse.wheel(0, -1050)
+  const base = scene.getByRole('button', { name: '侧面旋转手柄', exact: true })
+  await expect
+    .poll(/* 读取当前投影宽度 */ async () => (await base.boundingBox())?.height, { timeout: 3000 })
+    .toBeGreaterThan(44)
+  const hit = (await base.boundingBox())!
+  await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2 + 19)
+  await page.mouse.down()
+  await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2 + 94)
+  await expect(angles).toHaveCount(2)
+  await page.mouse.up()
+  await expect(path).not.toHaveAttribute('d', rotated!)
+  const afterDrag = await path.getAttribute('d')
+  /* 跨过半圈后以最短夹角反馈，整圈后不累积圈数 */
+  await page.keyboard.down('Alt')
+  const sweep = await turn(45)
+  await sweep(90)
+  await sweep(160)
+  await sweep(195)
+  const values = await angles.allTextContents()
+  expect(values[0]).toBe(values[1])
+  expect(Number.parseFloat(values[0]!)).toBeCloseTo(165, 0)
+  await sweep(270)
+  await sweep(360)
+  expect(Number(await angles.first().getAttribute('data-rotation-angle'))).toBeCloseTo(0, 0)
+  await sweep(390)
+  expect(Number(await angles.first().getAttribute('data-rotation-angle'))).toBeCloseTo(30, 0)
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  await expect(path).not.toHaveAttribute('d', afterDrag!)
+  await plan.click({ position: { x: 100, y: 300 } })
+  await expect(page.getByRole('button', { name: '旋转手柄' })).toHaveCount(0)
+})
+
+/* page 只显示三维视口，验证侧面拖动时浮层独立于底部手柄 */
+test('单独三维视口显示侧面旋转角度和辅助圆环', async ({ page }) => {
+  await page.goto('/editor')
+  const scene = page.getByLabel('3D 视图')
+  const canvas = scene.locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await canvas.click()
+  await canvas.click()
+  const handle = scene.getByRole('button', { name: '侧面旋转手柄' })
+  await expect(handle).toBeVisible()
+  const rect = (await handle.boundingBox())!
+  const x = rect.x + rect.width / 2,
+    y = rect.y + rect.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x, y + 32, { steps: 5 })
+  /* 真实三维投影应显示非零转角，且圆环不能停在未缩放的单位圆 */
+  await expect(scene.locator('[data-rotation-angle]')).toHaveText(/^[1-9]\d*°$/)
+  await expect(scene.locator('[data-rotation-angle]')).toBeVisible()
+  /* 从实际合成的画面验证环带，避免只检查文字或已移除的 SVG */
+  const shot = await canvas.screenshot()
+  const coverage = await page.evaluate(
+    /* data 是当前画布截图，只统计接近主题辅助色的像素范围 */
+    async (data) => {
+      const bitmap = await createImageBitmap(await (await fetch(data)).blob())
+      const { width, height } = bitmap
+      const context = new OffscreenCanvas(width, height).getContext('2d')!
+      context.fillStyle = getComputedStyle(document.documentElement)
+        .getPropertyValue('--editor-alignment-line')
+        .trim()
+      context.fillRect(0, 0, 1, 1)
+      const color = context.getImageData(0, 0, 1, 1).data
+      context.drawImage(bitmap, 0, 0)
+      bitmap.close()
+      const pixels = context.getImageData(0, 0, width, height).data
+      /* 默认取景下原点在画布中央，检查环的左右两翼，单个同色箭头不能覆盖两侧 */
+      const counts = { left: 0, right: 0, outline: 0 }
+      for (let y = height / 2 - 80; y < height / 2 + 60; y++) {
+        for (let x = width / 2 - 70; x < width / 2 + 70; x++) {
+          const i = (Math.floor(y) * width + Math.floor(x)) * 4
+          const r = pixels[i]!,
+            g = pixels[i + 1]!,
+            b = pixels[i + 2]!
+          if (Math.min(r, g, b) > 245) counts.outline++
+          if (Math.abs(r - color[0]!) + Math.abs(g - color[1]!) + Math.abs(b - color[2]!) > 65)
+            continue
+          if (x < width / 2 - 25) counts.left++
+          if (x > width / 2 + 25) counts.right++
+        }
+      }
+      return counts
+    },
+    'data:image/png;base64,' + shot.toString('base64'),
+  )
+  expect(coverage.left).toBeGreaterThan(5)
+  expect(coverage.right).toBeGreaterThan(5)
+  expect(coverage.outline).toBeGreaterThan(100)
+  await expect(scene.getByRole('button', { name: '旋转手柄', exact: true })).toHaveCount(0, {
+    timeout: 1000,
+  })
+  await page.mouse.up()
+  await expect(scene.locator('[data-rotation-angle]')).toHaveCount(0)
+})

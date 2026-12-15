@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 /**
  * 此文件为 PlanOverlay 组件的实现，提供将 DOM 元素锚定到三维场地平面上的功能
  * 用于多处 场景中需要在三维视口上显示的 UI 元素，如构件尺寸标注、构件端点标记、构件间距辅助线等
@@ -6,6 +6,7 @@
 import { useThree } from '@react-three/fiber'
 import { type ReactNode, useMemo } from 'react'
 import { type Camera, Vector3 } from 'three'
+import { createPlanPointerProjection } from './plan-pointer-projection'
 import { type PlanPoint, type PlanReference, planToWorld } from './plan-reference'
 import { ViewportOverlay } from './viewport-overlay'
 
@@ -19,7 +20,11 @@ interface PlanOverlayProps {
     project: (point: PlanPoint, lift?: number) => PlanPoint,
     size: { width: number; height: number },
   ) => PlanPoint
-  children: ReactNode
+  children:
+    | ReactNode
+    | ((
+        projectPointer: (pointer: Pick<PointerEvent, 'clientX' | 'clientY'>) => PlanPoint | null,
+      ) => ReactNode)
 }
 
 /* 将 children 锚定到 reference 平面上的 point，lift 控制显示高度，interactive 控制输入，screenPosition 可调整屏幕位置 */
@@ -32,6 +37,15 @@ export function PlanOverlay({
   children,
 }: PlanOverlayProps) {
   const getState = useThree(/* 按帧读取当前画布尺寸 */ (state) => state.get)
+  const projectToPlane = useMemo(createPlanPointerProjection, [])
+  /* pointer 是浮层捕获的屏幕坐标，沿用当前镜头和锚点实际标高 */
+  function projectPointer(pointer: Pick<PointerEvent, 'clientX' | 'clientY'>) {
+    const { gl, camera } = getState()
+    return projectToPlane(pointer, gl.domElement.getBoundingClientRect(), camera, {
+      ...reference,
+      origin: [reference.origin[0], position[1], reference.origin[2]],
+    })
+  }
   const relative = useMemo(/* 复用辅助投影向量 */ () => new Vector3(), [])
   const position = useMemo(
     /* 把局部锚点转换到与三维轮廓相同的参考系 */
@@ -67,7 +81,7 @@ export function PlanOverlay({
   return (
     /* 视口浮层统一处理 DOM 挂载和屏幕定位 */
     <ViewportOverlay project={project} interactive={interactive}>
-      {children}
+      {typeof children === 'function' ? children(projectPointer) : children}
     </ViewportOverlay>
   )
 }

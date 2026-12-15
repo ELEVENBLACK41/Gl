@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 /** 组装场地和楼层图层，分发绘制、选中与场地拖动手势 */
 
 'use client'
@@ -19,6 +19,10 @@ import {
   useRef,
 } from 'react'
 import { projectDrawingPoint } from '../tools/drawing/drawing-measurements'
+import {
+  type FloorHandles,
+  FloorTransformHandles,
+} from '../tools/placement/floor-transform-handles'
 import { getSiteEdgeIndex, SiteBoundaryEditor2D } from '../tools/site/2D-site-boundary-editor'
 import type { SiteBoundaryDrag } from '../tools/site/use-site-boundary-drag'
 
@@ -76,6 +80,7 @@ export function Editor2D({
   nodeSelection,
   selectionActions,
   planPointer,
+  handles,
   drag,
 }: {
   scopeId?: string | null
@@ -96,13 +101,14 @@ export function Editor2D({
   }
   selectionActions?: { nodeId: string; content: ReactNode }
   planPointer?: PlanPointer
+  handles?: FloorHandles
   drag: SiteBoundaryDrag
 }) {
   const { draft, edges, selectEdge, setEdgeHover, resetBoundaryInteraction } = drag
   const viewState = drag.getViewState('2d')
   const actionsRef = useRef<HTMLDivElement>(null)
   const hoverPosition = useRef<PointerPosition | null>(null)
-  const isEditing = draft !== null
+  const isEditing = draft !== null || !!handles?.captured
   const canvas = useViewer2D({
     reference,
     navigation,
@@ -279,6 +285,8 @@ export function Editor2D({
           )}
         </SiteBoundaryEditor2D>
       </Viewer2D>
+      {/* 选中构件的整体移动与旋转手柄 */}
+      {handles && <FloorTransformHandles handles={handles} reference={reference} canvas={canvas} />}
       {/* 构件操作是平面轮廓上方的 HTML 浮层，默认样式提供出屏时的停靠位置 */}
       {selectionActions && (
         <div ref={actionsRef} className="absolute bottom-8 left-2 z-20 w-max">

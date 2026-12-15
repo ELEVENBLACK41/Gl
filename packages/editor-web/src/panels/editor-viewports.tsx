@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 /** 双视口编辑器，支持 2D 平面和 3D 场景的组合布局 */
 
 'use client'
@@ -198,9 +198,10 @@ export function EditorViewports({
       {split && selectionActions?.scene && (
         <div className="absolute bottom-8 left-2 z-20">{selectionActions.scene}</div>
       )}
+      {/* 状态提示位于日照面板上方，保证吸附模式和冲突原因可见 */}
       <p
         role="status"
-        className="pointer-events-none absolute bottom-3 left-1/2 z-20 w-max max-w-[90%] -translate-x-1/2 wrap-anywhere rounded-md border border-border bg-background px-3 py-1.5 text-center text-xs text-foreground shadow-sm empty:sr-only"
+        className="pointer-events-none absolute bottom-16 left-1/2 z-20 w-max max-w-[90%] -translate-x-1/2 wrap-anywhere rounded-md border border-border bg-background px-3 py-1.5 text-center text-xs text-foreground shadow-sm empty:sr-only"
       >
         {feedback}
       </p>

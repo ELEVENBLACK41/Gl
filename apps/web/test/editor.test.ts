@@ -9,6 +9,7 @@ import {
   buildingDefinition,
   createBlockNode,
   createDefaultScene,
+  getBlockRotation,
   levelDefinition,
   migrateBoxNodes,
   siteDefinition,
@@ -225,4 +226,40 @@ test('加载缺失节点索引的场景保留文档错误路径', () => {
   expect(() => createSceneStore(migrateBoxNodes(invalid), registry)).toThrowError(
     expect.objectContaining({ issues: [expect.objectContaining({ path: ['nodes'] })] }),
   )
+})
+
+/* 非零局部坐标和初始角下验证 Y 轴方向，鼠标回到起点或原点时保持朝向 */
+test('Block 旋转从抓取方向计算，菜单可直接指定朝向', () => {
+  expect(getBlockRotation([3, 5], 0.4, [3, 6], [4, 5])).toBeCloseTo(0.4 + Math.PI / 2)
+  expect(getBlockRotation([3, 5], 0.4, [3, 6], [3, 5])).toBe(0.4)
+  expect(getBlockRotation([3, 5], 0.4, [3, 6], [3, 6])).toBe(0.4)
+  expect(getBlockRotation([3, 5], 0.4, [2, 5], [2, 5])).toBe(0.4)
+  expect(getBlockRotation([0, 0], 0.4, [-1, 0], [-1, -0])).toBe(0.4)
+  expect(getBlockRotation([0, 0], 0.4, [-1, -0], [-1, 0])).toBe(0.4)
+  expect(getBlockRotation([3, 5], 0.4, null, [3, 6])).toBeCloseTo(-Math.PI / 2)
+})
+
+/* 上层长方体原位转动，检查碰撞复核、组件身份、旧目标和发布次数 */
+test('Block 整体变换只发布一次，穿透、无变化、换层与过期操作零发布', () => {
+  const { operations, store, registry, level, upper, selection } = session()
+  selection.level = upper
+  const block = createBlockNode({ parentId: upper, size: [4, 1, 1], position: [0, 0.5, 0] })
+  expect(operations.commitNewNode(block)).toBeNull()
+  const original = getFloorMoveTarget(store.getState().nodes[block.id], registry)!
+  expect(
+    operations.commitNewNode(createBlockNode({ parentId: upper, position: [0, 0.5, 1.5] })),
+  ).toBeNull()
+  const published = vi.fn()
+  store.subscribe(published)
+  expect(operations.commitBlockRotation(original, Math.PI / 2)).toBeTruthy()
+  expect(operations.commitBlockRotation(original, 0)).toBeNull()
+  selection.level = level
+  expect(operations.commitBlockRotation(original, Math.PI / 6)).toBeTruthy()
+  selection.level = upper
+  expect(published).not.toHaveBeenCalled()
+  expect(operations.commitBlockRotation(original, Math.PI / 12)).toBeNull()
+  expect(store.getState().nodes[block.id]).toEqual({ ...block, rotation: Math.PI / 12 })
+  expect(operations.commitBlockRotation(original, 0)).toBeTruthy()
+  expect(operations.commitNodeMove(original, [4, 0, 0])).toBeTruthy()
+  expect(published).toHaveBeenCalledTimes(1)
 })

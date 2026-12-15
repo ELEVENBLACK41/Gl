@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 /** 摆放协调器，管理构件新建与移动的草稿、吸附和确认
  *  主要负责构件得hover和选中状态，鼠标当前悬停在哪个构件，当前选中了哪个构件，2D，3D同步hoverh和选中状态
  *
@@ -48,10 +48,22 @@ interface PlacementSnapping {
 
 interface EvaluatedPlacement {
   candidate: PlacementNode
+  rawAngle?: number
+  rotationDelta?: number
   result: FloorPlacementResult
 }
 
-interface PlacementDraft {
+export interface PlacementGesture {
+  cancelDrag?: () => void
+  rotation?: {
+    start: PlanPoint
+    initial: number
+    free: boolean
+    angleAt: (point: PlanPoint) => number
+  }
+}
+
+interface PlacementDraft extends PlacementGesture {
   node: PlacementNode
   intent: 'create' | 'move'
   commit: PlacementCommit
@@ -63,6 +75,7 @@ interface PlacementDraft {
 }
 
 interface PlacementState {
+  releaseError: string | null
   draft: PlacementDraft | null
   snapping: PlacementSnapping
 }
@@ -83,6 +96,8 @@ function getPlacementFeedback(draft: PlacementDraft | null) {
   if (draft.error) return draft.error
 
   const result = draft.placement?.result
+  if (draft.rotation && (!result || result.status === 'clear'))
+    return draft.rotation.free ? '自由旋转 · 松开 Alt 恢复吸附' : '15° 吸附 · 按住 Alt 自由旋转'
   switch (result?.status) {
     case undefined:
       return '在视口选择落点，Esc 取消'
@@ -111,7 +126,7 @@ export function useNodePlacement(
     () =>
       createStore<PlacementState>(
         /* 新会话默认使用半米网格 */
-        () => ({ draft: null, snapping: { mode: 'grid', step: 0.5 } }),
+        () => ({ draft: null, releaseError: null, snapping: { mode: 'grid', step: 0.5 } }),
       ),
   )
   const intent = useStore(
@@ -139,11 +154,16 @@ export function useNodePlacement(
     /* 移动候选出现时由草稿接管原构件的显示 */
     ({ draft }) => (draft?.intent === 'move' && draft.placement ? draft.node.id : null),
   )
+  const capturedNode = useStore(
+    store,
+    /* 捕获期间维持原手柄挂载，屏蔽普通视口取点 */
+    ({ draft }) => (draft?.cancelDrag ? draft.node : null),
+  )
   const active = intent !== null
   const feedback = useStore(
     store,
     /* 仅订阅当前草稿对应的提示文字 */
-    ({ draft }) => getPlacementFeedback(draft),
+    ({ draft, releaseError }) => getPlacementFeedback(draft) ?? releaseError,
   )
   const snapping = useStore(
     store,
@@ -170,14 +190,44 @@ export function useNodePlacement(
     [active, store],
   )
 
-  /* 以 node 建立待落点草稿，moveCommit 提供移动原构件时的提交入口 */
-  function startPlacement(node: PlacementNode, moveCommit?: PlacementCommit) {
+  const changeRotationMode = useEffectEvent(
+    /* event 只切换当前旋转的步进，不改变移动网格设置 */
+    (event: KeyboardEvent) => {
+      const { draft, snapping } = store.getState()
+      if (event.key !== 'Alt' || !draft?.rotation) return
+      event.preventDefault()
+      const free = event.type === 'keydown'
+      if (free === draft.rotation.free) return
+      updateSnapping({ ...draft, rotation: { ...draft.rotation, free } }, snapping)
+    },
+  )
+  useEffect(
+    /* 按下或释放 Alt 时即使指针静止也重新评估同一落点 */
+    () => {
+      if (!capturedNode) return
+      const events = new AbortController()
+      window.addEventListener('keydown', changeRotationMode, { signal: events.signal })
+      window.addEventListener('keyup', changeRotationMode, { signal: events.signal })
+      /* 手势结束后撤销两种按键监听 */
+      return () => events.abort()
+    },
+    [capturedNode],
+  )
+
+  /* 以 node 建立待落点草稿，moveCommit 提供变换提交入口，gesture 持有本次捕获和旋转取点规则 */
+  function startPlacement(
+    node: PlacementNode,
+    moveCommit?: PlacementCommit,
+    gesture?: PlacementGesture,
+  ) {
     store.setState({
+      releaseError: null,
       draft: {
+        ...gesture,
         node, //当前构建
         intent: moveCommit ? 'move' : 'create', //是新建的还是移动的
         commit: moveCommit ?? onCommit, // 确认回调
-        snapProfile: registry.get(node.type)?.snapProfile,
+        snapProfile: gesture?.rotation ? undefined : registry.get(node.type)?.snapProfile,
         rawPoint: null, // 鼠标原始落点
         pointView: null, // 哪个视口提供的落点
         placement: null, // 计算后的摆放结果
@@ -188,7 +238,10 @@ export function useNodePlacement(
 
   /* 清除新建或移动草稿及其反馈，保留会话的吸附设置 */
   function cancelPlacement() {
-    if (store.getState().draft) store.setState({ draft: null })
+    const { draft, releaseError } = store.getState()
+    if (!draft && !releaseError) return
+    store.setState({ draft: null, releaseError: null })
+    draft?.cancelDrag?.()
   }
 
   /* 用 snapping 解析本次 point 后校验候选，移动时排除 draft 的原节点 */
@@ -197,6 +250,27 @@ export function useNodePlacement(
     point: PlanPoint,
     snapping: PlacementSnapping,
   ): EvaluatedPlacement {
+    if (draft.rotation) {
+      const { initial, free, angleAt } = draft.rotation
+      /* 以抓取方向为零点，沿用领域返回的最短有向夹角，不累计圈数 */
+      const previous = draft.placement?.rawAngle ?? 0
+      /* 指针与原点重合时没有方位，保持上一有效方向 */
+      const [x, , z] = draft.node.position
+      const rawAngle = point[0] === x && point[1] === z ? previous : angleAt(point)
+      const step = Math.PI / 12
+      const delta = free ? rawAngle : Math.round(rawAngle / step) * step
+      const total = initial + delta
+      /* 提交等价的主值角，零位移不改写原始朝向 */
+      const rotation =
+        delta && Math.abs(total) > Math.PI ? Math.atan2(Math.sin(total), Math.cos(total)) : total
+      const candidate = { ...draft.node, rotation }
+      return {
+        candidate,
+        rawAngle,
+        rotationDelta: delta,
+        result: validatePlacement(candidate, draft.node.id),
+      }
+    }
     const resolvedPoint =
       draft.snapProfile && snapping.mode === 'grid' ? snapPointToGrid(point, snapping.step) : point
     const candidate = positionNode(draft.node, resolvedPoint)
@@ -225,6 +299,7 @@ export function useNodePlacement(
     const placement = point ? evaluatePlacement(draft, point, snapping) : null
     const previous = draft.placement
     const samePoint =
+      placement?.candidate.rotation === previous?.candidate.rotation &&
       placement?.candidate.position[0] === previous?.candidate.position[0] &&
       placement?.candidate.position[2] === previous?.candidate.position[2]
     const error =
@@ -236,6 +311,7 @@ export function useNodePlacement(
 
   /* 布局切换时清除当前来源的落点，保留已启用的工具和吸附设置 */
   function clearPoint() {
+    if (store.getState().draft?.cancelDrag) return cancelPlacement()
     const view = store.getState().draft?.pointView
     if (view) updatePoint(null, view)
   }
@@ -261,7 +337,7 @@ export function useNodePlacement(
     updateSnapping(draft, { ...snapping, step: getNextGridStep(snapping.step) })
   }
 
-  /* 用 view 短点击当时的 point 提交，失败后保留这次候选以继续调整 */
+  /* 用 view 的最终 point 提交，菜单失败可继续取点，手柄释放只保留失败原因 */
   function confirmPlacement(point: PlanPoint, view: PlacementView) {
     const { draft, snapping } = store.getState()
     if (!draft) return
@@ -269,16 +345,17 @@ export function useNodePlacement(
     const placement = evaluatePlacement(draft, point, snapping)
     const valid = placement.result.status === 'clear'
     const error = valid ? draft.commit(placement.candidate) : null
+    const failed = !valid || error !== null
+    const next = { ...draft, rawPoint: point, pointView: view, placement, error }
     store.setState({
-      draft:
-        valid && error === null
-          ? null
-          : { ...draft, rawPoint: point, pointView: view, placement, error },
+      draft: failed && !draft.cancelDrag ? next : null,
+      releaseError: failed && draft.cancelDrag ? getPlacementFeedback(next) : null,
     })
   }
 
   return {
     active,
+    capturedNode,
     intent,
     activeType,
     activeNodeId,

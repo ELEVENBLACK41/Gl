@@ -1,12 +1,16 @@
-/* 最后修改时间：2026-12-11；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 /** 组装 3D 编辑层，按楼层分派构件命中、场地手柄和工具预览 */
 
 'use client'
 
-import { SceneRenderer, Viewer, type PlanReference } from '@gl/viewer-web'
+import { type PlanReference, SceneRenderer, Viewer } from '@gl/viewer-web'
 import type { ComponentProps, ReactNode } from 'react'
 import { DrawToolCursor } from '../tools/drawing/draw-tool-cursor'
 import { NodePlacementPreview } from '../tools/placement/3D-placement-preview'
+import {
+  type FloorHandles,
+  FloorTransformHandles,
+} from '../tools/placement/floor-transform-handles'
 import { SiteBoundaryEditor3D } from '../tools/site/3D-site-boundary-editor'
 import type { useToolSession } from '../tools/use-tool-session'
 
@@ -25,6 +29,7 @@ type Editor3DProps = Omit<ComponentProps<typeof Viewer>, 'children' | 'navigatio
   renderers: SceneProps['renderers']
   selection: SceneProps['selection']
   placement: ReturnType<typeof useToolSession>['placement']
+  handles?: FloorHandles
   drag: BoundaryProps['drag']
   site?: { reference: PlanReference; content: ReactNode }
   palette?: {
@@ -48,6 +53,7 @@ export function Editor3D({
   renderers,
   selection,
   placement,
+  handles,
   drag,
   site,
   palette,
@@ -58,7 +64,7 @@ export function Editor3D({
 
   return (
     /* 场地手柄拖动时锁定相机，避免投影随取景改变 */
-    <Viewer {...viewer} navigationBlocked={drag.draft !== null}>
+    <Viewer {...viewer} navigationBlocked={drag.draft !== null || !!handles?.captured}>
       {site && palette && (
         <>
           {site.content}
@@ -107,8 +113,18 @@ export function Editor3D({
         renderers={renderers}
         gridColor={palette?.gridColor}
         feedbackColors={palette && { valid: palette.selectionColor, invalid: palette.invalidColor }}
-        alignmentColors={palette && { line: palette.alignmentLineColor, marker: palette.selectionColor }}
+        alignmentColors={
+          palette && { line: palette.alignmentLineColor, marker: palette.selectionColor }
+        }
       />
+      {/* 使用同一草稿与楼层原点显示三维手柄 */}
+      {handles && (
+        <FloorTransformHandles
+          handles={handles}
+          reference={reference}
+          color={palette?.alignmentLineColor}
+        />
+      )}
     </Viewer>
   )
 }

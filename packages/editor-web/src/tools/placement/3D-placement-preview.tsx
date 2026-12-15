@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 /** 在三维视口中显示摆放候选、局部网格、占用体和对齐标注 */
 
 import {
@@ -7,6 +7,7 @@ import {
   PlacementVolumeFeedback,
   type PlanReference,
   type SceneNodeRenderer,
+  SceneRenderer,
 } from '@gl/viewer-web'
 import { useMemo } from 'react'
 import { useStore } from 'zustand'
@@ -33,27 +34,46 @@ export function NodePlacementPreview({
 }) {
   const { draft, snapping } = useStore(source)
   const node = draft?.node
+  const rotating = !!draft?.rotation
   const preview = useMemo(
-    /* 按 node 的类型取已注册的模型，指针移动时沿用初始模型 */
+    /* 两种变换都复用初始模型，避免逐帧重新三角化 */
     () => {
       if (!node) return null
+      if (rotating) {
+        /* 复用辅助标注的亮色和正式外轮廓，预览不绑定悬停与选择事件 */
+        const selectionColor = getComputedStyle(document.documentElement)
+          .getPropertyValue('--editor-alignment-label-fg')
+          .trim()
+        return (
+          /* 旋转时保留实体材质和清晰的外轮廓 */
+          <SceneRenderer
+            nodes={[node]}
+            renderers={renderers}
+            selection={{ selectedNodeId: node.id, hoveredNodeId: null, selectionColor }}
+          />
+        )
+      }
       const Renderer = renderers.get(node.type)
       if (!Renderer) return null
 
       return (
         <>
-          {/* 用注册的正式模型组件绘制不可拾取的半透明预览 */}
+          {/* 新建和移动时使用半透明预览 */}
           <Renderer node={node} preview />
         </>
       )
     },
-    [node, renderers],
+    [node, renderers, rotating],
   )
   if (!draft?.placement) return null
 
   const { candidate, result } = draft.placement
   const [x, , z] = candidate.position
   const [startX, , startZ] = draft.node.position
+  const turn =
+    typeof candidate.rotation === 'number' && typeof draft.node.rotation === 'number'
+      ? candidate.rotation - draft.node.rotation
+      : 0
   const color =
     result.status === 'clear' && !draft.error ? feedbackColors?.valid : feedbackColors?.invalid
 
@@ -64,10 +84,12 @@ export function NodePlacementPreview({
         {draft.snapProfile && snapping.mode === 'grid' && gridColor && (
           <PlacementGrid position={candidate.position} step={snapping.step} color={gridColor} />
         )}
-        {/* 构件本体的预览模型从初始位置平移到候选位置 */}
-        <group position={[x - startX, 0, z - startZ]}>{preview}</group>
+        {/* 先抵消原始 XZ，再绕节点原点旋转并移至候选位置，保留局部高度 */}
+        <group position={[x, 0, z]} rotation={[0, turn, 0]}>
+          <group position={[-startX, 0, -startZ]}>{preview}</group>
+        </group>
         {/* 占用体已经位于候选的楼层局部位置，直接交给公共反馈组件 */}
-        {'volume' in result && color && (
+        {(!rotating || result.status !== 'clear') && 'volume' in result && color && (
           <PlacementVolumeFeedback volume={result.volume} color={color} />
         )}
       </group>

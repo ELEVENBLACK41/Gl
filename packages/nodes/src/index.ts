@@ -7,6 +7,7 @@ export {
   blockDefinition,
   type CreateBlockNodeInput,
   createBlockNode,
+  getBlockRotation,
   migrateBoxNodes,
 } from './block/index.js'
 export { buildingDefinition } from './building/definition.js'

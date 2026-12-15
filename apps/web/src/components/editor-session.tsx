@@ -49,7 +49,7 @@ import {
   PlanNodePlacementPreview,
   useToolSession,
 } from '@gl/editor-web'
-import { migrateBoxNodes, SiteNodeSchema } from '@gl/nodes'
+import { blockDefinition, getBlockRotation, migrateBoxNodes, SiteNodeSchema } from '@gl/nodes'
 import { MoveIcon } from '@gl/ui-web'
 import { type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -193,15 +193,25 @@ function EditableSite({
   const [cloudCover, setCloudCover] = useState<CloudCover>(0)
   const [time, setTime] = useState<string>(daylightPreview.times[1])
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
-  const moveTarget = selectionEnabled
-    ? getFloorMoveTarget(
-        levelNodes.find(
-          /* 找到选中构件，移动能力由注册表统一判断 */
-          (node) => node.id === selectedNodeId,
-        ),
-        registry,
-      )
-    : undefined
+  const moveTarget =
+    selectionEnabled || toolSession.capturedNode
+      ? getFloorMoveTarget(
+          levelNodes.find(
+            /* 找到选中构件，移动能力由注册表统一判断 */
+            (node) => node.id === selectedNodeId,
+          ),
+          registry,
+        )
+      : undefined
+
+  const { capturedNode, cancel } = toolSession
+  useLayoutEffect(
+    /* 目标消失、被替换或切换时，旧手柄不能继续驱动候选 */
+    () => {
+      if (capturedNode && capturedNode !== moveTarget?.node) cancel()
+    },
+    [capturedNode, moveTarget?.node, cancel],
+  )
 
   const moveInPlan = moveTarget ? planRenderers.has(moveTarget.node.type) : false
   const moveInScene = moveTarget ? sceneRenderers.has(moveTarget.node.type) : false
@@ -228,31 +238,63 @@ function EditableSite({
     setLayoutRevision((revision) => revision + 1)
   }
 
-  /* 用选中构件建立移动草稿，确认时只把候选位置交给宿主 */
+  /* 上方操作栏只负责启动移动，保留原有取点和吸附行为 */
   function startSelectedMove() {
     if (!moveTarget) return
     toolSession.startPlacement(
       moveTarget.node,
-      /* 将 candidate 的坐标应用到开始操作时选中的构件 */
+      /* candidate 的位置交给原移动确认入口 */
       (candidate) => onMoveNode(moveTarget, candidate.position),
     )
   }
 
-  const moveActions = moveTarget
-    ? [
-        {
-          id: 'move',
-          label: '移动',
-          icon: (
-            <>
-              {/* 四向箭头标识移动动作 */}
-              <MoveIcon aria-hidden="true" />
-            </>
-          ),
-          run: startSelectedMove,
-        },
-      ]
-    : undefined
+  const handles =
+    moveTarget?.node.type === blockDefinition.type
+      ? {
+          ...toolSession.handleInput,
+          target: moveTarget,
+          captured: !!toolSession.capturedNode,
+          /* release 释放捕获，start 是抓取方向，free 表示按下时已持有 Alt */
+          start(release: () => void, start: PlanPoint, free: boolean) {
+            const { position, rotation } = moveTarget.node
+            if (typeof rotation !== 'number') return
+            toolSession.startPlacement(
+              moveTarget.node,
+              /* candidate 仅提交经过占用校验的朝向 */
+              (candidate) =>
+                operations.commitBlockRotation(moveTarget, candidate.rotation as number),
+              {
+                cancelDrag: release,
+                rotation: {
+                  start,
+                  initial: rotation,
+                  free,
+                  /* point 从起始方向计算未吸附的转角 */
+                  angleAt: (point) => getBlockRotation([position[0], position[2]], 0, start, point),
+                },
+              },
+            )
+          },
+        }
+      : undefined
+
+  const moveActions =
+    selectionEnabled && moveTarget
+      ? [
+          {
+            id: 'move',
+            label: '移动',
+            icon: (
+              <>
+                {/* 四向箭头标识移动动作 */}
+                <MoveIcon aria-hidden="true" />
+              </>
+            ),
+            /* 菜单移动等待下一次取点确认 */
+            run: startSelectedMove,
+          },
+        ]
+      : undefined
   const selectedOverlay = moveActions ? (
     <>
       {/* 三维锚点上的共用构件操作条 */}
@@ -295,6 +337,7 @@ function EditableSite({
           <>
             {/* 场地平面图 二维画布 ，共享选边和角点草稿 */}
             <Editor2D
+              handles={handles}
               scopeId={activeLevelId}
               layoutRevision={layoutRevision}
               boundary={boundary}
@@ -364,6 +407,7 @@ function EditableSite({
             <WallMaterialProvider palette={palette}>
               {/* 3D 编辑层，组装楼层构件、场地手柄和工具预览 */}
               <Editor3D
+                handles={handles}
                 referenceOrigin={referenceOrigin}
                 referenceRotation={referenceRotation}
                 cameraOffset={[0, 20, 14]}

@@ -1,5 +1,5 @@
 /** 从最新正式快照复核编辑意图，确认后只发布一次 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { createWallPolygonValidator } from '@gl/architecture'
 import {
@@ -9,7 +9,7 @@ import {
   type NodeRegistry,
 } from '@gl/core'
 import { type FloorMoveTarget, type PlacementNode, resolveFloorMove } from '@gl/editor-web'
-import { SiteNodeSchema } from '@gl/nodes'
+import { blockDefinition, SiteNodeSchema } from '@gl/nodes'
 import type { PlanPoint } from '@gl/viewer-web'
 import { type DrawTool, polygonTool } from './drawing-tools'
 import { getSceneLevels } from './scene-levels'
@@ -129,6 +129,7 @@ export function createEditorOperations(
 
   /* 核对 source 后将确认的楼层平移交给正式 Store 一次发布 */
   function commitNodeMove(source: FloorMoveTarget, position: PlacementNode['position']) {
+    if (sceneStore.getState().nodes[source.node.id] !== source.node) return '构件已变化，请重新移动'
     const result = resolveFloorMove(
       source,
       sceneStore.getState().nodes[source.node.id],
@@ -144,7 +145,19 @@ export function createEditorOperations(
       : '未能完成移动，请调整落点或按 Esc 取消'
   }
 
+  /* source 是按下时的冻结节点，rotation 是松开时的局部 Y 轴弧度，只发布朝向字段 */
+  function commitBlockRotation(source: FloorMoveTarget, rotation: number) {
+    const { node } = source
+    if (node.type !== blockDefinition.type || sceneStore.getState().nodes[node.id] !== node)
+      return '构件已变化，请重新旋转'
+    if (node.rotation === rotation) return null
+    const reason = checkCommit({ ...node, rotation }, node.id)
+    if (reason) return reason
+    return sceneStore.updateNode(node.id, { rotation }) ? null : '未能完成旋转'
+  }
+
   return {
+    commitBlockRotation,
     validatePlacement,
     commitSiteBoundary,
     commitTwoPointDrawing,

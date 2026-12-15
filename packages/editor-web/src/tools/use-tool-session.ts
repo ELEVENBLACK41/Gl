@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 /** 管理同一编辑会话中工作面工具的切换、取消和双视口输入归属
  *  统一激活，取消，输入分发以及反馈
  *  工具管理中心
@@ -83,15 +83,19 @@ export function useToolSession<DrawTool extends DrawingTool>(
     site.onCommit,
     !active,
     /* 场地选边或手柄接管后，退出共用构件单选 */
-    () => selection.setSelectedNodeId(null),
+    () => {
+      placement.cancelPlacement()
+      selection.setSelectedNodeId(null)
+    },
   )
-  const dragging = drag.draft !== null
+  const dragging = drag.draft !== null || !!placement.capturedNode
   const selectionEnabled = !active && !dragging
   const selection = useNodeSelection(selectionEnabled)
 
   /* 选中 nodeId 对应的构件，清除场地选边 */
   function selectLevelNode(nodeId: string | null) {
     drag.selectEdge(null)
+    placement.cancelPlacement()
     selection.setSelectedNodeId(nodeId)
   }
 
@@ -142,7 +146,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
   const placementInScene = placement.activeType !== null && sceneRenderers.has(placement.activeType)
   const { planPointer, scenePointer } = createPlanToolPointers(
     reference,
-    placement.activeNodeId !== null
+    !placement.capturedNode && placement.activeNodeId !== null
       ? {
           nodeId: placement.activeNodeId,
           inPlan: placementInPlan,
@@ -171,6 +175,13 @@ export function useToolSession<DrawTool extends DrawingTool>(
     feedback: drawTool ? drawing.feedback : placement.feedback,
     startDrawing,
     startPlacement,
+    capturedNode: placement.capturedNode,
+    handleInput: {
+      preview: placement.preview,
+      update: placement.updatePoint,
+      confirm: placement.confirmPlacement,
+      cancel: placement.cancelPlacement,
+    },
     cancel,
     clearPoint,
     planPointer,
