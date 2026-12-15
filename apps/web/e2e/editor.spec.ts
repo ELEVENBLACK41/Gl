@@ -453,3 +453,162 @@ test('单独三维视口显示侧面旋转角度和辅助圆环', async ({ page 
   await page.mouse.up()
   await expect(scene.locator('[data-rotation-angle]')).toHaveCount(0)
 })
+
+/* page 让同一 Block 在单视口与分屏间切换，验证模式归属和退出后的对象身份 */
+test('Block 网格会话切换点边面模式，完成、Esc、切层和换目标均清理旧状态', async ({ page }) => {
+  await page.goto('/editor')
+  const split = page.getByRole('button', { name: 'Split' })
+  await split.click()
+  const scene = page.getByLabel('3D 视图')
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  await expect(scene.locator('canvas').first()).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  for (const x of [165, 330]) {
+    await tool.click()
+    await plan.click({ position: { x, y: 450 } })
+  }
+  const boxes = plan.locator('[data-plan-node-id^="box_"]')
+  const first = boxes.first()
+  const shape = await first.locator('path').getAttribute('d')
+  const edit = page.getByRole('button', { name: '编辑网格', exact: true })
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const done = menu.getByRole('button', { name: '完成网格编辑' })
+  await first.click()
+  await edit.focus()
+  await page.keyboard.press('Enter')
+  await expect(menu.getByRole('button', { name: '面', exact: true })).toBeFocused()
+  await expect(menu).toHaveCount(1)
+  await expect(page.getByRole('button', { name: /旋转手柄|^移动$/ })).toHaveCount(0)
+  await expect(menu.getByRole('button', { name: '面', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await menu.getByRole('button', { name: '点', exact: true }).click()
+  await split.click()
+  await expect(scene.getByRole('button', { name: '点', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await menu.getByRole('button', { name: '边', exact: true }).click()
+  await split.click()
+  await expect(menu.getByRole('button', { name: '边', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await done.click()
+  await expect(edit).toBeFocused()
+  await expect(menu).toHaveCount(0)
+  await expect(first).toHaveAttribute('stroke', 'var(--editor-node-selection)')
+  await expect(first.locator('path')).toHaveAttribute('d', shape!)
+  await expect(page.getByRole('button', { name: /旋转手柄/ })).toHaveCount(2)
+  await edit.click()
+  await expect(menu.getByRole('button', { name: '面', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await page.keyboard.press('Escape')
+  await expect(edit).toBeVisible()
+  await edit.click()
+  await tool.click()
+  await expect(menu).toHaveCount(0)
+  await expect(tool).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
+  await edit.click()
+  await boxes.last().click()
+  await expect(menu).toHaveCount(0)
+  await expect(boxes.last()).toHaveAttribute('stroke', 'var(--editor-node-selection)')
+  await edit.click()
+  await page.getByRole('button', { name: /^楼层/ }).click()
+  await page.getByRole('button', { name: /^2 层/ }).click()
+  await expect(menu).toHaveCount(0)
+  await expect(edit).toHaveCount(0)
+})
+
+/* page 使用正对楼层的默认分屏相机，检查真实射线命中和俯视边 ID */
+test('网格拾取只选可见组件，面内对角线不可选，顶边两侧同步', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const canvas = scene.locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await plan.click({ position: { x: 248, y: 450 } })
+  const box = plan.locator('[data-plan-node-id^="box_"]')
+  await box.click()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  const bounds = (await canvas.boundingBox())!
+  const cx = bounds.x + bounds.width / 2,
+    cy = bounds.y + bounds.height / 2
+  await page.mouse.move(cx, cy - 21)
+  await expect(menu).toHaveAttribute('data-mesh-hovered', 'top', { timeout: 3000 })
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  await page.mouse.click(cx, cy - 21)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await page.mouse.move(cx, cy + 5)
+  await expect(menu).toHaveAttribute('data-mesh-hovered', 'side-2')
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await menu.getByRole('button', { name: '边', exact: true }).click()
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  await page.mouse.click(cx, cy - 21)
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  const edges = plan.locator('[data-mesh-edge]')
+  await expect(edges).toHaveCount(4)
+  const edge = plan.locator('[data-mesh-edge="top-2"]')
+  /* 以当前取景下的边投影中点作为指针落点 */
+  function edgeMidpoint() {
+    return edge.evaluate(
+      /* SVG 水平线包围盒高度为零，投影中点执行真实鼠标动作 */
+      (el: SVGPathElement) => {
+        const p = el.getPointAtLength(el.getTotalLength() / 2).matrixTransform(el.getScreenCTM()!)
+        return { x: p.x, y: p.y }
+      },
+    )
+  }
+  const edgeCenter = await edgeMidpoint()
+  await page.mouse.move(edgeCenter.x, edgeCenter.y)
+  await expect(menu).toHaveAttribute('data-mesh-hovered', 'top-2')
+  await page.mouse.click(edgeCenter.x, edgeCenter.y)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2')
+  await page.keyboard.press('Escape')
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  await page.mouse.click(cx, cy - 6)
+  await expect(edge).toHaveAttribute('stroke', 'var(--editor-node-selection)')
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2', { timeout: 3000 })
+  await menu.getByRole('button', { name: '点', exact: true }).click()
+  /* 背面底角投影在顶面之内，不能穿过顶面选到遮挡点 */
+  await page.mouse.click(cx + 16, cy - 14)
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  await page.mouse.click(cx + 18, cy - 6)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 't2', { timeout: 3000 })
+  await expect(page.getByText(/已选中 1 个顶点/)).toBeVisible()
+  await menu.getByRole('button', { name: '完成网格编辑' }).click()
+  await expect(menu).toHaveCount(0)
+  await expect(box).toHaveAttribute('stroke', 'var(--editor-node-selection)')
+
+  /* 使用实际手柄转动构件，再次进入时沿已旋转的边投影选择 */
+  const handle = page
+    .getByLabel('2D 视图', { exact: true })
+    .getByRole('button', { name: '旋转手柄', exact: true })
+  const rect = (await handle.boundingBox())!
+  const x = rect.x + rect.width / 2,
+    y = rect.y + rect.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 34, y, { steps: 4 })
+  await page.mouse.up()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  await menu.getByRole('button', { name: '边', exact: true }).click()
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  const rotated = await edgeMidpoint()
+  expect(Math.abs(rotated.x - edgeCenter.x)).toBeGreaterThan(3)
+  await page.mouse.click(rotated.x, rotated.y)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2')
+})

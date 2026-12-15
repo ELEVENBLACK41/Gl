@@ -11,7 +11,7 @@ import {
 import { expect, test } from 'vitest'
 import { BoxNodeSchema } from '../src/block/box-schema.js'
 import { blockDefinition } from '../src/block/definition.js'
-import { buildBlockPlanGeometry } from '../src/block/plan.js'
+import { buildBlockPlanGeometry, getBlockPlanEdges } from '../src/block/plan.js'
 import { BlockNodeSchema } from '../src/block/schema.js'
 import { type BlockTopology, createBoxTopology } from '../src/block/topology.js'
 import { validateBlockOrientation } from '../src/block/validate-block-orientation.js'
@@ -537,4 +537,20 @@ test('前置校验失败时不推导轮廓', () => {
   const topology = createBoxTopology([2, 3, 4])
   topology.faces.pop()
   expect(validateBlockPrism(topology)).toEqual(validateBlockOrientation(topology))
+})
+
+/* 俯视保留顶面真实分片和稳定 ID，排除投影重合的底边及竖边 */
+test('L 形俯视选择只提供顶边并保留共面接缝', () => {
+  const topology = createLPrism(true)
+  const block = blockWith(topology)
+  const edges = getBlockPlanEdges(block)
+  expect(edges).toHaveLength(10)
+  expect(edges.every(/* edge 的两个端点均应来自上表面 */ (edge) => edge.id.startsWith('t'))).toBe(
+    true,
+  )
+  expect(edges).toContainEqual(expect.objectContaining({ id: 't1-t6' }))
+  expect(edges).toContainEqual(expect.objectContaining({ id: 't3-t6' }))
+  const restored = JSON.parse(JSON.stringify(block))
+  restored.topology.vertices.reverse()
+  expect(getBlockPlanEdges(restored)).toEqual(edges)
 })

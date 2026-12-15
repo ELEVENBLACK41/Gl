@@ -73,3 +73,29 @@ export function buildBlockPlanGeometry(node: BlockNode) {
   if ('footprint' in volume) return [volume.footprint]
   return [{ outer: getVolumeCorners(getAxisAlignedBounds(volume)) }]
 }
+
+/* node 已通过竖直拉伸体校验，俯视只开放最高平面上的真实边，保留分片与组件 ID */
+export function getBlockPlanEdges(node: BlockNode) {
+  const { vertices, edges } = node.topology
+  const top = vertices.reduce(
+    /* height 为当前最高标高 */ (height, v) => Math.max(height, v.position[1]),
+    -Infinity,
+  )
+  const points = new Map<string, FloorPlanPoint>()
+  for (const {
+    id,
+    position: [x, y, z],
+  } of vertices) {
+    if (y === top) points.set(id, [x, z])
+  }
+  const result: { id: string; start: FloorPlanPoint; end: FloorPlanPoint }[] = []
+  for (const {
+    id,
+    vertexIds: [a, b],
+  } of edges) {
+    const start = points.get(a)
+    const end = points.get(b)
+    if (start && end) result.push({ id, start, end })
+  }
+  return result
+}

@@ -6,7 +6,7 @@
 
 import type { NodeRegistry } from '@gl/core'
 import type { PlanNodeRenderer, PlanPoint, PlanReference, SceneNodeRenderer } from '@gl/viewer-web'
-import { useEffectEvent, useLayoutEffect } from 'react'
+import { useEffectEvent, useLayoutEffect, useState } from 'react'
 import { useNodeSelection } from '../selection/use-node-selection'
 import type { DrawingBody, DrawingEndpoint } from './drawing/draw-tool-cursor'
 import {
@@ -23,6 +23,16 @@ import {
 } from './placement/use-node-placement'
 import { createPlanToolPointers } from './plan-tool'
 import { useSiteBoundaryDrag } from './site/use-site-boundary-drag'
+
+type MeshMode = 'vertex' | 'edge' | 'face'
+type MeshView = '2d' | '3d'
+
+interface MeshSession {
+  nodeId: string
+  mode: MeshMode
+  selected: string | null
+  hover: { view: MeshView; id: string } | null
+}
 
 interface ToolViewports<DrawTool> {
   site: {
@@ -76,7 +86,11 @@ export function useToolSession<DrawTool extends DrawingTool>(
     wallBodies,
   )
   const { drawTool, cursor, firstCorner, vertices } = drawing
-  const active = placement.active || drawTool !== null
+  /* 记录进入时的节点 ID，模式只决定可选组件种类，进入时没有选中组件 */
+  const [mesh, setMesh] = useState<MeshSession | null>(null)
+  const meshMode = mesh?.mode
+  const placingOrDrawing = placement.active || drawTool !== null
+  const active = placingOrDrawing || mesh !== null
   const drag = useSiteBoundaryDrag(
     site.boundary,
     site.isBoundaryValid,
@@ -89,11 +103,71 @@ export function useToolSession<DrawTool extends DrawingTool>(
     },
   )
   const dragging = drag.draft !== null || !!placement.capturedNode
-  const selectionEnabled = !active && !dragging
-  const selection = useNodeSelection(selectionEnabled)
+  /* 网格模式仍允许换目标，普通悬停和整体手柄由网格输入接管 */
+  const selectionEnabled = !placingOrDrawing && !dragging
+  const selection = useNodeSelection(selectionEnabled && !meshMode)
+
+  /* 只允许宿主为当前选中的可编辑构件开启网格会话 */
+  function startMeshEdit() {
+    if (!selectionEnabled || !selection.selectedNodeId) return
+    cancel()
+    setMesh({ nodeId: selection.selectedNodeId, mode: 'face', selected: null, hover: null })
+  }
+
+  /* 退出时保留整件选择，恢复对象操作 */
+  function finishMeshEdit() {
+    setMesh(null)
+  }
+
+  /* view 标识悬停来源，id 是当前模式对应的拓扑组件，离开时只清除本侧 */
+  function hoverComponent(view: MeshView, id: string | null) {
+    setMesh(
+      /* current 过滤旧节点、旧选择方式和另一视口迟到的离开事件 */
+      (current) => {
+        if (!current || current.nodeId !== mesh?.nodeId || current.mode !== mesh.mode)
+          return current
+        if (!id && current.hover?.view !== view) return current
+        if (current.hover?.view === view && current.hover.id === id) return current
+        return { ...current, hover: id ? { view, id } : null }
+      },
+    )
+  }
+
+  /* id 为空时仅清除组件选择，整件仍留在网格会话 */
+  function selectComponent(id: string | null) {
+    setMesh(
+      /* current 与点击时的节点和种类一致才接收结果 */
+      (current) =>
+        current && current.nodeId === mesh?.nodeId && current.mode === mesh.mode
+          ? { ...current, selected: id, hover: null }
+          : current,
+    )
+  }
+
+  useLayoutEffect(
+    /* 网格会话接管 Esc，布局变化不重置当前模式 */
+    () => {
+      if (!meshMode) return
+      /* event 已由其他交互消费时不重复处理 */
+      function exitOnEscape(event: KeyboardEvent) {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) return
+        event.preventDefault()
+        if (mesh?.selected) selectComponent(null)
+        else finishMeshEdit()
+      }
+      window.addEventListener('keydown', exitOnEscape)
+      /* 离开网格会话后交还快捷键 */
+      return () => window.removeEventListener('keydown', exitOnEscape)
+    },
+    [meshMode, mesh?.selected, mesh?.nodeId],
+  )
 
   /* 选中 nodeId 对应的构件，清除场地选边 */
   function selectLevelNode(nodeId: string | null) {
+    if (meshMode) {
+      if (!nodeId || nodeId === selection.selectedNodeId) return selectComponent(null)
+      finishMeshEdit()
+    }
     drag.selectEdge(null)
     placement.cancelPlacement()
     selection.setSelectedNodeId(nodeId)
@@ -115,6 +189,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
 
   /* 切工具或切层时释放旧手势和命中，保留摆放吸附偏好与移动原件的选择 */
   function cancel() {
+    finishMeshEdit()
     drag.resetBoundaryInteraction()
     /* 同一批更新可能连续启动两个工具，不能依赖上次渲染的激活状态 */
     drawing.cancelDrawing()
@@ -138,6 +213,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
   /* 布局切换只丢弃旧落点，活动工具继续等待下一次输入 */
   function clearPoint() {
     selection.clearHoveredNodeId()
+    if (mesh?.hover) hoverComponent(mesh.hover.view, null)
     cursor?.onMove(null)
     placement.clearPoint()
   }
@@ -169,10 +245,28 @@ export function useToolSession<DrawTool extends DrawingTool>(
     drag,
     dragging,
     selectionEnabled,
+    meshMode,
+    mesh,
+    selectComponent,
+    hoverComponent,
+    startMeshEdit,
+    finishMeshEdit,
+    /* mode 只在网格会话内切换，外部不能借此启动编辑 */
+    changeMeshMode(mode: MeshMode) {
+      if (mesh && mesh.mode !== mode) setMesh({ ...mesh, mode, selected: null, hover: null })
+    },
     selection,
     selectLevelNode,
     activeToolId: drawTool?.id ?? (placement.intent === 'create' ? placement.activeType : null),
-    feedback: drawTool ? drawing.feedback : placement.feedback,
+    feedback: mesh
+      ? mesh.selected
+        ? `已选中 1 个${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]} · Esc 清除选择`
+        : mesh.mode === 'edge'
+          ? '选择边 · 2D 仅选择顶面边，3D 可选择可见边'
+          : `在 3D 中选择${mesh.mode === 'vertex' ? '顶点' : '面'}`
+      : drawTool
+        ? drawing.feedback
+        : placement.feedback,
     startDrawing,
     startPlacement,
     capturedNode: placement.capturedNode,

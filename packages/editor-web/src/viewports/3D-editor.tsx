@@ -69,12 +69,14 @@ export function Editor3D({
         <>
           {site.content}
           {/* 场地边界的三维拾取、端点和中点手柄 */}
-          <SiteBoundaryEditor3D
-            reference={site.reference}
-            selectionColor={palette.selectionColor}
-            invalidColor={palette.invalidColor}
-            drag={drag}
-          />
+          {!selection?.mesh && (
+            <SiteBoundaryEditor3D
+              reference={site.reference}
+              selectionColor={palette.selectionColor}
+              invalidColor={palette.invalidColor}
+              drag={drag}
+            />
+          )}
         </>
       )}
       {/* 楼层按各自标高绘制，下层模型只作空间参照 */}

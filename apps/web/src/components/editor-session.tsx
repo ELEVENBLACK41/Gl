@@ -49,7 +49,14 @@ import {
   PlanNodePlacementPreview,
   useToolSession,
 } from '@gl/editor-web'
-import { blockDefinition, getBlockRotation, migrateBoxNodes, SiteNodeSchema } from '@gl/nodes'
+import {
+  type BlockNode,
+  blockDefinition,
+  getBlockRotation,
+  migrateBoxNodes,
+  SiteNodeSchema,
+} from '@gl/nodes'
+import { getBlockPlanEdges } from '@gl/nodes/render'
 import { MoveIcon } from '@gl/ui-web'
 import { type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -204,13 +211,45 @@ function EditableSite({
         )
       : undefined
 
-  const { capturedNode, cancel } = toolSession
+  const { capturedNode, cancel, meshMode, mesh, hoverComponent, selectComponent } = toolSession
+  const block =
+    mesh && mesh.nodeId === moveTarget?.node.id && moveTarget.node.type === blockDefinition.type
+      ? (moveTarget.node as BlockNode)
+      : undefined
+  const edges = useMemo(
+    /* 只在目标或边模式变化时派生俯视边，不随悬停重建 */
+    () => (block && meshMode === 'edge' ? getBlockPlanEdges(block) : undefined),
+    [block, meshMode],
+  )
+  const componentIds = useMemo(
+    /* 正式拓扑变化时按组件种类核对 ID，保留仍存在的选择 */
+    () => {
+      if (!block || !meshMode) return undefined
+      const { vertices, edges, faces } = block.topology
+      const items = meshMode === 'vertex' ? vertices : meshMode === 'edge' ? edges : faces
+      return new Set(items.map(/* item 持有节点内稳定 ID */ (item) => item.id))
+    },
+    [block, meshMode],
+  )
+  useLayoutEffect(
+    /* 同一节点更换拓扑后，不能继续选中或悬停已删除的组件 */
+    () => {
+      if (!mesh || !componentIds) return
+      if (mesh.selected && !componentIds.has(mesh.selected)) selectComponent(null)
+      if (mesh.hover && !componentIds.has(mesh.hover.id)) hoverComponent(mesh.hover.view, null)
+    },
+    [componentIds, mesh, selectComponent, hoverComponent],
+  )
   useLayoutEffect(
     /* 目标消失、被替换或切换时，旧手柄不能继续驱动候选 */
     () => {
       if (capturedNode && capturedNode !== moveTarget?.node) cancel()
+      if (meshMode && !block) {
+        cancel()
+        selection.setSelectedNodeId(null)
+      }
     },
-    [capturedNode, moveTarget?.node, cancel],
+    [capturedNode, moveTarget?.node, cancel, meshMode, block, selection.setSelectedNodeId],
   )
 
   const moveInPlan = moveTarget ? planRenderers.has(moveTarget.node.type) : false
@@ -223,7 +262,7 @@ function EditableSite({
 
   /* 将平面图命中的 nodeId 写入共用悬停状态 */
   function hoverFromPlan(nodeId: string | null) {
-    setHoveredNodeId('2d', nodeId)
+    if (!meshMode) setHoveredNodeId('2d', nodeId)
   }
 
   /* 将三维命中的 nodeId 写入共用悬停状态 */
@@ -249,7 +288,7 @@ function EditableSite({
   }
 
   const handles =
-    moveTarget?.node.type === blockDefinition.type
+    !meshMode && moveTarget?.node.type === blockDefinition.type
       ? {
           ...toolSession.handleInput,
           target: moveTarget,
@@ -279,7 +318,7 @@ function EditableSite({
       : undefined
 
   const moveActions =
-    selectionEnabled && moveTarget
+    selectionEnabled && !meshMode && moveTarget
       ? [
           {
             id: 'move',
@@ -295,21 +334,63 @@ function EditableSite({
           },
         ]
       : undefined
-  const selectedOverlay = moveActions ? (
-    <>
-      {/* 三维锚点上的共用构件操作条 */}
-      <NodeActionMenu actions={moveActions} />
-    </>
-  ) : undefined
+  if (moveActions && moveTarget?.node.type === blockDefinition.type) {
+    moveActions.push({
+      id: 'edit-mesh',
+      label: '编辑网格',
+      icon: (
+        /* 方格标识进入拓扑编辑 */
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          aria-hidden="true"
+        >
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <path d="M3 12h18M12 3v18" />
+        </svg>
+      ),
+      run: toolSession.startMeshEdit,
+    })
+  }
+
+  /* inline 表示平面视口负责定位，分屏时只挂载一份菜单 */
+  function selectionMenu(inline: boolean) {
+    if (!mesh && !moveActions) return undefined
+    return (
+      /* 两种菜单共用定位和焦点，点边面选择归工具会话 */
+      <NodeActionMenu actions={moveActions ?? []} editing={toolSession} inline={inline} />
+    )
+  }
+
+  const selectedOverlay = selectionMenu(false)
 
   const levelSelection = {
+    mesh:
+      mesh && block && palette
+        ? {
+            mode: mesh.mode,
+            topology: block.topology,
+            selected: mesh.selected,
+            hovered: mesh.hover?.id ?? null,
+            colors: {
+              base: palette.alignmentLineColor,
+              hover: palette.nodeHoverColor,
+              selected: palette.nodeSelectionColor,
+            },
+            /* id 指向三维命中的真实组件 */
+            hover: (id: string | null) => hoverComponent('3d', id),
+            select: selectComponent,
+          }
+        : undefined,
     hoveredNodeId,
     selectedNodeId: selectionEnabled ? selectedNodeId : null,
     hoverColor: palette?.nodeHoverColor,
     hiddenHoverColor: palette?.hiddenHoverColor,
     hiddenSelectionColor: palette?.hiddenSelectionColor,
-    selectionColor: palette?.nodeSelectionColor,
-    onHover: selectionEnabled ? hoverFromScene : undefined,
+    selectionColor: mesh ? undefined : palette?.nodeSelectionColor,
+    onHover: selectionEnabled && !meshMode ? hoverFromScene : undefined,
     onSelect: selectionEnabled ? selectLevelNode : undefined,
   }
 
@@ -344,19 +425,28 @@ function EditableSite({
               reference={reference}
               navigation={navigation.plan}
               drag={drag}
+              meshEdges={
+                mesh && block && edges
+                  ? {
+                      edges,
+                      position: block.position,
+                      rotation: block.rotation,
+                      selected: mesh.selected,
+                      hovered: mesh.hover?.id ?? null,
+                      /* id 只来自上表面边段 */
+                      hover: (id) => hoverComponent('2d', id),
+                      select: selectComponent,
+                    }
+                  : undefined
+              }
               nodeSelection={
                 selectionEnabled ? { onHover: hoverFromPlan, onSelect: selectLevelNode } : undefined
               }
               selectionActions={
-                moveInPlan && moveTarget && moveActions
+                moveInPlan && moveTarget && (moveActions || meshMode)
                   ? {
                       nodeId: moveTarget.node.id,
-                      content: (
-                        <>
-                          {/* 平面视口按选中轮廓定位同一组构件操作 */}
-                          <NodeActionMenu actions={moveActions} inline />
-                        </>
-                      ),
+                      content: selectionMenu(true),
                     }
                   : undefined
               }
@@ -371,7 +461,7 @@ function EditableSite({
                       footprints={footprints}
                       renderers={planRenderers}
                       hoveredNodeId={hoveredNodeId}
-                      selectedNodeId={levelSelection.selectedNodeId}
+                      selectedNodeId={meshMode === 'edge' ? null : levelSelection.selectedNodeId}
                       hiddenNodeId={placement.replacedNodeId}
                     />
                     {/* 从同一草稿读取平面候选以及吸附测量 */}

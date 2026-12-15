@@ -1,0 +1,109 @@
+/** 回归透视下的像素距离、表面遮挡及大偏移几何精度 */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+
+import {
+  BoxGeometry,
+  Group,
+  type Intersection,
+  Mesh,
+  MeshBasicMaterial,
+  PerspectiveCamera,
+  Raycaster,
+  Scene,
+  Vector2,
+  Vector3,
+} from 'three'
+import { expect, test } from 'vitest'
+import { buildMeshMarkers, type MeshProps, pickComponent } from '../src/renderers/mesh-picking'
+
+/* a 和 b 指定一条真实边，scene 可附加前景或背景 */
+function pick(a: [number, number, number], b: [number, number, number], scene = new Scene()) {
+  const camera = new PerspectiveCamera(90, 1, 0.1, 1000)
+  const ray = new Raycaster()
+  ray.setFromCamera(new Vector2(), camera)
+  const topology = {
+    vertices: [
+      { id: 'a', position: a },
+      { id: 'b', position: b },
+    ],
+    edges: [{ id: 'ab', vertexIds: ['a', 'b'] as const }],
+    faces: [],
+  }
+  const origin = new Vector3()
+  const props: MeshProps = {
+    geometry: new BoxGeometry(),
+    origin,
+    /* 边测试不依赖三角面 */ faceAt: () => undefined,
+    selection: {
+      mode: 'edge',
+      topology,
+      selected: null,
+      hovered: null,
+      colors: { base: '', hover: '', selected: '' },
+      /* 纯拾取测试不更新 UI */ hover() {},
+      /* 纯拾取测试不提交选择 */ select() {},
+    },
+  }
+  const markers = buildMeshMarkers(topology, origin)
+  const hits: Intersection[] = []
+  pickComponent(
+    ray,
+    hits,
+    new Group(),
+    scene,
+    { width: 1000, height: 1000 },
+    props,
+    markers.vertices,
+    markers.edges,
+  )
+  return hits[0]
+}
+
+/* 相机焦距 500px，远端投影距指针 5px，近端距 500px */
+test('按屏幕最近点命中透视边', () => {
+  expect(pick([1, 0, -100], [0.2, 0, -0.2])?.point.z).toBeCloseTo(-100)
+})
+
+/* 遮挡物、背景和无法写入颜色的透明命中盒应区分处理 */
+test('背景不能阻断前方边，真正的前景才遮挡', () => {
+  const scene = new Scene()
+  const obstacle = new Mesh(new BoxGeometry(2, 2, 0.01), new MeshBasicMaterial())
+  obstacle.name = 'wall'
+  scene.add(obstacle)
+  /* z 指定墙面深度 */
+  function at(z: number) {
+    obstacle.position.z = z
+    scene.updateMatrixWorld()
+    return pick([-1, 0, -3], [1, 0, -3], scene)
+  }
+  expect(at(-6)).toBeDefined()
+  expect(at(-2)).toBeUndefined()
+  expect(at(-0.05)).toBeDefined()
+  obstacle.material.colorWrite = false
+  obstacle.material.depthWrite = false
+  expect(at(-2)).toBeDefined()
+})
+
+/* 大偏移下以正式本体的显示原点居中后再写入 Float32 */
+test('远离局部零点的角点仍保持一米间距', () => {
+  const { points } = buildMeshMarkers(
+    {
+      vertices: [
+        { id: 'a', position: [1e8, 0, 0] },
+        { id: 'b', position: [1e8 + 1, 0, 0] },
+      ],
+      edges: [],
+      faces: [],
+    },
+    new Vector3(1e8 + 0.5, 0, 0),
+  )
+  expect(points[3]! - points[0]!).toBe(1)
+})
+
+/* 透视投影的线段中心并非世界坐标中点，遮挡射线需要还原正确的深度 */
+test('以透视校正后的三维交点复核可见性', () => {
+  const hit = pick([-1, 0, -2], [1, 0, -10])
+  expect(hit?.point.x).toBeCloseTo(0, 10)
+  expect(hit?.point.z).toBeCloseTo(-6, 10)
+  expect(pick([-1, 0, -0.05], [1, 0, -0.05])).toBeUndefined()
+})

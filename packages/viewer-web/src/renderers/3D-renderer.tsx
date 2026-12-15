@@ -1,12 +1,14 @@
 /** 按宿主注册的构件渲染器与楼层轮廓绘制三维节点并分派拾取 */
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon, SceneSnapshot } from '@gl/core'
 import type { ThreeEvent } from '@react-three/fiber'
 import { type ComponentType, type ReactNode, useRef } from 'react'
-import type { Group } from 'three'
+import type { BufferGeometry, Group, Vector3 } from 'three'
 import { ObjectOverlay } from '../canvas/viewport-overlay'
 
+import { MeshComponents } from './mesh-components'
+import type { MeshSelection } from './mesh-picking'
 import { SceneOutlines } from './scene-outlines'
 
 type SceneNode = SceneSnapshot['nodes'][string]
@@ -16,6 +18,11 @@ export type SceneNodeRenderer = ComponentType<{
   node: SceneNode
   footprint?: FloorPlanPolygon
   preview?: boolean
+  renderMeshOverlay?: (
+    geometry: BufferGeometry,
+    origin: Vector3,
+    faceAt: (geometry: BufferGeometry, index: number | null | undefined) => string | undefined,
+  ) => ReactNode
 }>
 
 interface SceneSelection {
@@ -28,6 +35,7 @@ interface SceneSelection {
   onHover?: (nodeId: string | null) => void
   onSelect?: (nodeId: string) => void
   overlay?: ReactNode
+  mesh?: MeshSelection
 }
 
 /* 按 renderers 绘制 nodes，footprints 提供楼层派生轮廓，selection 接收命中，hiddenNodeId 暂时隐藏正式显示 */
@@ -81,6 +89,7 @@ export function SceneRenderer({
 
           const visible = node.id !== hiddenNodeId
           const selected = visible && node.id === selection?.selectedNodeId
+          const mesh = selected ? selection?.mesh : undefined
           const overlay = selected ? selection?.overlay : undefined
           /* 将子 Mesh 的短点击 event 归到当前节点，最近的有效命中消费事件 */
           function select(event: ThreeEvent<MouseEvent>) {
@@ -117,7 +126,24 @@ export function SceneRenderer({
               onPointerOut={visible && selection?.onHover ? leave : undefined}
             >
               {/* 当前节点在宿主注册的三维显示组件 */}
-              <Renderer node={node} footprint={footprints?.get(node.id)} />
+              <Renderer
+                node={node}
+                footprint={footprints?.get(node.id)}
+                renderMeshOverlay={
+                  mesh
+                    ? /* geometry 是正式网格，origin 是显示补偿，faceAt 将三角形映射为业务面 */
+                      (geometry, origin, faceAt) => (
+                        /* 只在当前构件局部坐标系下装配组件层 */
+                        <MeshComponents
+                          geometry={geometry}
+                          origin={origin}
+                          faceAt={faceAt}
+                          selection={mesh}
+                        />
+                      )
+                    : undefined
+                }
+              />
               {overlay && (
                 /* 将宿主提供的操作内容锚定到选中对象上方 */
                 <ObjectOverlay objectRef={selectedRoot} interactive>

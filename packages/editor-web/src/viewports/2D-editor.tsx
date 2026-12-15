@@ -3,6 +3,7 @@
 
 'use client'
 
+import { projectToSegmentInterior } from '@gl/core'
 import {
   type PlanNavigation,
   type PlanPoint,
@@ -78,6 +79,7 @@ export function Editor2D({
   navigation,
   renderFloor,
   nodeSelection,
+  meshEdges,
   selectionActions,
   planPointer,
   handles,
@@ -99,6 +101,15 @@ export function Editor2D({
     onHover: (nodeId: string | null) => void
     onSelect: (nodeId: string | null) => void
   }
+  meshEdges?: {
+    edges: readonly { id: string; start: PlanPoint; end: PlanPoint }[]
+    position: readonly [number, number, number]
+    rotation: number
+    selected: string | null
+    hovered: string | null
+    hover: (id: string | null) => void
+    select: (id: string | null) => void
+  }
   selectionActions?: { nodeId: string; content: ReactNode }
   planPointer?: PlanPointer
   handles?: FloorHandles
@@ -114,7 +125,7 @@ export function Editor2D({
     navigation,
     scopeId,
     layoutRevision,
-    inputId: planPointer?.nodeId,
+    inputId: meshEdges ? 'mesh-edge' : planPointer?.nodeId,
     blocked: isEditing,
     onResize: draft?.view === '2d' ? resetBoundaryInteraction : undefined,
   })
@@ -188,8 +199,9 @@ export function Editor2D({
       const position = hoverPosition.current
       if (!position) return
       const hit = document.elementFromPoint(position.clientX, position.clientY)
-      if (hit && svgRef.current?.contains(hit)) projectHover(position)
-      else clearHover()
+      if (!hit || !svgRef.current?.contains(hit)) return clearHover()
+      if (meshEdges) meshEdges.hover(getMeshEdge(canvas.projectToFloor(position)))
+      else projectHover(position)
     },
   )
   useLayoutEffect(
@@ -197,13 +209,36 @@ export function Editor2D({
     () => {
       hoverPosition.current = null
     },
-    [layoutRevision, planPointer?.nodeId, scopeId],
+    [layoutRevision, planPointer?.nodeId, meshEdges?.edges, scopeId],
   )
   useLayoutEffect(
     /* 等待本帧的 SVG 变换生效 */
     () => refreshHover(),
     [pose, size],
   )
+
+  /* point 是楼层落点，转换回局部空间，命中范围重叠时优先选择最近边 */
+  function getMeshEdge(point: PlanPoint | null) {
+    if (!meshEdges || !point) return null
+    const [x, , z] = meshEdges.position
+    const dx = point[0] - x,
+      dz = point[1] - z
+    const cos = Math.cos(meshEdges.rotation),
+      sin = Math.sin(meshEdges.rotation)
+    const local: PlanPoint = [dx * cos - dz * sin, dx * sin + dz * cos]
+    let best = 6
+    let hit: string | null = null
+    for (const { id, start, end } of meshEdges.edges) {
+      const projected = projectToSegmentInterior(local, start, end)
+      if (!projected) continue
+      const distance = Math.hypot(projected[0] - local[0], projected[1] - local[1]) * pixelsPerMeter
+      if (distance < best) {
+        best = distance
+        hit = id
+      }
+    }
+    return hit
+  }
 
   /* 用 event 更新活动工具的楼层落点，空闲时同步构件和边界命中 */
   function updateHover(event: ReactPointerEvent<SVGSVGElement>) {
@@ -225,6 +260,10 @@ export function Editor2D({
     }
 
     const nodeId = getPlanNodeId(event.target)
+    if (meshEdges) {
+      hoverPosition.current = { clientX: event.clientX, clientY: event.clientY }
+      meshEdges.hover(getMeshEdge(canvas.projectToFloor(event)))
+    }
     nodeSelection?.onHover(nodeId)
     setEdgeHover('2d', nodeId ? null : getSiteEdgeIndex(event.target))
   }
@@ -233,6 +272,7 @@ export function Editor2D({
   function clearHover() {
     hoverPosition.current = null
     planPointer?.onMove(null)
+    meshEdges?.hover(null)
     nodeSelection?.onHover(null)
     setEdgeHover('2d', null)
   }
@@ -258,6 +298,8 @@ export function Editor2D({
           )
           return
         }
+        const meshEdge = getMeshEdge(point)
+        if (meshEdges && meshEdge) return meshEdges.select(meshEdge)
         if (nodeSelection && (nodeId || edgeIndex === null)) nodeSelection.onSelect(nodeId)
         else selectEdge(edgeIndex)
       },
@@ -281,6 +323,38 @@ export function Editor2D({
           {renderFloor && (
             <g transform={floorTransform}>
               {renderFloor({ pixelsPerMeter, heading: pose.heading, center: pose.center, ...size })}
+              {meshEdges && (
+                /* 组件局部坐标与正式构件使用相同的楼层变换 */
+                <g
+                  transform={`translate(${meshEdges.position[0]} ${meshEdges.position[2]}) rotate(${(-meshEdges.rotation * 180) / Math.PI})`}
+                >
+                  {meshEdges.edges.map(
+                    /* id 对应俯视可见的拓扑边，保留可查询的组件身份与像素线宽 */
+                    ({ id, start, end }) => {
+                      const selected = meshEdges.selected === id
+                      const hovered = meshEdges.hovered === id
+                      const d = `M${start[0]} ${start[1]}L${end[0]} ${end[1]}`
+                      return (
+                        <path
+                          key={id}
+                          data-mesh-edge={id}
+                          d={d}
+                          stroke={
+                            selected
+                              ? 'var(--editor-node-selection)'
+                              : hovered
+                                ? 'var(--editor-node-hover)'
+                                : 'var(--editor-alignment-line)'
+                          }
+                          strokeWidth={selected || hovered ? 4 : 2}
+                          vectorEffect="non-scaling-stroke"
+                          pointerEvents="none"
+                        />
+                      )
+                    },
+                  )}
+                </g>
+              )}
             </g>
           )}
         </SiteBoundaryEditor2D>

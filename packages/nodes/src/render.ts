@@ -6,6 +6,7 @@ import type { SceneSnapshot } from '@gl/core'
 import { blockDefinition } from './block/definition.js'
 import { BlockRenderer } from './block/render.js'
 
+export { getBlockPlanEdges } from './block/plan.js'
 export { BlockRenderer }
 export const blockDisplay = {
   type: blockDefinition.type,

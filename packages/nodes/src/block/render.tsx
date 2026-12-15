@@ -5,19 +5,26 @@
 
 import type { BaseNode } from '@gl/core/schema'
 import type {} from '@react-three/fiber'
-import { useEffect, useMemo } from 'react'
-import { buildBlockRenderModel } from './geometry.js'
+import { type ReactNode, useEffect, useMemo } from 'react'
+import type { BufferGeometry, Vector3 } from 'three'
+import { buildBlockRenderModel, getBlockFaceId } from './geometry.js'
 
 /* 摆放时让预览网格退出射线拾取 */
 function skipRaycast() {}
 
-/* 根据 node 的局部原点绘制构件，preview 指定半透明预览 */
+/* 根据 node 的局部原点绘制构件，preview 指定半透明预览，renderMeshOverlay 复用本体的面映射 */
 export function BlockRenderer({
   node,
   preview = false,
+  renderMeshOverlay,
 }: {
   node: Readonly<BaseNode>
   preview?: boolean
+  renderMeshOverlay?: (
+    geometry: BufferGeometry,
+    origin: Vector3,
+    faceAt: typeof getBlockFaceId,
+  ) => ReactNode
 }) {
   const model = useMemo(
     /* 从已校验的局部拓扑生成网格 */
@@ -56,6 +63,8 @@ export function BlockRenderer({
           depthWrite={!preview}
         />
       </mesh>
+      {/* 组件显示与本体共用局部原点和放置变换 */}
+      {renderMeshOverlay?.(model.geometry, model.origin, getBlockFaceId)}
     </group>
   )
 }
