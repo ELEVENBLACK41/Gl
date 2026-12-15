@@ -476,6 +476,10 @@ test('Block 网格会话切换点边面模式，完成、Esc、切层和换目�
   const menu = page.getByRole('group', { name: '网格操作' })
   const done = menu.getByRole('button', { name: '完成网格编辑' })
   await first.click()
+  await expect(scene.getByRole('button', { name: '编辑网格' })).toBeVisible()
+  await expect(
+    page.getByLabel('2D 视图', { exact: true }).getByRole('group', { name: '构件操作' }),
+  ).toHaveCount(0)
   await edit.focus()
   await page.keyboard.press('Enter')
   await expect(menu.getByRole('button', { name: '面', exact: true })).toBeFocused()
@@ -516,7 +520,14 @@ test('Block 网格会话切换点边面模式，完成、Esc、切层和换目�
   await expect(tool).toHaveAttribute('aria-pressed', 'true')
   await page.keyboard.press('Escape')
   await edit.click()
+  /* 网格模式在平面只读，必须从三维更换目标 */
   await boxes.last().click()
+  await expect(menu).toHaveAttribute(
+    'data-mesh-target',
+    (await first.getAttribute('data-plan-node-id'))!,
+  )
+  const screen = (await scene.locator('canvas').first().boundingBox())!
+  await page.mouse.click(screen.x + screen.width / 2 + 82, screen.y + screen.height / 2 - 16)
   await expect(menu).toHaveCount(0)
   await expect(boxes.last()).toHaveAttribute('stroke', 'var(--editor-node-selection)')
   await edit.click()
@@ -526,8 +537,8 @@ test('Block 网格会话切换点边面模式，完成、Esc、切层和换目�
   await expect(edit).toHaveCount(0)
 })
 
-/* page 使用正对楼层的默认分屏相机，检查真实射线命中和俯视边 ID */
-test('网格拾取只选可见组件，面内对角线不可选，顶边两侧同步', async ({ page }) => {
+/* page 使用正对楼层的默认分屏相机，验证网格拾取独占三维输入 */
+test('网格拾取只选可见组件，面内对角线不可选，平面不接管输入', async ({ page }) => {
   await page.goto('/editor')
   await page.getByRole('button', { name: 'Split' }).click()
   const plan = page.getByRole('group', { name: '场地平面图' })
@@ -559,29 +570,14 @@ test('网格拾取只选可见组件，面内对角线不可选，顶边两侧�
   await expect(menu).not.toHaveAttribute('data-mesh-selected')
   await page.mouse.click(cx, cy - 21)
   await expect(menu).not.toHaveAttribute('data-mesh-selected')
-  const edges = plan.locator('[data-mesh-edge]')
-  await expect(edges).toHaveCount(4)
-  const edge = plan.locator('[data-mesh-edge="top-2"]')
-  /* 以当前取景下的边投影中点作为指针落点 */
-  function edgeMidpoint() {
-    return edge.evaluate(
-      /* SVG 水平线包围盒高度为零，投影中点执行真实鼠标动作 */
-      (el: SVGPathElement) => {
-        const p = el.getPointAtLength(el.getTotalLength() / 2).matrixTransform(el.getScreenCTM()!)
-        return { x: p.x, y: p.y }
-      },
-    )
-  }
-  const edgeCenter = await edgeMidpoint()
-  await page.mouse.move(edgeCenter.x, edgeCenter.y)
-  await expect(menu).toHaveAttribute('data-mesh-hovered', 'top-2')
-  await page.mouse.click(edgeCenter.x, edgeCenter.y)
+  await expect(plan.locator('[data-mesh-edge]')).toHaveCount(0)
+  await page.mouse.click(cx, cy - 6)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2')
+  await box.click()
+  await plan.click({ position: { x: 125, y: 300 } })
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2')
   await page.keyboard.press('Escape')
   await expect(menu).not.toHaveAttribute('data-mesh-selected')
-  await page.mouse.click(cx, cy - 6)
-  await expect(edge).toHaveAttribute('stroke', 'var(--editor-node-selection)')
-  await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2', { timeout: 3000 })
   await menu.getByRole('button', { name: '点', exact: true }).click()
   /* 背面底角投影在顶面之内，不能穿过顶面选到遮挡点 */
   await page.mouse.click(cx + 16, cy - 14)
@@ -593,22 +589,20 @@ test('网格拾取只选可见组件，面内对角线不可选，顶边两侧�
   await expect(menu).toHaveCount(0)
   await expect(box).toHaveAttribute('stroke', 'var(--editor-node-selection)')
 
-  /* 使用实际手柄转动构件，再次进入时沿已旋转的边投影选择 */
-  const handle = page
-    .getByLabel('2D 视图', { exact: true })
-    .getByRole('button', { name: '旋转手柄', exact: true })
-  const rect = (await handle.boundingBox())!
-  const x = rect.x + rect.width / 2,
-    y = rect.y + rect.height / 2
-  await page.mouse.move(x, y)
-  await page.mouse.down()
-  await page.mouse.move(x + 34, y, { steps: 4 })
-  await page.mouse.up()
-  await page.getByRole('button', { name: '编辑网格' }).click()
-  await menu.getByRole('button', { name: '边', exact: true }).click()
-  await expect(menu).not.toHaveAttribute('data-mesh-selected')
-  const rotated = await edgeMidpoint()
-  expect(Math.abs(rotated.x - edgeCenter.x)).toBeGreaterThan(3)
-  await page.mouse.click(rotated.x, rotated.y)
-  await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2')
+  /* 单 2D 提供整体动作，进入网格时切换到 3D，返回单 2D 时结束网格会话 */
+  await page.getByRole('button', { name: 'Split' }).click()
+  await scene.getByRole('button', { name: '2D', exact: true }).click()
+  const flat = page.getByLabel('2D 视图', { exact: true })
+  await expect(flat.getByRole('button', { name: '移动', exact: true })).toBeVisible()
+  await flat.getByRole('button', { name: '编辑网格' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(scene.getByRole('group', { name: '网格操作' })).toBeVisible()
+  await expect(flat).toBeHidden()
+  await expect(scene.getByRole('button', { name: '面', exact: true })).toBeFocused({
+    timeout: 2000,
+  })
+  await scene.getByRole('button', { name: '2D', exact: true }).click()
+  await expect(menu).toHaveCount(0)
+  await expect(flat.getByRole('button', { name: '移动', exact: true })).toBeVisible()
+  await expect(box).toHaveAttribute('stroke', 'var(--editor-node-selection)')
 })

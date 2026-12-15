@@ -37,6 +37,7 @@ import type { SceneDocument } from '@gl/core/schema'
  * useToolSession 协调绘制、摆放、场地边界拖动和构件选择
  */
 import {
+  type ActionView,
   type CloudCover,
   createViewportNavigation,
   DrawToolCursor,
@@ -45,25 +46,17 @@ import {
   EditorViewports,
   EnvironmentPanel,
   getFloorMoveTarget,
-  NodeActionMenu,
   PlanNodePlacementPreview,
   useToolSession,
 } from '@gl/editor-web'
-import {
-  type BlockNode,
-  blockDefinition,
-  getBlockRotation,
-  migrateBoxNodes,
-  SiteNodeSchema,
-} from '@gl/nodes'
-import { getBlockPlanEdges } from '@gl/nodes/render'
-import { MoveIcon } from '@gl/ui-web'
+import { migrateBoxNodes, SiteNodeSchema } from '@gl/nodes'
 import { type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
 import { daylightPreview } from '@/lib/daylight-preview'
 import type { DrawTool } from '@/lib/drawing-tools'
 import { createEditorOperations } from '@/lib/editor-operations'
+import { createEditorNodeActions, useEditorNodeActions } from '@/lib/node-actions'
 import { getSceneLevels } from '@/lib/scene-levels'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
@@ -82,7 +75,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
  * 将 boundary 和拖动草稿同时交给二维、三维视口，onCommit 校对正式点列后提交确认坐标
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
  * levelNodes 提供活动楼层的可编辑构件，levelLayers 提供三维显示范围和各层原点，footprints 提供共享占地
- * registry 提供构件声明的空间编辑能力
+ * registry 提供构件声明的空间编辑能力，nodeActions 提供本次会话的操作插件
  * activeLevelId 提供构件父级，levelHeight 提供绘制层高，绘制与摆放回调提交已确认的候选
  * levelGroups 提供可选楼层，onSelectLevel 将新楼层 ID 交给宿主
  * buildingId 确定取景所属楼栋，跨楼栋时回到新楼层原点
@@ -94,11 +87,13 @@ function EditableSite({
   levels,
   operations,
   registry,
+  nodeActions,
   onSelectLevel,
 }: {
   levels: ReturnType<typeof getSceneLevels>
   operations: ReturnType<typeof createEditorOperations>
   registry: NodeRegistry
+  nodeActions: ReturnType<typeof createEditorNodeActions>
   onSelectLevel: (levelId: string) => void
 }) {
   const {
@@ -120,7 +115,6 @@ function EditableSite({
     commitTwoPointDrawing: onCommitTwoPointDrawing,
     commitPolygon: onCommitPolygon,
     commitNewNode: onPlaceNode,
-    commitNodeMove: onMoveNode,
     validatePlacement,
   } = operations
   const boundary = site?.boundary
@@ -200,43 +194,36 @@ function EditableSite({
   const [cloudCover, setCloudCover] = useState<CloudCover>(0)
   const [time, setTime] = useState<string>(daylightPreview.times[1])
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
-  const moveTarget =
-    selectionEnabled || toolSession.capturedNode
-      ? getFloorMoveTarget(
-          levelNodes.find(
-            /* 找到选中构件，移动能力由注册表统一判断 */
-            (node) => node.id === selectedNodeId,
-          ),
-          registry,
+  const { capturedNode, cancel, meshMode, mesh, hoverComponent, selectComponent } = toolSession
+  const selectedNode =
+    selectionEnabled || capturedNode
+      ? levelNodes.find(
+          /* node 必须属于当前工作层 */
+          (node) => node.id === selectedNodeId,
         )
       : undefined
-
-  const { capturedNode, cancel, meshMode, mesh, hoverComponent, selectComponent } = toolSession
-  const block =
-    mesh && mesh.nodeId === moveTarget?.node.id && moveTarget.node.type === blockDefinition.type
-      ? (moveTarget.node as BlockNode)
-      : undefined
-  const edges = useMemo(
-    /* 只在目标或边模式变化时派生俯视边，不随悬停重建 */
-    () => (block && meshMode === 'edge' ? getBlockPlanEdges(block) : undefined),
-    [block, meshMode],
-  )
+  const moveTarget = getFloorMoveTarget(selectedNode, registry)
+  const { menu, handles, topology } = useEditorNodeActions(nodeActions, selectedNode, {
+    moveTarget,
+    toolSession,
+    operations,
+  })
   const componentIds = useMemo(
     /* 正式拓扑变化时按组件种类核对 ID，保留仍存在的选择 */
     () => {
-      if (!block || !meshMode) return undefined
-      const { vertices, edges, faces } = block.topology
+      if (!topology || !meshMode) return undefined
+      const { vertices, edges, faces } = topology
       const items = meshMode === 'vertex' ? vertices : meshMode === 'edge' ? edges : faces
       return new Set(items.map(/* item 持有节点内稳定 ID */ (item) => item.id))
     },
-    [block, meshMode],
+    [topology, meshMode],
   )
   useLayoutEffect(
     /* 同一节点更换拓扑后，不能继续选中或悬停已删除的组件 */
     () => {
       if (!mesh || !componentIds) return
       if (mesh.selected && !componentIds.has(mesh.selected)) selectComponent(null)
-      if (mesh.hover && !componentIds.has(mesh.hover.id)) hoverComponent(mesh.hover.view, null)
+      if (mesh.hover && !componentIds.has(mesh.hover)) hoverComponent(null)
     },
     [componentIds, mesh, selectComponent, hoverComponent],
   )
@@ -244,16 +231,13 @@ function EditableSite({
     /* 目标消失、被替换或切换时，旧手柄不能继续驱动候选 */
     () => {
       if (capturedNode && capturedNode !== moveTarget?.node) cancel()
-      if (meshMode && !block) {
+      if (meshMode && !topology) {
         cancel()
         selection.setSelectedNodeId(null)
       }
     },
-    [capturedNode, moveTarget?.node, cancel, meshMode, block, selection.setSelectedNodeId],
+    [capturedNode, moveTarget?.node, cancel, meshMode, topology, selection.setSelectedNodeId],
   )
-
-  const moveInPlan = moveTarget ? planRenderers.has(moveTarget.node.type) : false
-  const moveInScene = moveTarget ? sceneRenderers.has(moveTarget.node.type) : false
 
   /* 空白短点击清除构件选择和两侧共享的场地选边 */
   function clearSelection() {
@@ -262,7 +246,7 @@ function EditableSite({
 
   /* 将平面图命中的 nodeId 写入共用悬停状态 */
   function hoverFromPlan(nodeId: string | null) {
-    if (!meshMode) setHoveredNodeId('2d', nodeId)
+    setHoveredNodeId('2d', nodeId)
   }
 
   /* 将三维命中的 nodeId 写入共用悬停状态 */
@@ -271,116 +255,28 @@ function EditableSite({
   }
 
   /* 布局变化后等待当前视口重新提供悬停命中和摆放落点 */
-  function clearViewportInput() {
+  function clearViewportInput(next: ActionView | 'split') {
+    if (next === '2d' && meshMode) toolSession.finishMeshEdit()
     toolSession.clearPoint()
     /* 用 revision 通知两个视口丢弃换位前尚未完成的手势 */
     setLayoutRevision((revision) => revision + 1)
   }
 
-  /* 上方操作栏只负责启动移动，保留原有取点和吸附行为 */
-  function startSelectedMove() {
-    if (!moveTarget) return
-    toolSession.startPlacement(
-      moveTarget.node,
-      /* candidate 的位置交给原移动确认入口 */
-      (candidate) => onMoveNode(moveTarget, candidate.position),
-    )
-  }
-
-  const handles =
-    !meshMode && moveTarget?.node.type === blockDefinition.type
-      ? {
-          ...toolSession.handleInput,
-          target: moveTarget,
-          captured: !!toolSession.capturedNode,
-          /* release 释放捕获，start 是抓取方向，free 表示按下时已持有 Alt */
-          start(release: () => void, start: PlanPoint, free: boolean) {
-            const { position, rotation } = moveTarget.node
-            if (typeof rotation !== 'number') return
-            toolSession.startPlacement(
-              moveTarget.node,
-              /* candidate 仅提交经过占用校验的朝向 */
-              (candidate) =>
-                operations.commitBlockRotation(moveTarget, candidate.rotation as number),
-              {
-                cancelDrag: release,
-                rotation: {
-                  start,
-                  initial: rotation,
-                  free,
-                  /* point 从起始方向计算未吸附的转角 */
-                  angleAt: (point) => getBlockRotation([position[0], position[2]], 0, start, point),
-                },
-              },
-            )
-          },
-        }
-      : undefined
-
-  const moveActions =
-    selectionEnabled && !meshMode && moveTarget
-      ? [
-          {
-            id: 'move',
-            label: '移动',
-            icon: (
-              <>
-                {/* 四向箭头标识移动动作 */}
-                <MoveIcon aria-hidden="true" />
-              </>
-            ),
-            /* 菜单移动等待下一次取点确认 */
-            run: startSelectedMove,
-          },
-        ]
-      : undefined
-  if (moveActions && moveTarget?.node.type === blockDefinition.type) {
-    moveActions.push({
-      id: 'edit-mesh',
-      label: '编辑网格',
-      icon: (
-        /* 方格标识进入拓扑编辑 */
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          aria-hidden="true"
-        >
-          <rect x="3" y="3" width="18" height="18" rx="2" />
-          <path d="M3 12h18M12 3v18" />
-        </svg>
-      ),
-      run: toolSession.startMeshEdit,
-    })
-  }
-
-  /* inline 表示平面视口负责定位，分屏时只挂载一份菜单 */
-  function selectionMenu(inline: boolean) {
-    if (!mesh && !moveActions) return undefined
-    return (
-      /* 两种菜单共用定位和焦点，点边面选择归工具会话 */
-      <NodeActionMenu actions={moveActions ?? []} editing={toolSession} inline={inline} />
-    )
-  }
-
-  const selectedOverlay = selectionMenu(false)
-
   const levelSelection = {
     mesh:
-      mesh && block && palette
+      mesh && topology && palette
         ? {
             mode: mesh.mode,
-            topology: block.topology,
+            topology,
             selected: mesh.selected,
-            hovered: mesh.hover?.id ?? null,
+            hovered: mesh.hover,
             colors: {
               base: palette.alignmentLineColor,
               hover: palette.nodeHoverColor,
               selected: palette.nodeSelectionColor,
             },
             /* id 指向三维命中的真实组件 */
-            hover: (id: string | null) => hoverComponent('3d', id),
+            hover: hoverComponent,
             select: selectComponent,
           }
         : undefined,
@@ -409,90 +305,75 @@ function EditableSite({
         isEditing={dragging}
         feedback={toolSession.feedback}
         snapping={placement.snapping}
-        selectionActions={{
-          scene: !moveInPlan && moveInScene ? selectedOverlay : undefined,
-        }}
+        selectionActions={menu}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
         onLayoutChange={clearViewportInput}
         plan={
-          <>
-            {/* 场地平面图 二维画布 ，共享选边和角点草稿 */}
-            <Editor2D
-              handles={handles}
-              scopeId={activeLevelId}
-              layoutRevision={layoutRevision}
-              boundary={boundary}
-              reference={reference}
-              navigation={navigation.plan}
-              drag={drag}
-              meshEdges={
-                mesh && block && edges
-                  ? {
-                      edges,
-                      position: block.position,
-                      rotation: block.rotation,
-                      selected: mesh.selected,
-                      hovered: mesh.hover?.id ?? null,
-                      /* id 只来自上表面边段 */
-                      hover: (id) => hoverComponent('2d', id),
-                      select: selectComponent,
-                    }
-                  : undefined
-              }
-              nodeSelection={
-                selectionEnabled ? { onHover: hoverFromPlan, onSelect: selectLevelNode } : undefined
-              }
-              selectionActions={
-                moveInPlan && moveTarget && (moveActions || meshMode)
-                  ? {
-                      nodeId: moveTarget.node.id,
-                      content: selectionMenu(true),
-                    }
-                  : undefined
-              }
-              planPointer={planPointer}
-              renderFloor={
-                /* 两个平面层都使用活动楼层的局部坐标 */
-                ({ pixelsPerMeter, heading, center, width, height }) => (
-                  <>
-                    {/* 根据宿主注册绘制平面构件，沿用共享选择状态 */}
-                    <PlanSceneRenderer
-                      nodes={levelNodes}
-                      footprints={footprints}
-                      renderers={planRenderers}
-                      hoveredNodeId={hoveredNodeId}
-                      selectedNodeId={meshMode === 'edge' ? null : levelSelection.selectedNodeId}
-                      hiddenNodeId={placement.replacedNodeId}
-                    />
-                    {/* 从同一草稿读取平面候选以及吸附测量 */}
-                    <PlanNodePlacementPreview
-                      source={placement.preview}
-                      renderers={planRenderers}
-                      pixelsPerMeter={pixelsPerMeter}
-                      heading={heading}
-                    />
-                    {/* 平面标记读取双视口共用的吸附点 */}
-                    {drawingCursor && palette && (
-                      <DrawToolCursor
-                        {...drawingCursor}
-                        color={palette.alignmentLineColor}
-                        endpointColor={palette.endpointColor}
+          /* actions 仅在平面视口拥有菜单时提供 */ (actions) => (
+            <>
+              {/* 场地平面图 二维画布 ，共享选边和角点草稿 */}
+              <Editor2D
+                handles={handles}
+                scopeId={activeLevelId}
+                layoutRevision={layoutRevision}
+                boundary={boundary}
+                reference={reference}
+                navigation={navigation.plan}
+                drag={drag}
+                nodeSelection={
+                  selectionEnabled && !meshMode
+                    ? { onHover: hoverFromPlan, onSelect: selectLevelNode }
+                    : undefined
+                }
+                selectionActions={
+                  actions && selectedNode
+                    ? { nodeId: selectedNode.id, content: actions }
+                    : undefined
+                }
+                planPointer={planPointer}
+                renderFloor={
+                  /* 两个平面层都使用活动楼层的局部坐标 */
+                  ({ pixelsPerMeter, heading, center, width, height }) => (
+                    <>
+                      {/* 根据宿主注册绘制平面构件，沿用共享选择状态 */}
+                      <PlanSceneRenderer
+                        nodes={levelNodes}
+                        footprints={footprints}
+                        renderers={planRenderers}
+                        hoveredNodeId={hoveredNodeId}
+                        selectedNodeId={levelSelection.selectedNodeId}
+                        hiddenNodeId={placement.replacedNodeId}
+                      />
+                      {/* 从同一草稿读取平面候选以及吸附测量 */}
+                      <PlanNodePlacementPreview
+                        source={placement.preview}
+                        renderers={planRenderers}
                         pixelsPerMeter={pixelsPerMeter}
                         heading={heading}
-                        center={center}
-                        width={width}
-                        height={height}
                       />
-                    )}
-                  </>
-                )
-              }
-            />
-          </>
+                      {/* 平面标记读取双视口共用的吸附点 */}
+                      {drawingCursor && palette && (
+                        <DrawToolCursor
+                          {...drawingCursor}
+                          color={palette.alignmentLineColor}
+                          endpointColor={palette.endpointColor}
+                          pixelsPerMeter={pixelsPerMeter}
+                          heading={heading}
+                          center={center}
+                          width={width}
+                          height={height}
+                        />
+                      )}
+                    </>
+                  )
+                }
+              />
+            </>
+          )
         }
         scene={
-          /* split 为真时选中操作归分屏布局，单三维视图使用模型锚点 */
-          (split) => (
+          /* actions 由视口布局按插件策略唯一分配 */
+          (actions) => (
             /* 由宿主为三维视口统一提供墙面与封边的主题颜色 */
             <WallMaterialProvider palette={palette}>
               {/* 3D 编辑层，组装楼层构件、场地手柄和工具预览 */}
@@ -519,7 +400,7 @@ function EditableSite({
                 renderers={sceneRenderers}
                 selection={{
                   ...levelSelection,
-                  overlay: !split && moveInScene ? selectedOverlay : undefined,
+                  overlay: actions,
                 }}
                 placement={placement}
                 cursor={drawingCursor}
@@ -556,8 +437,15 @@ function EditableSite({
   )
 }
 
-/* 用 initialDocument 初始化独立会话，根据活动楼层决定构件范围和工作平面 */
-export function EditorSession({ initialDocument }: { initialDocument: SceneDocument }) {
+/* initialDocument 为初始场景，nodeActions 允许客户端注入可动态注册的独立操作表 */
+export function EditorSession({
+  initialDocument,
+  nodeActions,
+}: {
+  initialDocument: SceneDocument
+  nodeActions?: ReturnType<typeof createEditorNodeActions>
+}) {
+  const [builtins] = useState(createEditorNodeActions)
   const [{ sceneStore, registry }] = useState(
     /* 仅在会话挂载时创建 Store 和节点注册表 */
     () => {
@@ -606,6 +494,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
         levels={levels}
         operations={operations}
         registry={registry}
+        nodeActions={nodeActions ?? builtins}
         onSelectLevel={setSelectedLevelId}
       />
     </div>

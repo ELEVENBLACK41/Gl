@@ -25,13 +25,12 @@ import { createPlanToolPointers } from './plan-tool'
 import { useSiteBoundaryDrag } from './site/use-site-boundary-drag'
 
 type MeshMode = 'vertex' | 'edge' | 'face'
-type MeshView = '2d' | '3d'
 
 interface MeshSession {
   nodeId: string
   mode: MeshMode
   selected: string | null
-  hover: { view: MeshView; id: string } | null
+  hover: string | null
 }
 
 interface ToolViewports<DrawTool> {
@@ -119,16 +118,15 @@ export function useToolSession<DrawTool extends DrawingTool>(
     setMesh(null)
   }
 
-  /* view 标识悬停来源，id 是当前模式对应的拓扑组件，离开时只清除本侧 */
-  function hoverComponent(view: MeshView, id: string | null) {
+  /* id 是三维视口命中的拓扑组件，移出时清除悬停 */
+  function hoverComponent(id: string | null) {
     setMesh(
-      /* current 过滤旧节点、旧选择方式和另一视口迟到的离开事件 */
+      /* current 过滤旧节点和旧选择方式 */
       (current) => {
         if (!current || current.nodeId !== mesh?.nodeId || current.mode !== mesh.mode)
           return current
-        if (!id && current.hover?.view !== view) return current
-        if (current.hover?.view === view && current.hover.id === id) return current
-        return { ...current, hover: id ? { view, id } : null }
+        if (current.hover === id) return current
+        return { ...current, hover: id }
       },
     )
   }
@@ -213,7 +211,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
   /* 布局切换只丢弃旧落点，活动工具继续等待下一次输入 */
   function clearPoint() {
     selection.clearHoveredNodeId()
-    if (mesh?.hover) hoverComponent(mesh.hover.view, null)
+    if (mesh?.hover) hoverComponent(null)
     cursor?.onMove(null)
     placement.clearPoint()
   }
@@ -261,9 +259,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     feedback: mesh
       ? mesh.selected
         ? `已选中 1 个${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]} · Esc 清除选择`
-        : mesh.mode === 'edge'
-          ? '选择边 · 2D 仅选择顶面边，3D 可选择可见边'
-          : `在 3D 中选择${mesh.mode === 'vertex' ? '顶点' : '面'}`
+        : `在 3D 中选择${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]}`
       : drawTool
         ? drawing.feedback
         : placement.feedback,

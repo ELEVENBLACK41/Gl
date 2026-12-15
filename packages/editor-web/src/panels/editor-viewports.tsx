@@ -10,7 +10,9 @@ import {
   CollapsibleTrigger,
 } from '@gl/ui-web/components/collapsible'
 import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
+import { type NodeActionPolicy, resolveActionView } from '../selection/node-actions'
 import type { PlacementSnappingMode } from '../tools/placement/use-node-placement'
+import { NodeActionMenu, type NodeMenu } from './node-action-menu'
 
 const viewModes = ['3d', '2d'] as const
 type ViewMode = (typeof viewModes)[number]
@@ -121,7 +123,7 @@ function FloorPicker({ groups, activeLevelId, onSelect }: FloorSelection) {
  * isEditing 表示场地手势进行中，此时保留当前视口布局
  * feedback 展示当前工具的提示，onLayoutChange 通知工具清除旧布局上的落点
  * snapping 提供活动摆放工具的吸附状态和切换操作
- * selectionActions 为分屏中只支持三维显示的构件提供固定操作入口
+ * selectionActions 根据插件策略在可见视口间分配唯一菜单
  * floorSelection 将单个共享楼层控件放在主视口左上
  */
 export function EditorViewports({
@@ -134,11 +136,14 @@ export function EditorViewports({
   floorSelection,
   onLayoutChange,
 }: {
-  plan: ReactNode
-  scene: ReactNode | ((split: boolean) => ReactNode)
+  plan: (menu: ReactNode) => ReactNode
+  scene: (menu: ReactNode) => ReactNode
   isEditing: boolean
   feedback?: string | null
-  selectionActions?: { scene?: ReactNode }
+  selectionActions?: NodeMenu & {
+    splitView: NodeActionPolicy['splitView']
+    views: readonly ViewMode[]
+  }
   snapping?: {
     mode: PlacementSnappingMode
     step: number
@@ -146,17 +151,39 @@ export function EditorViewports({
     cycleGridStep: () => void
   } | null
   floorSelection?: FloorSelection
-  onLayoutChange?: () => void
+  onLayoutChange?: (next: ViewMode | 'split') => void
 }) {
   const [singleView, setSingleView] = useState<ViewMode>('3d')
   const [firstView, setFirstView] = useState<ViewMode>('2d')
   const [split, setSplit] = useState(false)
-  const views = { '2d': plan, '3d': typeof scene === 'function' ? scene(split) : scene }
+  const [active, setActive] = useState<ViewMode>('3d')
+  const views = { '2d': plan, '3d': scene }
+  /* 每次布局更新只解析一次，隐藏视口不创建第二份菜单 */
+  const owner =
+    selectionActions && resolveActionView(selectionActions, active, split ? undefined : singleView)
+  /* view 只接收归属于自己的动作 */
+  function menuFor(view: ViewMode) {
+    if (!selectionActions || owner?.view !== view) return
+    return (
+      /* 菜单由对应画布定位，动作只在这一侧挂载 */
+      <NodeActionMenu
+        menu={{ ...selectionActions, actions: owner.actions }}
+        view={view}
+        openView={
+          /* next 为目标工作视口，分屏无需交换两侧位置 */
+          (next) => {
+            if (!split) selectView(view, next)
+          }
+        }
+      />
+    )
+  }
   const primaryView = split ? firstView : singleView
 
   /* 切换分屏，单视图保留上次选择的模式 */
   function toggleSplit() {
-    onLayoutChange?.()
+    onLayoutChange?.(split ? singleView : 'split')
+    if (!split) setActive(singleView)
     setSplit(
       /* open 是当前分屏状态 */
       (open) => !open,
@@ -166,7 +193,8 @@ export function EditorViewports({
   /* 将 mode 视口切到 next，分屏时交换两个视口的位置 */
   function selectView(mode: ViewMode, next: ViewMode) {
     if (mode === next) return
-    onLayoutChange?.()
+    onLayoutChange?.(split ? 'split' : next)
+    setActive(next)
     if (split) {
       setFirstView(firstView === mode ? next : mode)
     } else {
@@ -194,10 +222,6 @@ export function EditorViewports({
       </Button>
       {/* 两个视口共用一个活动楼层选择器 */}
       {floorSelection && <FloorPicker {...floorSelection} />}
-      {/* 分屏共用常驻的选中操作入口，避免目标投影出屏时失去操作 */}
-      {split && selectionActions?.scene && (
-        <div className="absolute bottom-8 left-2 z-20">{selectionActions.scene}</div>
-      )}
       {/* 状态提示位于日照面板上方，保证吸附模式和冲突原因可见 */}
       <p
         role="status"
@@ -210,6 +234,9 @@ export function EditorViewports({
         (mode) => (
           <section
             key={mode}
+            onPointerEnter={/* 鼠标进入时，通用菜单跟随当前视口 */ () => setActive(mode)}
+            onPointerDownCapture={/* 触控也更新操作归属 */ () => setActive(mode)}
+            onFocusCapture={/* 键盘进入视口时同步菜单归属 */ () => setActive(mode)}
             aria-label={`${mode.toUpperCase()} 视图`}
             hidden={!split && mode !== singleView}
             className={`relative min-h-0 min-w-0 overflow-hidden [container-type:size] ${
@@ -281,7 +308,7 @@ export function EditorViewports({
                 )}
               </div>
             )}
-            {views[mode]}
+            {views[mode](menuFor(mode))}
           </section>
         ),
       )}

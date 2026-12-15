@@ -5,6 +5,13 @@ export { EditorSidebar } from './panels/editor-sidebar'
 export { EditorViewports } from './panels/editor-viewports'
 export { type CloudCover, EnvironmentPanel } from './panels/environment-panel'
 export { NodeActionMenu } from './panels/node-action-menu'
+export {
+  type ActionView,
+  createNodeActionRegistry,
+  type NodeAction,
+  type NodeActionPlugin,
+  type NodeActionPolicy,
+} from './selection/node-actions'
 export { useNodeSelection } from './selection/use-node-selection'
 export { createDrawToolCursor, DrawToolCursor } from './tools/drawing/draw-tool-cursor'
 export type { DrawingCandidate } from './tools/drawing/use-node-drawing'

@@ -1,0 +1,234 @@
+/** Web 宿主安装通用移动与 Block 专属操作，按编辑器会话隔离注册表 */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+
+import type { SceneSnapshot } from '@gl/core'
+import {
+  type ActionView,
+  createNodeActionRegistry,
+  type FloorMoveTarget,
+  type NodeAction,
+  type NodeActionPlugin,
+  type NodeActionPolicy,
+  type useToolSession,
+} from '@gl/editor-web'
+import { type BlockNode, blockDefinition, getBlockRotation } from '@gl/nodes'
+import { MoveIcon } from '@gl/ui-web'
+import type { PlanPoint } from '@gl/viewer-web'
+import { useSyncExternalStore } from 'react'
+import type { createEditorOperations } from './editor-operations'
+import { planRenderers, sceneRenderers } from './scene-renderers'
+
+type SceneNode = SceneSnapshot['nodes'][string]
+type Tools = Pick<
+  ReturnType<typeof useToolSession>,
+  | 'startPlacement'
+  | 'startMeshEdit'
+  | 'finishMeshEdit'
+  | 'changeMeshMode'
+  | 'mesh'
+  | 'handleInput'
+  | 'capturedNode'
+  | 'selectionEnabled'
+>
+interface ActionContext {
+  node: SceneNode
+  moveTarget?: FloorMoveTarget
+  toolSession: Tools
+  operations: ReturnType<typeof createEditorOperations>
+}
+interface SelectionPolicy extends NodeActionPolicy {
+  menu?: (context: ActionContext) => {
+    label: string
+    focusAction?: string
+    focusOnMount?: boolean
+    attributes?: Record<`data-${string}`, string | null | undefined>
+  }
+  topology?: (node: SceneNode) => BlockNode['topology']
+  rotation?: (
+    context: ActionContext,
+    target: FloorMoveTarget,
+  ) => (release: () => void, start: PlanPoint, free: boolean) => void
+}
+
+export type EditorNodeActionPlugin = NodeActionPlugin<ActionContext, SelectionPolicy>
+
+const floorMove: EditorNodeActionPlugin = {
+  id: 'floor-move',
+  /* moveTarget 已由节点注册能力和当前楼层占用体解析 */
+  actions({ moveTarget, toolSession, operations }) {
+    if (!moveTarget) return []
+    return [
+      {
+        id: 'move',
+        label: '移动',
+        icon: (
+          /* 四向箭头标识整体移动 */
+          <MoveIcon aria-hidden="true" />
+        ),
+        /* 确认时复核最新快照 */
+        run: () =>
+          toolSession.startPlacement(
+            moveTarget.node,
+            /* candidate 只提交平移后的坐标 */
+            (candidate) => operations.commitNodeMove(moveTarget, candidate.position),
+          ),
+      },
+    ]
+  },
+}
+
+const blockActions: EditorNodeActionPlugin = {
+  id: 'block',
+  type: blockDefinition.type,
+  order: 10,
+  modes: ['object', 'mesh'],
+  policy: {
+    splitView: '3d',
+    /* toolSession 决定菜单标题、恢复焦点和组件状态 */
+    menu({ toolSession: { mesh } }) {
+      return {
+        label: mesh ? '网格操作' : '构件操作',
+        focusAction: mesh?.mode ?? 'edit-mesh',
+        focusOnMount: !!mesh,
+        attributes: {
+          'data-mesh-target': mesh?.nodeId,
+          'data-mesh-selected': mesh?.selected,
+          'data-mesh-hovered': mesh?.hover,
+        },
+      }
+    },
+    /* node 由节点类型匹配且已通过正式文档校验 */
+    topology: (node) => (node as BlockNode).topology,
+    /* moveTarget 是整件旋转的起始快照，toolSession 管理捕获与候选 */
+    rotation({ toolSession, operations }, moveTarget) {
+      /* release 释放捕获，start 是抓取方向，free 表示按下时已持有 Alt */
+      return function start(release: () => void, start: PlanPoint, free: boolean) {
+        const { position, rotation } = moveTarget.node
+        if (typeof rotation !== 'number') return
+        toolSession.startPlacement(
+          moveTarget.node,
+          /* candidate 仅提交经过占用校验的朝向 */
+          (candidate) => operations.commitBlockRotation(moveTarget, candidate.rotation as number),
+          {
+            cancelDrag: release,
+            rotation: {
+              start,
+              initial: rotation,
+              free,
+              /* point 从起始方向计算未吸附的转角 */
+              angleAt: (point) => getBlockRotation([position[0], position[2]], 0, start, point),
+            },
+          },
+        )
+      }
+    },
+  },
+  /* toolSession 只在用户选择编辑网格后切换到组件操作 */
+  actions({ toolSession }) {
+    const { mesh } = toolSession
+    if (!mesh)
+      return [
+        {
+          id: 'edit-mesh',
+          label: '编辑网格',
+          icon: (
+            /* 方格标识进入拓扑编辑 */
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              aria-hidden="true"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <path d="M3 12h18M12 3v18" />
+            </svg>
+          ),
+          run: toolSession.startMeshEdit,
+          openView: '3d',
+        },
+      ]
+    const modes: NodeAction[] = (['vertex', 'edge', 'face'] as const).map(
+      /* mode 对应共享会话中的组件种类 */
+      (mode) => {
+        const label = { vertex: '点', edge: '边', face: '面' }[mode]
+        return {
+          id: mode,
+          label,
+          icon: label,
+          pressed: mesh.mode === mode,
+          views: ['3d'],
+          /* 只切换选择种类，不预选组件 */
+          run: () => toolSession.changeMeshMode(mode),
+        }
+      },
+    )
+    return [
+      ...modes,
+      {
+        id: 'finish-mesh',
+        label: '完成网格编辑',
+        separator: true,
+        views: ['3d'],
+        icon: (
+          /* 对勾结束编辑并保留整件选择 */
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
+            <path d="m4 12 5 5L20 6" />
+          </svg>
+        ),
+        run: toolSession.finishMeshEdit,
+      },
+    ]
+  },
+}
+
+/* 每个编辑器独立组装内置贡献，新增类型或附加动作在此安装 */
+export function createEditorNodeActions() {
+  const registry = createNodeActionRegistry<ActionContext, SelectionPolicy>()
+  registry.register(floorMove)
+  registry.register(blockActions)
+  return registry
+}
+
+/* registry 为当前实例的插件注册表，node 是正式选中对象，context 提供可选移动能力和本会话命令，菜单不依赖构件能否移动 */
+export function useEditorNodeActions(
+  registry: ReturnType<typeof createEditorNodeActions>,
+  node: SceneNode | undefined,
+  context: Omit<ActionContext, 'node'>,
+) {
+  useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot)
+  const { moveTarget, toolSession } = context
+  const { mesh } = toolSession
+  if (!node) return {}
+  const input = { ...context, node }
+  const { policy, actions } = registry.resolve(input, mesh ? 'mesh' : 'object')
+  const views: ActionView[] = []
+  if (planRenderers.has(node.type)) views.push('2d')
+  if (sceneRenderers.has(node.type)) views.push('3d')
+  const topology = mesh?.nodeId === node.id ? policy?.topology?.(node) : undefined
+  const handles =
+    !mesh && moveTarget && policy?.rotation
+      ? {
+          ...toolSession.handleInput,
+          target: moveTarget,
+          captured: !!toolSession.capturedNode,
+          start: policy.rotation(input, moveTarget),
+        }
+      : undefined
+  const menu =
+    toolSession.selectionEnabled && actions.length
+      ? {
+          views,
+          actions,
+          splitView: policy?.splitView,
+          ...(policy?.menu?.(input) ?? { label: '构件操作' }),
+        }
+      : undefined
+  return { menu, handles, topology }
+}

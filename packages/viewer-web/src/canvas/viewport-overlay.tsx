@@ -1,4 +1,5 @@
-/* 最后修改时间：2026-11-17；Edit By 性感蟑螂-Sliye */
+/** 按相机投影挂载三维视口的可交互浮层和辅助标注 */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { useFrame, useThree } from '@react-three/fiber'
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react'
@@ -21,12 +22,14 @@ function stopViewportInput(event: Event) {
   event.stopPropagation()
 }
 
-/* project 将锚点写成视口标准坐标，interactive 允许 children 接收独立输入 */
+/* project 将锚点写成视口标准坐标，interactive 允许 children 接收独立输入，above 将完整命中框放在锚点上方 */
 export function ViewportOverlay({
   project,
+  above = false,
   interactive,
   children,
 }: {
+  above?: boolean
   project: (camera: Camera, target: Vector3) => boolean
   interactive: boolean
   children: ReactNode
@@ -60,9 +63,13 @@ export function ViewportOverlay({
       const root = createRoot(element)
       parent.appendChild(element)
       overlay.current = { element, root }
+      /* 独立 React 根的按钮可能晚于首帧挂载，尺寸变化后重新计算完整命中框 */
+      const observer = above ? new ResizeObserver(() => invalidate()) : undefined
+      observer?.observe(element)
 
       /* 先移除元素，等待 R3F 的当前提交结束后再卸载 DOM 根 */
       return () => {
+        observer?.disconnect()
         overlay.current = null
         element.remove()
         queueMicrotask(
@@ -71,7 +78,7 @@ export function ViewportOverlay({
         )
       }
     },
-    [canvas, interactive],
+    [canvas, interactive, above, invalidate],
   )
 
   useLayoutEffect(
@@ -94,11 +101,25 @@ export function ViewportOverlay({
         size.height > 0 &&
         project(camera, projected) &&
         Math.abs(projected.z) <= 1 &&
-        (!interactive || (Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1))
+        (above || !interactive || (Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1))
       element.style.display = visible ? '' : 'none'
       if (!visible) return
       const screenX = ((projected.x + 1) * size.width) / 2
       const screenY = ((1 - projected.y) * size.height) / 2
+      if (above) {
+        /* 一起移动容器和按钮，透明外框不能挡住构件拾取，越界时贴近视口内侧 */
+        const left = Math.max(
+          8,
+          Math.min(size.width - element.offsetWidth - 8, screenX - element.offsetWidth / 2),
+        )
+        const top = Math.max(
+          8,
+          Math.min(size.height - element.offsetHeight - 8, screenY - element.offsetHeight - 8),
+        )
+        /* 保留视口顶部的楼层与视图切换工具区 */
+        element.style.transform = `translate3d(${left}px, max(var(--view-tools, 0px), ${top}px), 0)`
+        return
+      }
       element.style.transform = `translate3d(${screenX}px, ${screenY}px, 0) translate(-50%, -50%)`
     },
   )
@@ -154,7 +175,7 @@ export function ObjectOverlay({
 
   return (
     /* 视口浮层接收对象投影并统一管理 DOM 挂载 */
-    <ViewportOverlay project={project} interactive={interactive}>
+    <ViewportOverlay project={project} interactive={interactive} above>
       {children}
     </ViewportOverlay>
   )
