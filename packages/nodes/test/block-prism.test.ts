@@ -20,6 +20,7 @@ import {
   buildingDefinition,
   createDefaultScene,
   levelDefinition,
+  resolveBlockSelection,
   siteDefinition,
 } from '../src/index.js'
 
@@ -56,6 +57,85 @@ function prism(points: [number, number][], caps: number[][], outline: number[][]
   }
   return topology
 }
+
+/* 稳定 ID 决定选择，侧面可剪切，端面只能整体改高 */
+test('组件锚点与可移动方向不依赖顶点表顺序', () => {
+  const node = { id: 'box_a', topology: createBoxTopology([2, 2, 2]) }
+  /* mode 和 selected 来自当前网格会话 */
+  function resolve(mode: 'vertex' | 'edge' | 'face', selected: string | null) {
+    return resolveBlockSelection(node, { nodeId: node.id, mode, selected })
+  }
+  for (let i = 0; i < 2; i++) {
+    expect(resolve('vertex', 't2')).toMatchObject({
+      anchor: [1, 2, 1],
+      axes: { x: false, y: false, z: false },
+    })
+    expect(resolve('edge', 'vertical-2')).toMatchObject({
+      anchor: [1, 1, 1],
+      vertexIds: ['b2', 't2'],
+      axes: { x: true, y: false, z: true },
+    })
+    expect(resolve('face', 'side-1')).toMatchObject({
+      anchor: [1, 1, 0],
+      axes: { x: true, y: false, z: true },
+    })
+    expect(resolve('face', 'top')?.axes).toEqual({ x: false, y: true, z: false })
+    node.topology.vertices.reverse()
+  }
+  expect(resolve('face', null)).toBeUndefined()
+  expect(resolve('edge', 'side-1')).toBeUndefined()
+  expect(resolve('vertex', 'deleted')).toBeUndefined()
+  expect(
+    resolveBlockSelection(node, { nodeId: 'other', mode: 'face', selected: 'top' }),
+  ).toBeUndefined()
+})
+
+/* 极小高度不能在求平均时逐项下溢，极大坐标的共面三角形也必须保留原坐标 */
+test('锚点保留端面和侧面上的极端常量坐标', () => {
+  const topology = createBoxTopology([2, Number.MIN_VALUE, 2])
+  const node = { id: 'box_a', topology }
+  /* selected 是待求锚点的面 ID */
+  function anchor(selected: string) {
+    expect(validateBlockPrism(node.topology).success).toBe(true)
+    return resolveBlockSelection(node, { nodeId: node.id, mode: 'face', selected })?.anchor
+  }
+  expect(anchor('top')?.[1]).toBe(Number.MIN_VALUE)
+  node.topology = createBoxTopology([2, 2, 2])
+  for (const vertex of node.topology.vertices) {
+    if (vertex.position[0] > 0) vertex.position[0] = Number.MAX_VALUE
+  }
+  node.topology.faces[1]!.vertexIds = ['b1', 't1', 't2']
+  node.topology.faces.push({ id: 'split', vertexIds: ['t2', 'b2', 'b1'] })
+  node.topology.edges.push({ id: 'diagonal', vertexIds: ['b1', 't2'] })
+  expect(anchor('side-1')?.[0]).toBe(Number.MAX_VALUE)
+})
+
+/* 四个三角分片共用顶面中心点，移动时必须保持等高 */
+test('顶面内部点可沿 XZ 平移', () => {
+  const topology = prism(
+    [
+      [0, 0],
+      [2, 0],
+      [2, 2],
+      [0, 2],
+      [1, 1],
+    ],
+    [
+      [0, 1, 4],
+      [1, 2, 4],
+      [2, 3, 4],
+      [3, 0, 4],
+    ],
+    [[0, 1, 2, 3]],
+  )
+  expect(validateBlockPrism(topology).success).toBe(true)
+  expect(
+    resolveBlockSelection(
+      { id: 'box_a', topology },
+      { nodeId: 'box_a', mode: 'vertex', selected: 't4' },
+    )?.axes,
+  ).toEqual({ x: true, y: false, z: true })
+})
 
 /* topology 必须先通过连接和朝向校验，reason 区分实体阶段的具体拒绝原因 */
 function expectPrismIssue(topology: BlockTopology, reason: string, path: (string | number)[]) {

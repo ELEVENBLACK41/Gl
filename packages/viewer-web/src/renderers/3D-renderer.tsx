@@ -8,6 +8,7 @@ import type { BufferGeometry, Group, Vector3 } from 'three'
 import { ObjectOverlay } from '../canvas/viewport-overlay'
 
 import { MeshComponents } from './mesh-components'
+import { gizmoReach } from './mesh-gizmo'
 import type { MeshSelection } from './mesh-picking'
 import { SceneOutlines } from './scene-outlines'
 
@@ -146,7 +147,7 @@ export function SceneRenderer({
               />
               {overlay && (
                 /* 将宿主提供的操作内容锚定到选中对象上方 */
-                <ObjectOverlay objectRef={selectedRoot} interactive>
+                <ObjectOverlay objectRef={selectedRoot} interactive clearance={mesh ? gizmoReach : 0}>
                   {overlay}
                 </ObjectOverlay>
               )}

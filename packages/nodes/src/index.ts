@@ -9,6 +9,7 @@ export {
   createBlockNode,
   getBlockRotation,
   migrateBoxNodes,
+  resolveBlockSelection,
 } from './block/index.js'
 export { buildingDefinition } from './building/definition.js'
 export { type BuildingNode, BuildingNodeSchema } from './building/schema.js'

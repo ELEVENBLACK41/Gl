@@ -15,6 +15,10 @@ import { measureScreenSegment } from '../canvas/screen-segment'
 
 type Point = readonly [number, number, number]
 export interface MeshSelection {
+  gizmo?: {
+    anchor: Point
+    colors: { x: string; y: string; z: string; hover: string; active: string }
+  }
   mode: 'vertex' | 'edge' | 'face'
   topology: {
     vertices: readonly { id: string; position: Point }[]

@@ -5,6 +5,7 @@ import { Line } from '@react-three/drei/core/Line'
 import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import { useMemo, useRef } from 'react'
 import { type Group, type Intersection, Matrix4, type Raycaster } from 'three'
+import { MeshGizmo } from './mesh-gizmo'
 import { buildMeshMarkers, type MeshProps, pickComponent } from './mesh-picking'
 
 /* 辅助图形只参与深度绘制，拾取统一交给局部根 */
@@ -174,6 +175,8 @@ export function MeshComponents(props: MeshProps) {
       )}
       {hovered && hovered !== selected && highlight(hovered, colors.hover)}
       {selected && highlight(selected, colors.selected)}
+      {/* 活动层已选组件的局部移动手柄 */}
+      {selected && selection.gizmo && <MeshGizmo key={`${mode}:${selected}`} gizmo={selection.gizmo} origin={origin} />}
     </group>
   )
 }

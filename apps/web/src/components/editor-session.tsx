@@ -203,7 +203,7 @@ function EditableSite({
         )
       : undefined
   const moveTarget = getFloorMoveTarget(selectedNode, registry)
-  const { menu, handles, topology } = useEditorNodeActions(nodeActions, selectedNode, {
+  const { menu, handles, topology, component } = useEditorNodeActions(nodeActions, selectedNode, {
     moveTarget,
     toolSession,
     operations,
@@ -262,10 +262,13 @@ function EditableSite({
     setLayoutRevision((revision) => revision + 1)
   }
 
+  const movable = component && (component.axes.x || component.axes.y || component.axes.z)
   const levelSelection = {
     mesh:
       mesh && topology && palette
         ? {
+            /* 所有有效组件都显示完整手柄，实体约束只决定操作许可与提示 */
+            gizmo: component ? { anchor: component.anchor, colors: palette.gizmo } : undefined,
             mode: mesh.mode,
             topology,
             selected: mesh.selected,
@@ -303,7 +306,9 @@ function EditableSite({
       {/* 编辑器主视口，负责排布二维和三维内容 */}
       <EditorViewports
         isEditing={dragging}
-        feedback={toolSession.feedback}
+        feedback={component && !movable
+          ? `${toolSession.feedback} · 单独移动会破坏端面等高或侧面竖直`
+          : toolSession.feedback}
         snapping={placement.snapping}
         selectionActions={menu}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}

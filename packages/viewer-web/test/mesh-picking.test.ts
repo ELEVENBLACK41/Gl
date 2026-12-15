@@ -14,7 +14,39 @@ import {
   Vector3,
 } from 'three'
 import { expect, test } from 'vitest'
+import { gizmoLength, updateGizmoTransform } from '../src/renderers/mesh-gizmo'
 import { buildMeshMarkers, type MeshProps, pickComponent } from '../src/renderers/mesh-picking'
+
+/* 楼层与节点只叠加一次，手柄与构件共享世界尺度 */
+test('顶面手柄继承标高和旋转，近远及分屏缩放保持手柄与构件比例', () => {
+  const level = new Group()
+  level.position.y = 4
+  const node = new Group()
+  node.position.y = 0.5
+  node.rotation.y = Math.PI / 2
+  level.add(node)
+  const pivot = new Group()
+  pivot.position.y = 2
+  node.add(pivot)
+  const gizmo = new Group()
+  const camera = new PerspectiveCamera()
+  for (const [distance, height, zoom] of [
+    [10, 720, 1],
+    [100, 450, 2],
+  ] as const) {
+    camera.position.set(0, 6.5, distance)
+    camera.zoom = zoom
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+    updateGizmoTransform(pivot, gizmo)
+    expect(gizmo.visible).toBe(true)
+    expect(gizmo.position.toArray()).toEqual([0, 6.5, 0])
+    expect(new Vector3(1, 0, 0).applyQuaternion(gizmo.quaternion).z).toBeCloseTo(-1)
+    const tip = gizmo.localToWorld(new Vector3(0, gizmoLength, 0)).project(camera)
+    const meter = new Vector3(0, 7.5, 0).project(camera)
+    expect((tip.y * height) / 2).toBeCloseTo((meter.y * height * 0.7) / 2)
+  }
+})
 
 /* a 和 b 指定一条真实边，scene 可附加前景或背景 */
 function pick(a: [number, number, number], b: [number, number, number], scene = new Scene()) {

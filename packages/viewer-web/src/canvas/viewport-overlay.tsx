@@ -22,14 +22,16 @@ function stopViewportInput(event: Event) {
   event.stopPropagation()
 }
 
-/* project 将锚点写成视口标准坐标，interactive 允许 children 接收独立输入，above 将完整命中框放在锚点上方 */
+/* project 将锚点写成视口标准坐标，interactive 允许 children 接收独立输入，above 将完整命中框放在锚点上方，clearance 预留辅助图形的世界高度 */
 export function ViewportOverlay({
   project,
   above = false,
+  clearance = 0,
   interactive,
   children,
 }: {
   above?: boolean
+  clearance?: number
   project: (camera: Camera, target: Vector3) => boolean
   interactive: boolean
   children: ReactNode
@@ -55,6 +57,7 @@ export function ViewportOverlay({
       if (!parent) return
       const element = document.createElement('div')
       element.style.cssText = 'position:absolute;top:0;left:0;display:none'
+      if (above) element.style.top = 'var(--view-tools, 0px)'
       element.style.pointerEvents = interactive ? 'auto' : 'none'
       element.style.zIndex = interactive ? '2' : '1'
       if (interactive) {
@@ -108,16 +111,27 @@ export function ViewportOverlay({
       const screenY = ((1 - projected.y) * size.height) / 2
       if (above) {
         /* 一起移动容器和按钮，透明外框不能挡住构件拾取，越界时贴近视口内侧 */
+        const minTop = element.offsetTop
+        /* 由锚点的标准深度还原透视缩放，菜单留白跟随构件一起缩放 */
+        const inverse = camera.projectionMatrixInverse.elements
+        const inverseW = inverse[11] * projected.z + inverse[15]
+        const gap = clearance * inverseW * camera.projectionMatrix.elements[5] * size.height / 2
+        const desiredTop = screenY - element.offsetHeight - gap - 8
+        /* 顶栏挤占手柄空间时，让菜单移到较宽一侧，保留轴尖与平面柄 */
+        const side = screenX < size.width / 2 ? 1 : -1
+        const shift = clearance && desiredTop < minTop
+          ? side * (gap + element.offsetWidth / 2 + 8)
+          : 0
         const left = Math.max(
           8,
-          Math.min(size.width - element.offsetWidth - 8, screenX - element.offsetWidth / 2),
+          Math.min(size.width - element.offsetWidth - 8, screenX + shift - element.offsetWidth / 2),
         )
         const top = Math.max(
           8,
-          Math.min(size.height - element.offsetHeight - 8, screenY - element.offsetHeight - 8),
+          Math.min(size.height - element.offsetHeight - 8, desiredTop),
         )
         /* 保留视口顶部的楼层与视图切换工具区 */
-        element.style.transform = `translate3d(${left}px, max(var(--view-tools, 0px), ${top}px), 0)`
+        element.style.transform = `translate3d(${left}px, ${Math.max(0, top - minTop)}px, 0)`
         return
       }
       element.style.transform = `translate3d(${screenX}px, ${screenY}px, 0) translate(-50%, -50%)`
@@ -127,12 +141,14 @@ export function ViewportOverlay({
   return null
 }
 
-/* 将 children 锚定到 objectRef 的屏幕包围范围上沿，interactive 控制输入接收 */
+/* 将 children 锚定到 objectRef 的屏幕包围范围上沿，interactive 控制输入接收，clearance 为上方留白（米） */
 export function ObjectOverlay({
   objectRef,
+  clearance,
   interactive,
   children,
 }: {
+  clearance?: number
   objectRef: RefObject<Object3D | null>
   interactive: boolean
   children: ReactNode
@@ -175,7 +191,7 @@ export function ObjectOverlay({
 
   return (
     /* 视口浮层接收对象投影并统一管理 DOM 挂载 */
-    <ViewportOverlay project={project} interactive={interactive} above>
+    <ViewportOverlay project={project} interactive={interactive} above clearance={clearance}>
       {children}
     </ViewportOverlay>
   )

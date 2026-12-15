@@ -1,11 +1,12 @@
 /** 读取主题对应的场地、构件与辅助显示颜色 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
 import { useEffect, useState } from 'react'
 
 interface SitePalette {
+  gizmo: { x: string; y: string; z: string; hover: string; active: string }
   gridColor: string
   groundColor: string
   wallFaceColor: string
@@ -35,6 +36,13 @@ export function useSitePalette() {
       function updatePalette() {
         const styles = getComputedStyle(root)
         setPalette({
+          gizmo: {
+            x: styles.getPropertyValue('--editor-gizmo-x').trim(),
+            y: styles.getPropertyValue('--editor-gizmo-y').trim(),
+            z: styles.getPropertyValue('--editor-gizmo-z').trim(),
+            hover: styles.getPropertyValue('--editor-gizmo-hover').trim(),
+            active: styles.getPropertyValue('--editor-gizmo-active').trim(),
+          },
           gridColor: styles.getPropertyValue('--editor-placement-grid').trim(),
           groundColor: styles.getPropertyValue('--editor-ground').trim(),
           wallFaceColor: styles.getPropertyValue('--editor-wall-face').trim(),

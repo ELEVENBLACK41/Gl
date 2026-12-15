@@ -11,7 +11,7 @@ import {
   type NodeActionPolicy,
   type useToolSession,
 } from '@gl/editor-web'
-import { type BlockNode, blockDefinition, getBlockRotation } from '@gl/nodes'
+import { type BlockNode, blockDefinition, getBlockRotation, resolveBlockSelection } from '@gl/nodes'
 import {
   CheckIcon,
   Grid2X2Icon,
@@ -50,6 +50,10 @@ interface SelectionPolicy extends NodeActionPolicy {
     focusOnMount?: boolean
     attributes?: Record<`data-${string}`, string | null | undefined>
   }
+  resolveSelection?: (
+    node: SceneNode,
+    mesh: NonNullable<Tools['mesh']>,
+  ) => ReturnType<typeof resolveBlockSelection>
   topology?: (node: SceneNode) => BlockNode['topology']
   rotation?: (
     context: ActionContext,
@@ -106,6 +110,8 @@ const blockActions: EditorNodeActionPlugin = {
       }
     },
     /* node 由节点类型匹配且已通过正式文档校验 */
+    /* mesh 只提供组件身份，方向由正式节点的实体规则决定 */
+    resolveSelection: (node, mesh) => resolveBlockSelection(node as BlockNode, mesh),
     topology: (node) => (node as BlockNode).topology,
     /* moveTarget 是整件旋转的起始快照，toolSession 管理捕获与候选 */
     rotation({ toolSession, operations }, moveTarget) {
@@ -231,5 +237,6 @@ export function useEditorNodeActions(
           ...(policy?.menu?.(input) ?? { label: '构件操作' }),
         }
       : undefined
-  return { menu, handles, topology }
+  const component = topology && mesh ? policy?.resolveSelection?.(node, mesh) : undefined
+  return { menu, handles, topology, component }
 }

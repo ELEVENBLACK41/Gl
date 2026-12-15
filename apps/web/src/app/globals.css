@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 /** 定义编辑器主题与面板样式变量 */
 
 @import "@gl/ui-web/styles.css";
@@ -54,6 +54,11 @@
   /* 地面区域的颜色 */
   --editor-site-fill: #c1c3c5;
   --editor-site-edge: #587064;
+  --editor-gizmo-x: #ff2060;
+  --editor-gizmo-y: #20df80;
+  --editor-gizmo-z: #2080ff;
+  --editor-gizmo-hover: #ffff40;
+  --editor-gizmo-active: #ffae19;
   --editor-site-selection: #03ce9f;
   --editor-site-invalid: #ad423e;
   /* 选中轮廓被遮挡时使用独立色相 */

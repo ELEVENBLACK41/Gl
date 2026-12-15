@@ -1,0 +1,118 @@
+<!-- 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye -->
+
+# S2-8 三轴 Gizmo 与组件移动实施计划
+
+**状态　S2-8a、b 已完成，下一步 S2-8c**　承接[构件选择与编辑手柄主计划](./构件选择与编辑手柄实施计划（进行中）.md#s2-从-box-到可编辑-block)的 S2-7。八步依次验收，全部通过后回到主计划 S2-9。S2-9 至 S2-11 和 M3 的优先级不变
+
+**用户验收主线**　选中 Block → 编辑网格 → 在 3D 选中右侧面 → 沿局部 +X 拖动 1 m → 两侧看到宽度从 2 m 变为 3 m → 松手提交一次 → 再拖顶面改高，按 Esc 恢复。整个过程保持节点原点、对侧位置、拓扑连接和组件 ID 稳定
+
+| 交付节点 | 步骤 | 到此可以验证 |
+| --- | --- | --- |
+| 手柄可用 | a～c | 正确定位、显示、悬停和捕获，尚不改形状 |
+| 移动可计算 | d～f | 轴向和平面位移可复算，点、边、面命令能独立给出候选或诊断 |
+| 编辑可提交 | g～h | 双视口预览、空间复核、取消和正式提交形成完整流程 |
+
+每步开始前按[文件架构约定](../文件架构约定.md)核对目标目录、公开入口和实际 diff。下文列的是职责落点和复用依据，具体改动文件在该步开工时确定。每步结束后记录用例、结果、遗留项和 GPT-6.2 Sol High 独立只读 CR 结论。未通过的步骤保持未勾选
+
+## 已有边界与设计选择
+
+- **入口与状态**　复用[节点操作插件](../../apps/web/src/lib/node-actions.tsx)和[网格会话](../../packages/editor-web/src/tools/use-tool-session.ts)。本期建议网格模式默认激活移动工具，组件空选时没有手柄。现有点、边、面是选择方式，移动是作用于选择的操作。组件移动不调用整件移动命令
+- **视口**　Gizmo 只在 3D 显示和拾取。单 2D 从「编辑网格」切入 3D，分屏只有一处 3D 操作栏。2D 可取景并显示候选投影，不新增组件拾取。高度单独变化时平面轮廓可以不变，距离提示仍要更新
+- **坐标**　建议首版采用 Block 局部轴，Y 向上，米制。世界取点经过楼层和构件的逆变换回到局部空间。显示网格为精度所做的居中补偿只应用一次。手柄锚点、派生几何中心和节点放置原点各有用途，不能互相覆盖
+- **数据**　拖动会话保留源节点、所在楼层、组件种类与 ID、约束、起始取点和当前候选。位移始终相对按下时计算。正式修改只更新 `topology.vertices` 中受影响的坐标，保留扩展字段。手柄、相机、射线、悬停和草稿不入文档
+- **几何**　按[主计划的形状扩展条件](./构件选择与编辑手柄实施计划（进行中）.md#s2-从-box-到可编辑-block)先验证当前支持的实体。每种新增形状须同时具备实体校验、三角化、投影和真实占用规则。不能通过静默拆面、连带移动未选顶点或只检查包围盒让无效候选通过
+
+### 参考源码与取舍
+
+以 [ADR 0003](../decisions/0003-campus-editor-architecture.md) 固定的 Pascal 提交 [16b7d23](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/DECISIONS.md#architecture-invariants) 为准
+
+| 参考 | GL 采用的边界 |
+| --- | --- |
+| E-001、E-002，[Block 选择扩展](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/definition.ts#L137-L155) | 宿主按节点类型安装操作，nodes 负责组件含义，viewer-web 负责相机与拾取，core 不依赖具体构件 |
+| E-005～007，[手柄组装](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/selection.tsx#L3649-L3694)与[拖动计算](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/selection.tsx#L2287-L2368) | 借鉴局部锚点、轴参数差和约束平面求交。GL 在 editor-web 维护一份草稿，3D 输入、两侧消费，正式 Store 只接收确认结果 |
+| [组件平移命令](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/commands.ts#L953-L984) | 按 ID 展开并去重共享顶点，返回新拓扑与选择。GL 复用自己的实体校验和楼层碰撞规则 |
+| 仓库已安装的 Three.js `examples/jsm/controls/TransformControls.js` 中的 `pointerDown`、`pointerMove` | 参考起点快照和轴锁定。它默认写入目标 Object3D 的变换，GL 需要局部顶点命令和正式提交复核，故建议复用现有指针链路，自行实现移动手柄，无新增依赖计划 |
+
+## 八步实施与验收
+
+### S2-8a　选择解析与锚点
+
+- [x] **交付**　从当前节点 ID、组件种类和组件 ID 解析唯一顶点集合及局部锚点。点取自身，边取中点，面取面环去重顶点的算术平均。凹面平均点可能落在轮廓外，保留确定性，不把它当作面内命中依据
+- **落点**　[Block 拓扑](../../packages/nodes/src/block/topology.ts)提供数据。选择解析由 nodes 的 Block 领域提供纯函数，供手柄和后续变换命令共用。[宿主插件](../../apps/web/src/lib/node-actions.tsx)按能力接入，[工具会话](../../packages/editor-web/src/tools/use-tool-session.ts)继续持有选择
+- **验收**　2 m 立方体的 `t2`、`vertical-2`、`side-1` 锚点依次为 `[1,2,1]`、`[1,1,1]`、`[1,1,0]`。重排顶点表后结果不变。空选、ID 已删除、种类不匹配或目标已切换时无锚点。同时给出可执行方向的判定依据。当前实体规则下，整块顶面可沿 Y 改高，默认长方体单角点没有合法的非零单点平移，保留选中反馈并解释限制；分片顶面内部点可沿 XZ 移动。仅在拖动后才能判断的越界或碰撞交给 f、g。此次不绘制手柄、不写 Store
+
+### S2-8b　三轴与平面手柄显示
+
+- [x] **交付**　点、边、面有效选择均显示三根箭头、三个平面柄、三个缩放点和三段旋转弧，悬停单独变黄。完整外观与执行许可分开，后续变换按实体约束开放。手柄跟随局部锚点和方向，世界尺寸固定，随构件一起投影缩放。轴色、悬停色和激活色从根主题读取
+- **落点**　[3D 编辑层](../../packages/editor-web/src/viewports/3D-editor.tsx)负责是否挂载，viewer-web 处理世界变换和投影，参考[组件标记](../../packages/viewer-web/src/renderers/mesh-components.tsx)与[楼层变换](../../packages/viewer-web/src/canvas/plan-reference.ts)。可见几何和悬停范围分离，本步只显示和悬停，不提交变换
+- **验收**　普通选中、网格空选、退出编辑和切层时均不显示。切换组件后锚点立即变化。楼层标高 4 m、节点局部 Y 为 0.5 m 时，2 m 高顶面的世界高度为 6.5 m（楼栋基准 Y 为 0）。节点旋转 90° 后局部 +X 指向楼层 −Z。近远取景和分屏切换后尺寸可读
+
+### S2-8c　拾取、输入互斥与取消
+
+- [ ] **交付**　逐个验证六种约束的独立命中区、悬停和激活反馈。按下时记录唯一指针与源选择，暂停相机和组件拾取。禁用方向不参与拾取，无有效命中时交还原有输入
+- **落点**　复用[三维事件分发](../../packages/viewer-web/src/canvas/scene-pointer-events.ts)、[组件拾取](../../packages/viewer-web/src/renderers/mesh-picking.ts)和[指针捕获](../../packages/viewer-web/src/interaction/use-plan-pointer-drag.ts)已有的生命周期。现有平面拖动只返回二维坐标，按需提取通用捕获逻辑，三维求交保留独立输入。网格会话按「取消拖动 → 清组件 → 退出编辑」统一分派 Esc，避免直接叠加两个 window 监听器，让一次按键同时清选和取消
+- **验收**　悬停不改变选择。重叠处手柄优先，按住拖动不转相机、不穿选背后组件，松手不触发额外短点击。Esc、失焦、取消、捕获丢失、卸载均释放一次。已选组件拖动时第一次 Esc 只取消拖动并保留组件。切换组件种类、清选、换目标、切层或切回单 2D 时通过同一取消入口释放捕获。无手柄时原拾取和相机行为正常，全程零发布
+
+### S2-8d　单轴位移求解
+
+- [ ] **交付**　按下时固定世界锚点与轴方向，求指针射线沿该轴的最近参数。当前参数减起始参数，转换为 Block 局部位移，只保留活动轴。提供有符号距离反馈
+- **落点**　相机射线和退化判断归 viewer-web，工具会话保存初始参数与约束。沿用[屏幕线段计算](../../packages/viewer-web/src/canvas/screen-segment.ts)的投影约定，区分像素距离与米制位移
+- **验收**　三轴正反向、偏心抓取、旋转节点和非零楼层均通过。一次拖 1 m 与多帧拖至同一终点的结果一致，原地按下为零。视线近乎平行于轴时禁用不稳定输入，不能跳变或输出非有限值。无效释放不提交上一次有效结果
+
+### S2-8e　平面位移与距离反馈
+
+- [ ] **交付**　以锚点和锁定轴构造约束平面。当前交点减初始交点，换回局部空间后把法向分量置零。与单轴共用位移、单位和距离显示
+- **落点**　viewer-web 处理射线和平面交点，editor-web 持有原始与最终位移。建议先验自由移动，再复用[吸附档位](../../packages/editor-web/src/tools/snapping/snapping-shortcuts.ts)验证按位移吸附。仅活动分量参与取整，Alt 临时释放步进，不能关闭碰撞。组件步长属于本专项建议，实施时与整件网格偏好核对
+- **验收**　输入 `[1,2,3]` 的局部原始位移，XY、XZ、YZ 分别得到 `[1,2,0]`、`[1,0,3]`、`[0,2,3]`。平行射线、相机背后交点和无交点均不可确认。启用步进时复验负位移、离网起点、拖回原点及静止切换 Alt
+
+### S2-8f　点边面平移命令与实体校验
+
+- [ ] **交付**　用 a 的顶点集合与 d/e 的最终局部位移，从源拓扑生成独立候选。共享顶点只更新一次，面环顺序、组件 ID、未选顶点和节点放置变换不变。失败返回组件路径及原因
+- **落点**　命令归 [nodes/block](../../packages/nodes/src/block/)，复用 [validateBlockPrism](../../packages/nodes/src/block/validate-block-prism.ts) 及其连接与朝向检查。正式解析走 [BlockNodeSchema](../../packages/nodes/src/block/schema.ts)。不在 Schema 里遍历文档，也不把手柄规则塞进渲染器
+- **验收**　下表的点、边、面均有成功与拒绝样例。先验证命令无输入突变和无累计误差，再验证 [三角化及面映射](../../packages/nodes/src/block/geometry.ts)、[平面与占用](../../packages/nodes/src/block/plan.tsx) 一致。某个合法目标若需要新实体表达，须在本步列出缺口、补齐对应规则并单独复验，不能把全部点移动拒绝后标成完成
+
+### S2-8g　共享预览与空间复核
+
+- [ ] **交付**　从同一候选同步更新 3D 实体、锚点、位移提示和 2D 投影。无效拓扑不送入实体渲染，保留可显示的原件并标出失败原因；几何有效但碰撞时可显示冲突候选，禁止确认
+- **落点**　参考[摆放草稿](../../packages/editor-web/src/tools/placement/use-node-placement.ts)的订阅方式与[二维](../../packages/editor-web/src/tools/placement/2D-placement-preview.tsx)、[三维预览](../../packages/editor-web/src/tools/placement/3D-placement-preview.tsx)的显示分工。组件变形需要从候选拓扑重建几何，不能只对初始网格平移。由[宿主](../../apps/web/src/components/editor-session.tsx)和[3D 编辑层](../../packages/editor-web/src/viewports/3D-editor.tsx)复用 `hiddenNodeId` 隐藏已由候选接管的正式原件。复用 [checkFloorPlacement](../../packages/core/src/placement/check-floor-placement.ts) 排除原件，并检查最新邻居与正式墙角
+- **验收**　原宽 2 m 侧面外移 1 m，两侧宽度同步变成 3 m。改高时只变高度和占用。贴墙允许，超过接触容差的穿入拒绝；异层或竖向分离不误拦。拖动任意帧，正式快照引用及发布计数均不变。有效实体候选在两侧各显示一份，无双影或重合面闪烁。拓扑无效时恢复原件，取消后两侧恢复，反复拖动不堆积临时几何
+
+### S2-8h　正式提交与联合验收
+
+- [ ] **交付**　用松手位置重新求解最终参数，先核对当前手势、移动工具、选择种类和组件 ID，再从最新快照核对节点、源拓扑、放置变换、活动楼层和邻居。按相同命令与占用规则复算，通过后一次提交。保持有效组件选择，未提交草稿可完整取消
+- **落点**　[宿主命令](../../apps/web/src/lib/editor-operations.ts)负责复核，[场景 Store](../../packages/core/src/store/scene-store.ts)负责经 [validateSceneDocument](../../packages/core/src/validation/scene-document.ts) 校验并发布。组件命令不可绕过宿主直写 Store。记录一次确认边界，历史本身留给 M3
+- **验收**　有效确认发布一次，等值、取消、校验失败、源数据过期均零次。按下后仅改拓扑 ID 且保持包围盒不变也要拒绝。邻居改变时复核最新碰撞。拖动中用键盘切换点边面模式或清选，再松开原指针必须零发布。Esc 取消拖动并保留选择，再按清选择，再按退出；对勾取消未提交草稿并退出。复验单 3D、分屏、单 2D 切入、换层、目标删除和 JSON 往返，重载后可按原 ID 再次选中
+
+## 数值回归与形状边界
+
+基准为 `createBoxTopology([2,2,2])`，节点未旋转，局部底面中心为零。下列六项于 2026-12-15 使用当前构建产物在内存中修改样例副本并调用 `validateBlockPrism`。结果只说明现有实体校验的行为，命令、交互和发布仍待实现
+
+| 选择与位移（米） | 现有实体校验实测 | f～h 还要验证 |
+| --- | --- | --- |
+| 正 X 面 `side-1` 沿 X 移 +1 | 通过 | X 范围从 [−1,1] 到 [−1,2]，宽 3，派生中心 X 为 0.5，节点原点不变 |
+| 顶面 `top` 沿 Y 移 +0.5 | 通过 | 高 2.5，底面和 XZ 轮廓不变 |
+| 竖边 `vertical-2` 沿 XZ 移 [0.25,0.25] | 通过 | 仅 `b2`、`t2` 同步移动，斜边投影和占用一致 |
+| 将顶面分为四个同向三角面，共用中心点 [0,2,0]，中心点沿 XZ 移 [0.25,0.25] | 通过 | 只移动中心点，保持外轮廓，所有分片仍可拾取 |
+| 只将角点 `t2` 沿 X 移 +0.25 | 拒绝，面环顶点不共面 | 标记受影响面，禁止提交，不自动移动底点或拆面 |
+| 正 X 面沿 X 移 −2.1 | 拒绝，闭合网格整体朝内 | 复测恰好 −2 的零宽退化、越界与取消 |
+
+另补一项边拒绝用例，竖边 `vertical-2` 平移到相邻竖边，使两点重合。对 f 的点成功用例须用明确构造的拓扑装入编辑器验证，不能只用默认长方体演示。若希望普通长方体角点离面后仍能提交，必须先明确非共面面环的拆分、稳定 ID 与碰撞语义；现有规则下保持明确拒绝，并单列后续决策
+
+## 验收记录与交接
+
+### 2026-12-15　S2-8a、b
+
+- **选择**　沿用 Pascal E-001、E-002 的能力边界，宿主插件调用 [Block 选择解析](../../packages/nodes/src/block/selection.ts)。2 m 盒的 t2、vertical-2、side-1 锚点分别为 [1,2,1]、[1,1,1]、[1,1,0]。按端面等高与侧面竖直判定方向，单角点保留选中提示，分片顶面内部点允许 XZ。GPT-6.2 Sol High 独立只读 CR 发现极端坐标均值上溢与下溢，先复现再改为按轴归一，22 项实体回归通过并完成复核
+- **初版显示（已由下文调整）**　沿用 E-005～007 的会话边界，复用 3D 编辑层现有活动层过滤。[移动手柄](../../packages/viewer-web/src/renderers/mesh-gizmo.tsx)只读局部锚点和主题，未接入拾取。GPT-6.2 Sol High 独立只读 CR 发现手柄会改变菜单包围盒，改用独立场景组。浏览器截图发现透视深度符号错误，先用回归复现再修正。楼层 4 m、节点 0.5 m、顶面 2 m 得到 6.5 m，旋转 90° 后 +X 指向 −Z，近远两组投影均为 115 CSS px。Chrome 实测顶面显示 Y，侧面显示 X、Z 与 XZ。菜单为手柄预留高度，顶栏空间不足时横移。独立复核 720 px 高视口、距焦点 7.5 m 的遮挡用例，菜单与箭头水平间隔约 116 px
+- **按截图调整**　参考 Pascal [toolbar-state.ts](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/toolbar-state.ts) 的固定世界尺寸和 [selection.tsx](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/selection.tsx) 的独立热区。箭头长 0.7 m，缩放点距锚点 0.84 m，弧半径 0.455 m。原 115 px 回归改为验证近远投影与 1 m 参照线的比例。Chrome 核对顶面、边中点、顶点跟随与近远缩放。独立 CR 发现共面悬停被截断，提高手柄事件优先级并保持移动事件传播，复测平面、点、弧与箭头单独变黄，底层组件仍可选
+- **验证与遗留**　160 项 Vitest、编辑器类型检查、Web 生产构建通过。Chrome 网格拾取通过。网格会话用例在快速悬停时等待 Face 提示超时，另用临时探针在各提示间移出并等待 400 ms，提示可见时单次 Esc 未退出空选网格。该现象发生在手柄挂载前，本轮未修改提示与键盘事件，S2-8c 需复核取消优先级
+
+每步保留对应的算法和数据回归。改动前先复现已知错误，改动后复测。可复用[几何回归](../../packages/nodes/test/block-geometry.test.ts)、[实体回归](../../packages/nodes/test/block-prism.test.ts)、[拾取回归](../../packages/viewer-web/test/mesh-picking.test.ts)、[宿主回归](../../apps/web/test/editor.test.ts)和[浏览器用例](../../apps/web/e2e/editor.spec.ts)。一次性探针验完删除
+
+| 检查 | 执行时机与证据 |
+| --- | --- |
+| 单步 | 受影响包类型检查、变更文件 Biome、定向 Vitest 或 Chrome 用例；附输入、预期、实测和只读 CR 结论 |
+| 联合 | `pnpm test`、`pnpm typecheck:editor`、`pnpm build:editor`，随后在 PowerShell 设定 `$env:PLAYWRIGHT_CHANNEL='chrome'` 并执行 `pnpm test:e2e`。记录实际通过数和失败项 |
+| 交接 | 将组件选择、锚点、约束和提交边界交给 S2-9。S2-10 负责新增拓扑的挤出，S2-11 做跨专项验收，M3 接入历史与持久化 |
+
+**开工前单独复核**　UI 改动已在 `3896b3d` 提交。此前 Tooltip 动画期间遇到过多个提示同时存在的情况，当前基线尚未在本轮重跑。开工前先记录提示打开时单次 Esc 的清选或退出结果，区分已有行为和新手柄引起的回归，不改变专项顺序
