@@ -1,5 +1,5 @@
 /** 公开文档、节点注册、摆放查询与网格吸附能力 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 export {
   checkFloorPlacement,
@@ -26,6 +26,7 @@ export {
 } from './spatial/collision/aabb.js'
 export { overlapsFloorVolumes } from './spatial/collision/sat.js'
 export { projectToSegmentInterior } from './spatial/geometry/project-to-segment.js'
+export { cornerTurn, getSimpleRingWinding } from './spatial/geometry/simple-ring.js'
 export { measureNearestAxisAngle, measurePlanSegment } from './spatial/measurement/plan-segment.js'
 export { snapAlongSegment, snapPointToGrid } from './spatial/snapping/grid-snapping.js'
 export { createSceneStore, type SceneSnapshot } from './store/scene-store.js'
