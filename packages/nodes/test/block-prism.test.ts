@@ -1,10 +1,27 @@
 /** 验证单个竖直拉伸体的外环、共面分片和不支持的几何边界 */
 /* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
+import {
+  checkFloorPlacement,
+  createSceneStore,
+  getAxisAlignedBounds,
+  getVolumeCorners,
+  NodeRegistry,
+} from '@gl/core'
 import { expect, test } from 'vitest'
-import { type BlockTopology, createBoxTopology } from '../src/box/topology.js'
+import { z } from 'zod'
+import { boxDefinition } from '../src/box/definition.js'
+import { buildBlockPlanGeometry } from '../src/box/plan.js'
+import { BoxNodeSchema } from '../src/box/schema.js'
+import { type BlockTopology, BlockTopologySchema, createBoxTopology } from '../src/box/topology.js'
 import { validateBlockOrientation } from '../src/box/validate-block-orientation.js'
 import { validateBlockPrism } from '../src/box/validate-block-prism.js'
+import {
+  buildingDefinition,
+  createDefaultScene,
+  levelDefinition,
+  siteDefinition,
+} from '../src/index.js'
 
 /* points 是 XZ 坐标，caps 为底面分片，沿 outline 各环建立侧面，内环与外环绕向相反 */
 function prism(points: [number, number][], caps: number[][], outline: number[][]): BlockTopology {
@@ -62,8 +79,8 @@ test('长方体通过校验且不改写局部顶点', () => {
   }
 })
 
-/* 2 × 2 的底面连续向 +X 和 +Z 挤出，顶底各保留三个分片，轮廓面积为 7 ㎡ */
-test('L 形允许完整凹面与连续挤出的共面分片', () => {
+/* 从 2 × 2 底面向 +X、+Z 各挤出 1 m，split 决定端面是否保留三块共面分片 */
+function createLPrism(split: boolean) {
   const points: [number, number][] = [
     [0, 0],
     [2, 0],
@@ -80,10 +97,290 @@ test('L 形允许完整凹面与连续挤出的共面分片', () => {
     [1, 2, 3, 6],
     [6, 3, 4, 5],
   ]
-  for (const caps of [outer, pieces]) {
-    const topology = prism(points, caps, outer)
+  return prism(points, split ? pieces : outer, outer)
+}
+
+/* 顶底整面和连续挤出的共面分片应通过同一校验 */
+test('L 形允许完整凹面与连续挤出的共面分片', () => {
+  for (const split of [false, true]) {
+    const topology = createLPrism(split)
     topology.faces.reverse()
     expect(validateBlockPrism(topology).success).toBe(true)
+  }
+})
+
+const box = BoxNodeSchema.parse({
+  id: 'box_test',
+  type: 'primitive:box',
+  parentId: 'upper',
+  position: [3, 7, 5],
+  size: [4, 1, 2],
+})
+
+/* 隔离注册表只替换节点的输入格式，沿用正式定义的占用、吸附和楼层归属规则 */
+const blockSchema = BoxNodeSchema.omit({ size: true }).extend({
+  blockVersion: z.literal(1),
+  topology: BlockTopologySchema,
+})
+
+/* topology 是已验收的几何样例，保留 box 的楼层和放置变换 */
+function blockWith(topology: BlockTopology) {
+  return blockSchema.parse({ ...box, blockVersion: 1, topology })
+}
+
+/* 对照旧旋转长方体路径，覆盖默认、直角、正负斜放和带同名扩展的旧对象 */
+test('正式 Box 的二维轮廓保留原起角、旋转方向和角点坐标', () => {
+  for (const rotation of [0, Math.PI / 2, Math.PI / 7, -Math.PI / 3]) {
+    const node = { ...box, rotation, topology: { kind: 'metadata' }, blockVersion: 0 }
+    const expected = [{ outer: getVolumeCorners(getAxisAlignedBounds(node)) }]
+    const block = { ...blockWith(createBoxTopology(box.size)), rotation }
+    expect(boxDefinition.floorplan(node)).toEqual(expected)
+    expect(buildBlockPlanGeometry(block)).toEqual(expected)
+    expect(boxDefinition.getFloorPlacementVolume(block)).toEqual(
+      boxDefinition.getFloorPlacementVolume(node),
+    )
+  }
+})
+
+/* 旧格式能保存但无法无损迁移的尺寸仍按原四角规则显示，迁移失败由加载入口处理 */
+test('旧 Box 半宽无法精确还原时保留原有平面轮廓', () => {
+  const node = BoxNodeSchema.parse({
+    ...box,
+    position: [0, 0, 0],
+    size: [3 * Number.MIN_VALUE, 1, 1],
+  })
+  expect(boxDefinition.floorplan(node)).toEqual([
+    { outer: getVolumeCorners(getAxisAlignedBounds(node)) },
+  ])
+})
+
+/* 面与顶点重排不改变起角，内部接缝和同向共线分片端点不形成额外角点 */
+test('L 形二维外环只保留六个转角，旋转后凹口位置不变形', () => {
+  const expected = [
+    [3, 5],
+    [3, 2],
+    [6, 2],
+    [6, 3],
+    [5, 3],
+    [5, 5],
+  ]
+  for (const split of [false, true]) {
+    const topology = createLPrism(split)
+    topology.faces.reverse()
+    topology.vertices.reverse()
+    const node = { ...blockWith(topology), rotation: Math.PI / 2 }
+    const original = structuredClone(node)
+    const plan = buildBlockPlanGeometry(node)
+    expect(boxDefinition.getFloorPlacementVolume(node)).toEqual({
+      levelId: 'upper',
+      footprint: plan[0],
+      minY: 6,
+      maxY: 9,
+    })
+    expect(plan).toHaveLength(1)
+    expect(plan[0]!.outer).toHaveLength(6)
+    for (const [i, [x, z]] of plan[0]!.outer.entries()) {
+      expect(x).toBeCloseTo(expected[i]![0]!)
+      expect(z).toBeCloseTo(expected[i]![1]!)
+    }
+    expect(node).toEqual(original)
+  }
+})
+
+/* 单侧移动只改变局部顶点，投影时不能以新包围盒中心重新居中 */
+test('局部原点偏离几何中心时仍固定另一侧，修改高度不改变投影', () => {
+  const topology = createBoxTopology(box.size)
+  for (const { position } of topology.vertices) {
+    if (position[0] > 0) position[0] += 2
+  }
+  const node = blockWith(topology)
+  const before = buildBlockPlanGeometry(node)
+  expect(before).toEqual([
+    {
+      outer: [
+        [1, 4],
+        [7, 4],
+        [7, 6],
+        [1, 6],
+      ],
+    },
+  ])
+  for (const { position } of node.topology.vertices) position[1] += 5
+  expect(buildBlockPlanGeometry(node)).toEqual(before)
+  node.rotation = Math.PI / 2
+  expect(boxDefinition.getFloorPlacementVolume(node)).toEqual({
+    levelId: 'upper',
+    position: [3, 12, 4],
+    size: [6, 1, 2],
+    rotation: node.rotation,
+  })
+})
+
+/* 任意四边形不能按外包矩形参与碰撞，斜边仍需保留原始顶点 */
+test('非矩形四边形使用实际占地', () => {
+  const ring = [[0, 1, 2, 3]]
+  const node = blockWith(
+    prism(
+      [
+        [0, 0],
+        [2, 0],
+        [1, 1],
+        [0, 1],
+      ],
+      ring,
+      ring,
+    ),
+  )
+  expect(boxDefinition.getFloorPlacementVolume(node)).toEqual({
+    levelId: 'upper',
+    minY: 6,
+    maxY: 9,
+    footprint: {
+      outer: [
+        [3, 5],
+        [5, 5],
+        [4, 6],
+        [3, 6],
+      ],
+    },
+  })
+})
+
+/* 用默认场景的两层与独立注册表验证拓扑节点，不切换正式文档格式 */
+function createPlacementScene() {
+  const registry = new NodeRegistry()
+  for (const definition of [siteDefinition, buildingDefinition, levelDefinition]) {
+    registry.register(definition)
+  }
+  registry.register({
+    ...boxDefinition,
+    schema: blockSchema,
+    /* node 为隔离样例中的拓扑节点，二维角点也交给真实吸附查询 */
+    floorplan(node) {
+      return buildBlockPlanGeometry(blockSchema.parse(node))
+    },
+  })
+  const scene = createDefaultScene(registry)
+  if (!scene.success) throw scene.error
+  const levels = Object.values(scene.data.nodes).filter(
+    /* node 为默认场景中的正式节点 */ (node) => node.type === levelDefinition.type,
+  )
+  return { registry, document: scene.data, parentId: levels[0]!.id, upperId: levels[1]!.id }
+}
+
+/* 相邻两个可表示的局部 X 没有可表示的中点，不能让派生中心移动实际边界 */
+test('远离局部原点的窄矩形平移后保留四角，实际穿入时仍拦截', () => {
+  const { registry, document, parentId } = createPlacementScene()
+  const base = 2 ** 40
+  const width = 2 ** -12
+  const topology = createBoxTopology([2, 1, 2])
+  for (const { position } of topology.vertices) {
+    position[0] = position[0] < 0 ? base : base + width
+  }
+  expect(validateBlockPrism(topology).success).toBe(true)
+  const node = { ...blockWith(topology), parentId }
+  node.position = [-base, 0, 0]
+  const store = createSceneStore(document, registry)
+  expect(store.addNode(node).success).toBe(true)
+  const small = { ...blockWith(createBoxTopology([0.0001, 1, 1])), id: 'small', parentId }
+  small.position = [0.0002, 0, 0]
+  expect(checkFloorPlacement(small, store.getState(), registry).status).toBe('conflict')
+  expect(buildBlockPlanGeometry(node)[0]!.outer).toEqual([
+    [0, -1],
+    [width, -1],
+    [width, 1],
+    [0, 1],
+  ])
+})
+
+/* 有限端点的跨度仍可能溢出，不能把派生的无穷大当成坐标或尺寸 */
+test('宽度超出浮点范围时保留有限端点和高度区间', () => {
+  const topology = createBoxTopology([2, 1, 2])
+  for (const { position } of topology.vertices) position[0] *= 1e308
+  expect(validateBlockPrism(topology).success).toBe(true)
+  const node = blockWith(topology)
+  const footprint = {
+    outer: [
+      [-1e308, 4],
+      [1e308, 4],
+      [1e308, 6],
+      [-1e308, 6],
+    ],
+  }
+  expect(buildBlockPlanGeometry(node)).toEqual([footprint])
+  expect(boxDefinition.getFloorPlacementVolume(node)).toEqual({
+    levelId: 'upper',
+    footprint,
+    minY: 7,
+    maxY: 8,
+  })
+  const { registry, document, parentId } = createPlacementScene()
+  const store = createSceneStore(document, registry)
+  expect(store.addNode({ ...node, parentId }).success).toBe(true)
+  const small = { ...blockWith(createBoxTopology([0.5, 1, 0.5])), id: 'small', parentId }
+  expect(checkFloorPlacement(small, store.getState(), registry)).toMatchObject({
+    status: 'conflict',
+    nodeId: node.id,
+    approximate: false,
+  })
+})
+
+/* 使用真实楼层和文档 Store，测试新版拓扑作为摆放候选及已发布邻居时的双向判定 */
+test('旋转 L 形凹口可放入小 Box，贴合允许、穿入拦截，异层和高度分离不冲突', () => {
+  const { registry, document, parentId, upperId } = createPlacementScene()
+  for (const rotation of [0, Math.PI / 2, Math.PI / 5]) {
+    const block = { ...blockWith(createLPrism(true)), parentId, rotation }
+    const small = {
+      ...blockWith(createBoxTopology([0.5, 1, 0.5])),
+      id: 'small',
+      parentId,
+      rotation,
+    }
+    /* z 为相对 L 形原点的局部坐标，y 是楼层局部高度 */
+    function candidate(z: number, y = 7) {
+      const x = 1
+      const position: [number, number, number] = [
+        3 + x * Math.cos(rotation) + z * Math.sin(rotation),
+        y,
+        5 - x * Math.sin(rotation) + z * Math.cos(rotation),
+      ]
+      return { ...small, position }
+    }
+    const store = createSceneStore(document, registry)
+    expect(store.addNode(block).success).toBe(true)
+    const snapshot = store.getState()
+    expect(checkFloorPlacement(candidate(2.5), snapshot, registry).status).toBe('clear')
+    expect(checkFloorPlacement(candidate(2.25), snapshot, registry).status).toBe('clear')
+    expect(checkFloorPlacement(candidate(2.24), snapshot, registry)).toMatchObject({
+      status: 'conflict',
+      nodeId: block.id,
+      approximate: false,
+    })
+    expect(checkFloorPlacement(candidate(1, 9), snapshot, registry).status).toBe('clear')
+    expect(checkFloorPlacement(candidate(1, 8.99), snapshot, registry).status).toBe('conflict')
+    if (rotation === 0) {
+      /* 凹口内侧的 z=7 边可吸附，轮廓外包矩形没有这条参考边 */
+      const snapped = checkFloorPlacement(candidate(2.29), snapshot, registry, {
+        alignmentMode: 'snap',
+      })
+      expect(snapped.status).toBe('clear')
+      if (snapped.status === 'clear') expect(snapped.alignment?.offset[1]).toBeCloseTo(-0.04)
+    }
+    const upper = { ...candidate(1), parentId: upperId }
+    expect(checkFloorPlacement(upper, snapshot, registry).status).toBe('clear')
+    expect(checkFloorPlacement(block, snapshot, registry, { movingNodeId: block.id }).status).toBe(
+      'clear',
+    )
+
+    const reverse = createSceneStore(document, registry)
+    expect(reverse.addNode(candidate(2.5)).success).toBe(true)
+    expect(checkFloorPlacement(block, reverse.getState(), registry).status).toBe('clear')
+    expect(reverse.updateNode(small.id, { position: candidate(2.24).position })).toBe(true)
+    expect(checkFloorPlacement(block, reverse.getState(), registry)).toMatchObject({
+      status: 'conflict',
+      nodeId: small.id,
+      approximate: false,
+    })
   }
 })
 

@@ -1,5 +1,5 @@
 /** 用测试节点验证楼层占用契约、双向碰撞和吸附后的实际轮廓 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
@@ -198,6 +198,52 @@ const frame = solid(
   ],
   [inset.footprint.outer],
 )
+
+/* 两个有限端点相减可能溢出，投影时仍要保留小构件的实际宽度和接触容差 */
+test('跨越极大坐标的轮廓双向拦截内部 Box，贴边和分离时放行', () => {
+  const wide = solid('wide', [
+    [-1e308, 4],
+    [1e308, 4],
+    [1e308, 6],
+    [-1e308, 6],
+  ])
+  const small = box.parse({
+    id: 'small',
+    type: 'test:box',
+    parentId: null,
+    position: [0, 0, 5],
+    size: [0.5, 1, 0.5],
+  })
+  expectBoth(wide, small, 'conflict')
+  expectBoth(wide, { ...small, rotation: Math.PI / 5 }, 'conflict')
+  expectBoth(wide, { ...small, position: [0, 0, 6.25] }, 'clear')
+  expectBoth(wide, { ...small, position: [0, 0, 6.25 - 0.5e-6] }, 'clear')
+  expectBoth(wide, { ...small, position: [0, 0, 6.25 - 2e-6] }, 'conflict')
+  expectBoth(wide, { ...small, position: [0, 0, 7] }, 'clear')
+})
+
+/* 两块正方形只在 (1, 1) 相接，整环包围盒的空白象限不属于任何凸片 */
+test('角点相接的子环各自检查轴向区间', () => {
+  const touching = solid('touching', [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [2, 1],
+    [2, 2],
+    [1, 2],
+    [1, 1],
+    [0, 1],
+  ])
+  const small = box.parse({
+    id: 'small',
+    type: 'test:box',
+    parentId: null,
+    position: [1.5, 0, 0.5],
+    size: [0.5, 1, 0.5],
+  })
+  expectBoth(touching, small, 'clear')
+  expectBoth(touching, { ...small, position: [0.5, 0, 0.5] }, 'conflict')
+})
 
 /* 凹角内相邻的两个面仅贴边，横穿墙身和完全重合都应拦截 */
 test('多边形双向判定凹角、穿越、重合与高度分离', () => {

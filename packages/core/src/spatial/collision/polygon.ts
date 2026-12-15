@@ -1,5 +1,5 @@
 /** 用凸多边形分离轴判定楼层占地相交，支持凹形和内孔 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import earcut, { flatten } from 'earcut'
 import { CONTACT_TOLERANCE, overlaps } from './aabb.js'
@@ -80,6 +80,17 @@ function convexParts({ outer, holes }: FloorPlanPolygon): ConvexPart[] {
   return parts
 }
 
+/* 直接读取当前凸片 ring 在坐标轴 axis 上的区间，避免减去极远端点后丢失小构件的跨度 */
+function axisRange(ring: FloorPlanRing, axis: 0 | 1) {
+  let min = Infinity
+  let max = -Infinity
+  for (const point of ring) {
+    min = Math.min(min, point[axis])
+    max = Math.max(max, point[axis])
+  }
+  return [min, max] as const
+}
+
 /* 将 ring 相对 origin 投影到单位轴 (nx, nz)，使投影区间沿用米制接触容差 */
 function project(ring: FloorPlanRing, origin: FloorPlanPoint, nx: number, nz: number) {
   let min = Infinity
@@ -119,6 +130,13 @@ function separated(base: ConvexPart, other: ConvexPart) {
   const { ring, boundary } = base
   let a = ring[ring.length - 1]!
   for (const b of ring) {
+    /* 轴向边直接比较法线方向的坐标范围，角点相接拆出的子环也要独立判断 */
+    if (!boundary && !other.boundary && (a[0] === b[0] || a[1] === b[1])) {
+      const axis = a[0] === b[0] ? 0 : 1
+      if (!overlaps(axisRange(ring, axis), axisRange(other.ring, axis))) return true
+      a = b
+      continue
+    }
     const dx = b[0] - a[0]
     const dz = b[1] - a[1]
     const length = Math.hypot(dx, dz)
