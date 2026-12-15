@@ -57,7 +57,6 @@ export function ViewportOverlay({
       if (!parent) return
       const element = document.createElement('div')
       element.style.cssText = 'position:absolute;top:0;left:0;display:none'
-      if (above) element.style.top = 'var(--view-tools, 0px)'
       element.style.pointerEvents = interactive ? 'auto' : 'none'
       element.style.zIndex = interactive ? '2' : '1'
       if (interactive) {
@@ -66,13 +65,9 @@ export function ViewportOverlay({
       const root = createRoot(element)
       parent.appendChild(element)
       overlay.current = { element, root }
-      /* 独立 React 根的按钮可能晚于首帧挂载，尺寸变化后重新计算完整命中框 */
-      const observer = above ? new ResizeObserver(() => invalidate()) : undefined
-      observer?.observe(element)
 
       /* 先移除元素，等待 R3F 的当前提交结束后再卸载 DOM 根 */
       return () => {
-        observer?.disconnect()
         overlay.current = null
         element.remove()
         queueMicrotask(
@@ -81,7 +76,7 @@ export function ViewportOverlay({
         )
       }
     },
-    [canvas, interactive, above, invalidate],
+    [canvas, interactive],
   )
 
   useLayoutEffect(
@@ -110,28 +105,12 @@ export function ViewportOverlay({
       const screenX = ((projected.x + 1) * size.width) / 2
       const screenY = ((1 - projected.y) * size.height) / 2
       if (above) {
-        /* 一起移动容器和按钮，透明外框不能挡住构件拾取，越界时贴近视口内侧 */
-        const minTop = element.offsetTop
         /* 由锚点的标准深度还原透视缩放，菜单留白跟随构件一起缩放 */
         const inverse = camera.projectionMatrixInverse.elements
         const inverseW = inverse[11] * projected.z + inverse[15]
         const gap = clearance * inverseW * camera.projectionMatrix.elements[5] * size.height / 2
-        const desiredTop = screenY - element.offsetHeight - gap - 8
-        /* 顶栏挤占手柄空间时，让菜单移到较宽一侧，保留轴尖与平面柄 */
-        const side = screenX < size.width / 2 ? 1 : -1
-        const shift = clearance && desiredTop < minTop
-          ? side * (gap + element.offsetWidth / 2 + 8)
-          : 0
-        const left = Math.max(
-          8,
-          Math.min(size.width - element.offsetWidth - 8, screenX + shift - element.offsetWidth / 2),
-        )
-        const top = Math.max(
-          8,
-          Math.min(size.height - element.offsetHeight - 8, desiredTop),
-        )
-        /* 保留视口顶部的楼层与视图切换工具区 */
-        element.style.transform = `translate3d(${left}px, ${Math.max(0, top - minTop)}px, 0)`
+        /* 菜单底边中心始终跟随构件上沿，超出视口时自然裁剪 */
+        element.style.transform = `translate3d(${screenX}px, ${screenY - gap - 8}px, 0) translate(-50%, -100%)`
         return
       }
       element.style.transform = `translate3d(${screenX}px, ${screenY}px, 0) translate(-50%, -50%)`

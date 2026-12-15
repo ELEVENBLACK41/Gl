@@ -1,5 +1,5 @@
 /** 管理三维编辑画布、相机导航与工作面输入
- * 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye
+ * 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye
  */
 
 'use client'
@@ -240,9 +240,10 @@ export function Viewer({
   return (
     /* 读数与所属画布共享定位范围，分屏时随视口缩放 */
     <div className="relative size-full min-h-0 min-w-0 bg-background">
-      {/* R3F 画布持有相机、渲染循环与拾取状态 */}
+      {/* R3F 画布持有相机、渲染循环与拾取状态，裁剪出屏菜单时阻止焦点滚动画布 */}
       <Canvas
         {...sceneInput.handlers}
+        style={{ overflow: 'clip' }}
         events={sceneInput.events}
         className={startup ? undefined : 'invisible'}
         frameloop="demand"

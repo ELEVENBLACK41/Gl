@@ -7,18 +7,19 @@ import { DoubleSide, type Group, Vector3 } from 'three'
 import type { MeshSelection } from './mesh-picking'
 
 type Gizmo = NonNullable<MeshSelection['gizmo']>
-/* 与 Pascal Block 的米制手柄一致，菜单预留到最外侧的缩放点 */
-export const gizmoLength = 0.7
-const radius = 0.022
+/* 采用 Pascal Block 的一半世界尺寸，绘制、悬停和菜单留白共用比例 */
+const gizmoScale = 0.5
+export const gizmoLength = 0.7 * gizmoScale
+const radius = 0.022 * gizmoScale
 const scalePosition = gizmoLength * 1.2
 const scaleRadius = radius * 1.3
 export const gizmoReach = scalePosition + scaleRadius
 const halfPi = Math.PI / 2
 const arcStart = Math.PI / 15
 const arcLength = halfPi - 2 * arcStart
-const arcRadius = 0.455
-const offset = 0.175
-const planeSize = 0.14
+const arcRadius = 0.455 * gizmoScale
+const offset = 0.175 * gizmoScale
+const planeSize = 0.14 * gizmoScale
 /* 箭头默认沿 Y，平面和圆弧由 XY 正象限转到各法向对应的正象限 */
 const handles = [
   { axis: 'x', rotation: [0, 0, -halfPi], center: [0, offset, offset], tilt: [0, -halfPi, 0] },

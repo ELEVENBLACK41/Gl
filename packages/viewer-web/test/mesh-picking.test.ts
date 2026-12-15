@@ -44,7 +44,7 @@ test('顶面手柄继承标高和旋转，近远及分屏缩放保持手柄与�
     expect(new Vector3(1, 0, 0).applyQuaternion(gizmo.quaternion).z).toBeCloseTo(-1)
     const tip = gizmo.localToWorld(new Vector3(0, gizmoLength, 0)).project(camera)
     const meter = new Vector3(0, 7.5, 0).project(camera)
-    expect((tip.y * height) / 2).toBeCloseTo((meter.y * height * 0.7) / 2)
+    expect((tip.y * height) / 2).toBeCloseTo((meter.y * height * 0.35) / 2)
   }
 })
 

@@ -43,25 +43,12 @@ function getPlanNodeId(target: EventTarget | null) {
     : null
 }
 
-/* 用 node 的屏幕边界将 menu 居中放在 viewport 内的构件上方，空间不足时交给默认停靠位置 */
+/* 以 viewport 为坐标原点，将 menu 居中放在 node 的屏幕上沿 */
 function getPlanActionPosition(node: DOMRect, menu: DOMRect, viewport: DOMRect) {
-  const inset = 8
-  const top = node.top - viewport.top - menu.height - 12
-  if (
-    !menu.width ||
-    (!node.width && !node.height) ||
-    node.right < viewport.left ||
-    node.left > viewport.right ||
-    node.top >= viewport.bottom ||
-    top < inset ||
-    menu.width + inset * 2 > viewport.width
-  ) {
-    return
+  return {
+    left: node.left + (node.width - menu.width) / 2 - viewport.left,
+    top: node.top - viewport.top - menu.height - 12,
   }
-
-  const centered = node.left + (node.width - menu.width) / 2 - viewport.left
-  const left = Math.max(inset, Math.min(centered, viewport.width - menu.width - inset))
-  return { left, top }
 }
 
 /*
@@ -138,7 +125,7 @@ export function Editor2D({
         )
       menu.style.left = anchor ? `${anchor.left}px` : ''
       menu.style.top = anchor ? `${anchor.top}px` : ''
-      menu.style.bottom = anchor ? 'auto' : ''
+      menu.style.visibility = anchor ? 'visible' : 'hidden'
     },
     [selectionActions, renderFloor, pose, size, layoutRevision],
   )
@@ -265,7 +252,7 @@ export function Editor2D({
   }
 
   return (
-    <div className="relative size-full overflow-hidden bg-background">
+    <div className="relative size-full overflow-clip bg-background">
       {/* 通用画布处理取景和投影，场地与楼层图层按编辑顺序叠放 */}
       <Viewer2D
         canvas={canvas}
@@ -287,9 +274,9 @@ export function Editor2D({
       </Viewer2D>
       {/* 选中构件的整体移动与旋转手柄 */}
       {handles && <FloorTransformHandles handles={handles} reference={reference} canvas={canvas} />}
-      {/* 构件操作是平面轮廓上方的 HTML 浮层，默认样式提供出屏时的停靠位置 */}
+      {/* 构件操作跟随平面轮廓，由视口裁剪越界部分 */}
       {selectionActions && (
-        <div ref={actionsRef} className="absolute bottom-8 left-2 z-20 w-max">
+        <div ref={actionsRef} className="absolute z-20 w-max">
           {selectionActions.content}
         </div>
       )}
