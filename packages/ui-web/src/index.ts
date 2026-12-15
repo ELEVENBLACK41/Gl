@@ -3,15 +3,20 @@
 
 export {
   BoxIcon,
+  CheckIcon,
   CloudIcon,
   CloudSunIcon,
   CloudyIcon,
+  Grid2X2Icon,
   HammerIcon,
   MoveIcon,
   PanelLeftIcon,
   RotateCwIcon,
+  SquareDashedTopSolidIcon,
+  SquareIcon,
   SunIcon,
   SunriseIcon,
   SunsetIcon,
+  VectorSquareIcon,
   XIcon,
 } from 'lucide-react'

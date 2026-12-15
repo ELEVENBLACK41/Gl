@@ -12,7 +12,14 @@ import {
   type useToolSession,
 } from '@gl/editor-web'
 import { type BlockNode, blockDefinition, getBlockRotation } from '@gl/nodes'
-import { MoveIcon } from '@gl/ui-web'
+import {
+  CheckIcon,
+  Grid2X2Icon,
+  MoveIcon,
+  SquareDashedTopSolidIcon,
+  SquareIcon,
+  VectorSquareIcon,
+} from '@gl/ui-web'
 import type { PlanPoint } from '@gl/viewer-web'
 import { useSyncExternalStore } from 'react'
 import type { createEditorOperations } from './editor-operations'
@@ -61,6 +68,7 @@ const floorMove: EditorNodeActionPlugin = {
       {
         id: 'move',
         label: '移动',
+        tooltip: 'Move',
         icon: (
           /* 四向箭头标识整体移动 */
           <MoveIcon aria-hidden="true" />
@@ -131,18 +139,10 @@ const blockActions: EditorNodeActionPlugin = {
         {
           id: 'edit-mesh',
           label: '编辑网格',
+          tooltip: 'Edit Mesh',
           icon: (
-            /* 方格标识进入拓扑编辑 */
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              aria-hidden="true"
-            >
-              <rect x="3" y="3" width="18" height="18" rx="2" />
-              <path d="M3 12h18M12 3v18" />
-            </svg>
+            /* 网格编辑入口 */
+            <Grid2X2Icon aria-hidden="true" />
           ),
           run: toolSession.startMeshEdit,
           openView: '3d',
@@ -151,11 +151,19 @@ const blockActions: EditorNodeActionPlugin = {
     const modes: NodeAction[] = (['vertex', 'edge', 'face'] as const).map(
       /* mode 对应共享会话中的组件种类 */
       (mode) => {
-        const label = { vertex: '点', edge: '边', face: '面' }[mode]
+        const { label, tooltip, Icon } = {
+          vertex: { label: '点', tooltip: 'Vertex', Icon: VectorSquareIcon },
+          edge: { label: '边', tooltip: 'Edge', Icon: SquareDashedTopSolidIcon },
+          face: { label: '面', tooltip: 'Face', Icon: SquareIcon },
+        }[mode]
         return {
           id: mode,
           label,
-          icon: label,
+          tooltip,
+          icon: (
+            /* 顶点、实边和填充面分别标明三种选择方式 */
+            <Icon aria-hidden="true" className={mode === 'face' ? 'fill-current/25' : undefined} />
+          ),
           pressed: mesh.mode === mode,
           views: ['3d'],
           /* 只切换选择种类，不预选组件 */
@@ -170,17 +178,10 @@ const blockActions: EditorNodeActionPlugin = {
         label: '完成网格编辑',
         separator: true,
         views: ['3d'],
+        tooltip: 'Finish Editing',
         icon: (
-          /* 对勾结束编辑并保留整件选择 */
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            aria-hidden="true"
-          >
-            <path d="m4 12 5 5L20 6" />
-          </svg>
+          /* 完成网格编辑 */
+          <CheckIcon aria-hidden="true" />
         ),
         run: toolSession.finishMeshEdit,
       },

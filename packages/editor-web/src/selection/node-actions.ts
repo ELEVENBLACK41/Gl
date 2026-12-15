@@ -7,6 +7,8 @@ export type ActionView = '2d' | '3d'
 export interface NodeAction {
   id: string
   label: string
+  /* 允许显示提示与无障碍名称使用不同的语言 */
+  tooltip?: string
   icon: ReactNode
   pressed?: boolean
   disabledReason?: string

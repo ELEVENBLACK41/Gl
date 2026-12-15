@@ -480,10 +480,28 @@ test('Block 网格会话切换点边面模式，完成、Esc、切层和换目�
   await expect(
     page.getByLabel('2D 视图', { exact: true }).getByRole('group', { name: '构件操作' }),
   ).toHaveCount(0)
+  /* name 是按钮的无障碍名称，hint 是悬停展示的英文操作名 */
+  async function checkHint(name:string,hint:string) {
+    const button=scene.getByRole('button',{name,exact:true})
+    await expect(button.locator('svg')).toHaveCount(1)
+    await expect(button).toHaveText('')
+    await button.hover()
+    await expect(page.locator('[role="tooltip"]:not([data-state="closed"])')).toHaveText(hint,{timeout:3000})
+  }
+  await checkHint('移动','Move')
+  await checkHint('编辑网格','Edit Mesh')
   await edit.focus()
   await page.keyboard.press('Enter')
   await expect(menu.getByRole('button', { name: '面', exact: true })).toBeFocused()
   await expect(menu).toHaveCount(1)
+  await checkHint('点','Vertex')
+  await checkHint('边','Edge')
+  await checkHint('面','Face')
+  await checkHint('完成网格编辑','Finish Editing')
+  await checkHint('点','Vertex')
+  await page.waitForTimeout(300)
+  const bounds=(await menu.boundingBox())!
+  await page.screenshot({path:'test-results/mesh-icons.png',clip:{x:bounds.x-54,y:bounds.y-58,width:bounds.width+108,height:bounds.height+82}})
   await expect(page.getByRole('button', { name: /旋转手柄|^移动$/ })).toHaveCount(0)
   await expect(menu.getByRole('button', { name: '面', exact: true })).toHaveAttribute(
     'aria-pressed',
@@ -512,8 +530,9 @@ test('Block 网格会话切换点边面模式，完成、Esc、切层和换目�
     'aria-pressed',
     'true',
   )
+  await checkHint('面','Face')
   await page.keyboard.press('Escape')
-  await expect(edit).toBeVisible()
+  await expect(edit).toBeVisible({timeout:2000})
   await edit.click()
   await tool.click()
   await expect(menu).toHaveCount(0)

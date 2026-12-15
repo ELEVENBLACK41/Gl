@@ -2,6 +2,12 @@
 /* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { Button } from '@gl/ui-web/components/button'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@gl/ui-web/components/tooltip'
 import { Fragment, useLayoutEffect, useRef } from 'react'
 import type { ActionView, NodeAction } from '../selection/node-actions'
 
@@ -49,42 +55,56 @@ export function NodeActionMenu({
     [menu.label, menu.focusAction],
   )
   return (
-    <div
-      ref={root}
-      role="group"
-      aria-label={menu.label}
-      {...menu.attributes}
-      className="relative flex w-max items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 text-popover-foreground shadow-md"
-    >
-      {menu.actions.map(
-        /* action 的 ID 在本菜单内唯一 */
-        (action) => (
-          /* 分隔线与按钮跟随同一动作 */
-          <Fragment key={action.id}>
-            {action.separator && <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />}
-            {/* 复用基础按钮的键盘和禁用语义 */}
-            <Button
-              type="button"
-              data-action={action.id}
-              aria-label={action.label}
-              aria-pressed={action.pressed}
-              title={action.disabledReason ?? action.label}
-              disabled={!!action.disabledReason}
-              variant={action.pressed ? 'default' : 'ghost'}
-              size="icon"
-              className="size-8 cursor-pointer"
-              onClick={
-                /* 仅显式要求切换视口的动作才改变布局 */ () => {
-                  if (action.openView && action.openView !== view) openView(action.openView)
-                  action.run()
-                }
-              }
-            >
-              {action.icon}
-            </Button>
-          </Fragment>
-        ),
-      )}
-    </div>
+    /* 三维浮层具有独立 React 根，两个视口各自提供提示上下文 */
+    <TooltipProvider delayDuration={240} disableHoverableContent>
+      {/* 操作栏保持原有定位和焦点管理 */}
+      <div
+        ref={root}
+        role="group"
+        aria-label={menu.label}
+        {...menu.attributes}
+        className="relative flex w-max items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 text-popover-foreground shadow-md"
+      >
+        {menu.actions.map(
+          /* action 的 ID 在本菜单内唯一 */
+          (action) => (
+            /* 分隔线与按钮跟随同一动作 */
+            <Fragment key={action.id}>
+              {action.separator && <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />}
+              {/* 同一动作的图标和提示共用一个触发器 */}
+              <Tooltip>
+                {/* 直接使用现有按钮，避免嵌套交互元素 */}
+                <TooltipTrigger asChild>
+                  {/* 保留中文无障碍名称，禁用时仍可查看原因 */}
+                  <Button
+                    type="button"
+                    data-action={action.id}
+                    aria-label={action.label}
+                    aria-pressed={action.pressed}
+                    aria-disabled={!!action.disabledReason || undefined}
+                    variant={action.pressed ? 'default' : 'ghost'}
+                    size="icon"
+                    className="size-8 cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                    onClick={
+                      /* 仅显式要求切换视口的动作才改变布局 */ () => {
+                        if (action.disabledReason) return
+                        if (action.openView && action.openView !== view) openView(action.openView)
+                        action.run()
+                      }
+                    }
+                  >
+                    {action.icon}
+                  </Button>
+                </TooltipTrigger>
+                {/* 缺少专用提示的第三方动作沿用自身名称 */}
+                <TooltipContent side="top" sideOffset={6} className="pointer-events-none">
+                  {action.disabledReason ?? action.tooltip ?? action.label}
+                </TooltipContent>
+              </Tooltip>
+            </Fragment>
+          ),
+        )}
+      </div>
+    </TooltipProvider>
   )
 }
