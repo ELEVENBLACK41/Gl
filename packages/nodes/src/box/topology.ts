@@ -25,9 +25,9 @@ export function createBoxTopology(size: Readonly<BoxNode['size']>): BlockTopolog
   const [width, height, depth] = BoxNodeSchema.shape.size.unwrap().parse(size)
   const halfWidth = width / 2
   const halfDepth = depth / 2
-  /* 正尺寸折半下溢时，两侧角点会落在同一位置 */
-  if (halfWidth === 0 || halfDepth === 0) {
-    throw new RangeError('宽度或深度过小，无法区分长方体两侧的顶点')
+  /* 极小正数折半后可能归零或舍入，保证对称角点的跨度仍等于原尺寸 */
+  if (halfWidth * 2 !== width || halfDepth * 2 !== depth) {
+    throw new RangeError('宽度或深度过小，无法用对称顶点准确表示原尺寸')
   }
   const corners = [
     [-halfWidth, -halfDepth],
