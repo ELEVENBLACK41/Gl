@@ -1,8 +1,8 @@
-<!-- 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye -->
 
 # Box 编辑基础实施计划（已完成）
 
-> **摆放、移动与校验已完成**　本次覆盖第 1–4 轮和第 5 轮的吸附、测量。手柄改宽另见 [S2](./构件选择与编辑手柄实施计划（进行中）.md#s2-box-单轴改宽)，复制删除、历史与文件往返另见 [M3](./编辑历史与本地持久化实施计划（待开始）.md)。下方自由 Mesh 的两项属于后续专项，当前没有对应编辑入口，保持未勾选
+> **摆放、移动与校验已完成**　本次覆盖第 1–4 轮和第 5 轮的吸附、测量。后续网格编辑见 [S2 · 从 Box 到可编辑 Block](./构件选择与编辑手柄实施计划（进行中）.md#s2-从-box-到可编辑-block)，复制删除、历史与文件往返见 [M3](./编辑历史与本地持久化实施计划（待开始）.md)。下方未勾选项不计入本专项验收
 >
 > 本轮联合验收与未通过条件见[文档索引](../README.md#联合验收结果)
 
@@ -19,7 +19,7 @@
 - 图 1 对应悬停轮廓，图 2 对应选中轮廓和浮动操作条。固定版本 Pascal 的 Block 操作条确实提供移动、编辑 Mesh、删除。GL 由选中节点当前可用的动作生成一处操作条，首个落地的动作是移动，其他动作在对应轮次接入。[Pascal 选择规则](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/selection-managers.md) · [Block 操作条](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/selection.tsx#L3966)
 - Pascal 的落地查询接收楼层、候选变换和排除的节点 ID。GL 先用同楼层的 Box 验证这条契约。首版设计时 GL 的 2D 视口只绘制场地轮廓，首版的构件输入和预览放在三维视口。以后平面图绘制构件时，可提供同样的楼层局部落点，接入同一个工具。[空间查询](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/spatial-queries.md#canplaceonfloor) · [GL 视口](../../packages/editor-web/src/panels/editor-viewports.tsx)
 - 图 3、4 的预览颜色表达落点合法性，三维对齐层绘制虚线、端点和距离标签。GL 从同一候选派生状态色、冲突原因和辅助线，冲突时仍可显示有效的测量参考。吸附按 E-004 借鉴可见模式，确认仍校验最终候选。[摆放预览](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/components/tools/shared/placement-box.tsx#L146-L185) · [三维对齐层](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/components/editor/alignment-3d-guide-layer.tsx#L14-L27) · [吸附模式](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/tools.md#L75-L111)
-- 图 5 是 Block 的组件级 Mesh 编辑。GL 先用 Box 的面手柄验证尺寸编辑，再独立验证可持久化的自由 Mesh 拓扑。共用会话处理输入归属，组件选择和几何规则由构件的编辑能力提供。[Mesh 编辑输入归属](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/interaction-scope.md#L55-L73)
+- 图 5 是 Block 的组件级 Mesh 编辑。GL 在 S2 中将现有 Box 演进为 Block，新建和旧场景迁入的对象共用一套拓扑与编辑命令。共用会话处理输入归属，组件选择和几何规则由构件的编辑能力提供。[Mesh 编辑输入归属](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/interaction-scope.md#L55-L73)
 
 ## 操作与状态
 
@@ -48,7 +48,7 @@
 | `packages/viewer-web/src/canvas/`、`renderers/` | 提供楼层局部落点、对象到节点 ID 的映射、对象包围范围与屏幕投影。轮廓、线和手柄接收视口输入和显示参数，场地与构件复用短点击和投影计算 |
 | `packages/editor-web/src/tools/placement/` | `useNodePlacement` 维护新建和移动的候选、确认与取消，两侧从同一份候选派生预览。工具切换与输入归属由 [工具会话](../../packages/editor-web/src/tools/use-tool-session.ts) 协调 |
 | `packages/editor-web/src/selection/`、`panels/` | 根据命中维护会话中的悬停和选中，按当前可用动作显示一处浮动操作条。视口中的共用反馈区呈现当前工具提示或失败原因 |
-| `packages/nodes/src/box/` | Box 的创建、显示、尺寸语义和落地占用体。预览复用已有几何和锚点。后续自由 Mesh 的权威数据和拓扑规则归支持该能力的构件目录 |
+| `packages/nodes/src/box/` | Box 的创建、显示、尺寸语义和落地占用体。预览复用已有几何和锚点。S2 在此维护长方体初始拓扑和编辑规则，尺寸、轮廓与占用体均从拓扑派生 |
 | `apps/web/src/components/editor-session.tsx`、`apps/web/src/lib/` | 宿主组装工具、楼层参考、渲染与领域贡献，并把提交交给当前 Store。应用专用高亮和状态色从根样式 token 读取后传入视口 |
 | `packages/core/src/store/` | 管理正式文档与历史。现有 `addNode` 和 `updateNode` 通过 `validateSceneDocument` 校验候选文档，成功后发布一次不可变快照 |
 | `packages/core/src/placement/` | 通过 `NodeDefinition` 读取构件提供的楼层局部占用体，共用同层碰撞查询 |
@@ -143,8 +143,8 @@
 | 吸附与对齐距离 | 按 Pascal Block 的规则让新建和移动共用网格、对齐线和关闭吸附三种模式。匹配到附近构件时，辅助线标注两端的间距。预览和确认都校验应用模式后的落点，冲突时仍可显示有效的参考线 |
 | 一步撤销与重做 | Store 记录正式操作。一次新建或移动对应一步历史，撤销与重做各发布一次，撤销后再提交会截断 redo。连续预览、取消与失败各产生零条记录 |
 | 复制和删除 | 浮动操作条按能力接入删除，复制用现有摆放工具生成新 ID 的候选，确认前可取消。首版删除单个 Box 时核对引用和子节点，复杂联动由对应领域提供原子操作。移动、复制、删除都能各自一步撤销和重做 |
-| 参数编辑 | 先按 [S2](./构件选择与编辑手柄实施计划（进行中）.md#s2-box-单轴改宽) 沿局部 X 改宽并固定对侧面，再扩展深度、高度和旋转。改高保持底面锚点，拖动或数值输入共用候选与校验。拖动期间不发布，确认时一次发布，历史接入后只记一步，Esc 恢复原值 |
-| 本地文件回环 | 用总规划 M3 的导入导出与本地保存入口验证 Box。移动、尺寸、旋转和复制结果在重开后可继续使用，加载复用 `validateSceneDocument` |
+| 网格编辑 | [S2](./构件选择与编辑手柄实施计划（进行中）.md#s2-从-box-到可编辑-block) 先验证长方体拓扑和旧数据迁移，再接入选面、移动面与单面挤出。原单轴改宽归入 S2-6，移动侧面时对侧和局部原点固定，派生中心随之偏移。整体旋转手柄留到 M4 |
+| 本地文件回环 | 用总规划 M3 的导入导出与本地保存入口验证 Block。重开后保留放置变换、拓扑和组件 ID，原件与副本可独立选面编辑，加载复用 `validateSceneDocument` |
 
 #### 摆放与移动的吸附模式
 
@@ -178,9 +178,10 @@ Pascal 的 Block 声明结构类吸附，整体摆放与移动使用默认开启
 
 Pascal 的 Block 有顶点、边和面选择、组件移动/旋转/缩放，`Operations` 按选择提供挤出、内插、环切、合并、溶解、倒角等操作。「更多」里有全选、反选、清选、X-ray 与删除组件。对勾退出编辑模式，每条已确认命令独立提交。GL 分阶段接入这些能力，第一条拓扑操作用 Box 形状的初始网格验证单面挤出。[Pascal 编辑工具条和命令](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/selection.tsx#L3767-L3958) · [Pascal Block 数据](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/block.ts#L249-L263)
 
-- 在支持编辑拓扑的构件定义独立的可序列化拓扑，稳定的组件身份来自拓扑数据。显示 Mesh、射线命中索引和空间代理根据它派生。参数 Box 的几何继续由 `size` 驱动。首版以独立的自由 Mesh 示例验证，现有 Box 转成可编辑网格涉及节点类型、原 ID 和引用的语义，等专项设计正式替换操作
-- 支持拓扑的节点在浮动操作条提供「编辑 Mesh」。编辑会话持有当前工具和目标节点 ID，构件的编辑贡献维护点、边、面选择与当前命令草稿。Viewer 提供命中、线框与手柄显示，菜单根据当前组件和可用命令生成。确认提交一次，Esc 取消当前操作并回到组件选择。对勾退出模式并清理临时选择与未提交的草稿，已提交的命令通过历史撤回
-- [ ] 从选中节点的「编辑 Mesh」进入，选面后挤出，预览使用同一份候选拓扑，非法或退化结果给出原因。确认一次发布一次，Esc 取消产生零发布，对勾退出后一步撤销恢复原拓扑，保存重开后能再次选面编辑
+- [S2 的迁移约定](./构件选择与编辑手柄实施计划（进行中）.md#s2-从-box-到可编辑-block)沿用现有 Box 的节点身份。旧尺寸经校验生成初始拓扑后移除 `size`，保留节点 ID、父级、放置变换、颜色与扩展字段。显示网格、拾取映射和空间占用都从拓扑派生
+- 支持拓扑的节点在浮动操作条提供「编辑网格」。编辑会话持有当前工具和目标节点 ID，两侧视口共用选面状态与当前命令草稿。Viewer 提供命中、线框与手柄显示，菜单根据当前组件和可用命令生成。确认提交一次，Esc 取消当前操作并回到组件选择。对勾退出模式并清理临时选择与未提交的草稿，已提交的命令通过历史撤回
+- [ ] S2 首版从「编辑网格」进入，移动面保留点边面 ID，连续两次挤出得到 L 形，凹口可摆放小 Box。无效操作给出原因，确认一次发布一次，Esc 取消零发布。JSON 往返后仍可按 ID 选中新增面
+- [ ] M3 验证每次挤出可独立撤销与重做，复制后修改副本不影响原件，保存并关闭项目后重开可继续选面编辑
 - [ ] 用实际操作逐步验证点边面切换、组件变换及其他拓扑命令。墙、门窗和楼栋继续从各自领域提供端点、宿主或整体变换能力，共用选择、工具会话和提交机制
 
 ## 逐轮检查
