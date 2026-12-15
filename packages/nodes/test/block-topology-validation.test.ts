@@ -2,8 +2,8 @@
 /* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { expect, test } from 'vitest'
-import { type BlockTopology, createBoxTopology } from '../src/box/topology.js'
-import { validateBlockTopologyLinks } from '../src/box/validate-block-topology.js'
+import { type BlockTopology, createBoxTopology } from '../src/block/topology.js'
+import { validateBlockTopologyLinks } from '../src/block/validate-block-topology.js'
 
 /* topology 是损坏的样例，path 定位字段，reason 区分同一路径上的不同领域诊断 */
 function expectIssue(topology: BlockTopology, path: (string | number)[], reason?: string) {

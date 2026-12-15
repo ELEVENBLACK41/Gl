@@ -1,5 +1,5 @@
 /** 提供 Build 侧栏的绘制工具与构件摆放入口 */
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 /** 让用户选择要执行的编辑操作的UI，本身并不真正的执行场景编辑
  * 当前只有绘制工具 如room下的三种  以及构件摆放工具 如box摆放
@@ -7,18 +7,18 @@
  * 绘制工具一般通常需要用户在画布上连续点击取点，通过鼠标的移动寻找合适的放置位置
  * 构件摆放通常需要先有一个构件的实例，通过鼠标移动寻找合适的放置位置
  * 虽然他们最后都在画布上完成操作 ，但是底层的处理流程并不相同
- * 
+ *
  * 导入编辑器的侧边栏，以及导入一个TS类型，PlacementNode 用在onStart中表示onStart接收一个PlacementNode，也就是准备摆放的场景节点
- * 
- * createBoxNode 创建一个box场景数据对象也就是业务数据，
- * boxDefinition 为box的节点定义
- * 
+ *
+ * createBlockNode 创建一个长方体 Block 场景数据对象也就是业务数据，
+ * blockDefinition 为 Block 的节点定义
+ *
  * DrawTool导入绘制工具的TS类型，drawingTools所有可供用户选择的绘制工具的集合
  * 目前有三个 也就是rectangleTool，polygonTool，wallTool，三个工具描述对象
  */
 
 import { EditorSidebar, type PlacementNode } from '@gl/editor-web'
-import { boxDefinition, createBoxNode } from '@gl/nodes'
+import { blockDefinition, createBlockNode } from '@gl/nodes'
 import { BoxIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
 import { type DrawTool, drawingTools } from '@/lib/drawing-tools'
@@ -32,7 +32,7 @@ const toolCardClassName =
  * @param disabled 决定工具卡片是否被禁用 例如用户正在调整场地边界，就不能同时启动新的 Box 摆放
  * @param onStart 回调，它接收一个具体的场景节点 例如 onStart(boxNode) 作用是把这个 Box 节点交给编辑器的摆放系统
  * @param onDraw 回调，接受一个绘制工具的对象 例如 onDraw(rectangleTool) 实际作用是告诉编辑器 用户希望启动 Rectangle 绘制模式 注意：它不负责绘制墙体 真正的逻辑在 useNodeDrawing 里面
- *  */ 
+ *  */
 export function BuildPalette({
   levelId,
   activeToolId,
@@ -49,7 +49,7 @@ export function BuildPalette({
   /* 为当前楼层创建 Box 模板，并交给共用摆放工具 草稿机制*/
   function startBoxPlacement() {
     if (!levelId) return
-    onStart(createBoxNode({ parentId: levelId }))
+    onStart(createBlockNode({ parentId: levelId }))
   }
 
   return (
@@ -86,7 +86,7 @@ export function BuildPalette({
           type="button"
           variant="secondary"
           aria-label="放置 Box"
-          aria-pressed={activeToolId === boxDefinition.type}
+          aria-pressed={activeToolId === blockDefinition.type}
           disabled={disabled || levelId === null}
           className={toolCardClassName}
           onClick={startBoxPlacement}

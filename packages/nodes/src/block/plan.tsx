@@ -3,19 +3,13 @@
 import {
   CONTACT_TOLERANCE,
   type FloorPlacementVolume,
-  type FloorPlanGeometryBuilder,
   type FloorPlanPoint,
   type FloorPlanRing,
   getAxisAlignedBounds,
   getVolumeCorners,
 } from '@gl/core'
-import { type BoxNode, BoxNodeSchema } from './schema.js'
-import type { BlockTopology } from './topology.js'
+import type { BlockNode } from './schema.js'
 import { getBlockPrismProfile } from './validate-block-prism.js'
-
-type BlockPlacement = Omit<BoxNode, 'size'> & {
-  topology: BlockTopology
-}
 
 /* outer 从最小 X、最小 Z 起步，只有局部轴对齐的矩形才能直接复用节点朝向 */
 function isLocalRectangle(outer: FloorPlanRing) {
@@ -30,10 +24,9 @@ function sameCoordinate(actual: number, expected: number) {
   return Math.abs(actual - expected) <= Math.min(rounding, CONTACT_TOLERANCE)
 }
 
-/* node 已按对应版本解析。旧尺寸直接使用长方体，拓扑按底面实际位置与高度派生占用 */
-export function getBlockPlacementVolume(node: BoxNode | BlockPlacement): FloorPlacementVolume {
+/* node 已按对应版本解析。拓扑按底面实际位置与高度派生占用 */
+export function getBlockPlacementVolume(node: BlockNode): FloorPlacementVolume {
   const { parentId: levelId, position, rotation } = node
-  if ('size' in node) return { levelId, position, size: node.size, rotation }
 
   const { outer, minY, maxY } = getBlockPrismProfile(node.topology)
   const cos = Math.cos(rotation)
@@ -75,13 +68,8 @@ export function getBlockPlacementVolume(node: BoxNode | BlockPlacement): FloorPl
 }
 
 /* node 的二维显示直接使用占用外环，长方体与吸附查询共用同一角点顺序 */
-export function buildBlockPlanGeometry(node: BoxNode | BlockPlacement) {
+export function buildBlockPlanGeometry(node: BlockNode) {
   const volume = getBlockPlacementVolume(node)
   if ('footprint' in volume) return [volume.footprint]
   return [{ outer: getVolumeCorners(getAxisAlignedBounds(volume)) }]
-}
-
-/* 正式格式切换前，node 仍读取旧 Box 尺寸，不把同名扩展字段当作拓扑 */
-export const buildBoxPlanGeometry: FloorPlanGeometryBuilder = (node) => {
-  return buildBlockPlanGeometry(BoxNodeSchema.parse(node))
 }

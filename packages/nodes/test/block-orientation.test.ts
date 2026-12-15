@@ -2,9 +2,9 @@
 /* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { expect, test } from 'vitest'
-import { type BlockTopology, createBoxTopology } from '../src/box/topology.js'
-import { validateBlockOrientation } from '../src/box/validate-block-orientation.js'
-import { validateBlockTopologyLinks } from '../src/box/validate-block-topology.js'
+import { type BlockTopology, createBoxTopology } from '../src/block/topology.js'
+import { validateBlockOrientation } from '../src/block/validate-block-orientation.js'
+import { validateBlockTopologyLinks } from '../src/block/validate-block-topology.js'
 
 /* topology 为待测几何，path 和 reason 必须同时匹配同一条诊断 */
 function expectGeometryIssue(topology: BlockTopology, path: (string | number)[], reason: string) {

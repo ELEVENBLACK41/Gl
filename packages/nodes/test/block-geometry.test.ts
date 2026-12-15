@@ -3,10 +3,10 @@
 
 import { Box3, BufferGeometry, Group, Mesh, Raycaster, Triangle, Vector3 } from 'three'
 import { expect, test } from 'vitest'
-import { buildBlockGeometry, buildBoxRenderModel, getBlockFaceId } from '../src/box/geometry.js'
-import { migrateBoxNode } from '../src/box/migrate-box-node.js'
-import { type BlockTopology, createBoxTopology } from '../src/box/topology.js'
-import { validateBlockPrism } from '../src/box/validate-block-prism.js'
+import { buildBlockGeometry, buildBlockRenderModel, getBlockFaceId } from '../src/block/geometry.js'
+import { migrateBoxNode } from '../src/block/migrate-box-node.js'
+import { type BlockTopology, createBoxTopology } from '../src/block/topology.js'
+import { validateBlockPrism } from '../src/block/validate-block-prism.js'
 
 /* topology 是待测构件的局部拓扑，按渲染器相同的显示偏移还原它的顶点位置 */
 function createMesh(topology: BlockTopology) {
@@ -58,20 +58,22 @@ test('长方体十二个三角形按每面两个映射，重排面后仍能命�
   expect(topology).toEqual(original)
 })
 
-/* 正式加载仍使用旧 Schema，历史扩展字段不能被渲染器当成新版格式标识 */
-test('带同名扩展字段的旧 Box 仍按原尺寸显示', () => {
+/* 渲染器按实际拓扑计算范围，构件底部仍在局部零点 */
+test('正式 Block 直接使用已编辑的顶点', () => {
+  const topology = createBoxTopology([2, 3, 4])
+  for (const vertex of topology.vertices) {
+    if (vertex.position[0] > 0) vertex.position[0] += 2
+  }
   const node = {
     id: 'box_old',
     type: 'primitive:box',
     parentId: 'upper',
-    size: [2, 3, 4],
-    topology: { kind: 'external-metadata' },
-    blockVersion: 0,
+    blockVersion: 1,
+    topology,
   }
-  const model = buildBoxRenderModel(node)
-  expect(model?.geometry.boundingBox?.getSize(new Vector3()).toArray()).toEqual(node.size)
-  expect(model?.origin.toArray()).toEqual([0, 1.5, 0])
-  expect(node.topology).toEqual({ kind: 'external-metadata' })
+  const model = buildBlockRenderModel(node)
+  expect(model?.geometry.boundingBox?.getSize(new Vector3()).toArray()).toEqual([4, 3, 4])
+  expect(model?.origin.toArray()).toEqual([1, 1.5, 0])
 })
 
 /* 复用旧 Box 迁移结果，检查高度只从底面起算一次 */

@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -49,7 +49,7 @@ import {
   PlanNodePlacementPreview,
   useToolSession,
 } from '@gl/editor-web'
-import { SiteNodeSchema } from '@gl/nodes'
+import { migrateBoxNodes, SiteNodeSchema } from '@gl/nodes'
 import { MoveIcon } from '@gl/ui-web'
 import { type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -428,7 +428,7 @@ export function EditorSession({ initialDocument }: { initialDocument: SceneDocum
     /* 仅在会话挂载时创建 Store 和节点注册表 */
     () => {
       const registry = createEditorSceneRegistry()
-      return { sceneStore: createSceneStore(initialDocument, registry), registry }
+      return { sceneStore: createSceneStore(migrateBoxNodes(initialDocument), registry), registry }
     },
   )
   const snapshot = useSyncExternalStore(

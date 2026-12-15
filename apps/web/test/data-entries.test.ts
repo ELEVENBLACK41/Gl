@@ -1,5 +1,5 @@
 /** 保证三个纯数据入口可在没有 React 和 WebGL 的环境加载 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { expect, test, vi } from 'vitest'
 
@@ -37,6 +37,6 @@ test('核心、基础节点与建筑领域保持独立的数据入口', async ()
     import('@gl/architecture'),
   ])
   expect(core.createSceneStore).toBeTypeOf('function')
-  expect(nodes.boxDefinition.schema).toBe(nodes.BoxNodeSchema)
+  expect(nodes.blockDefinition.schema).toBe(nodes.BlockNodeSchema)
   expect(architecture.wallDefinition.schema).toBe(architecture.WallNodeSchema)
 })

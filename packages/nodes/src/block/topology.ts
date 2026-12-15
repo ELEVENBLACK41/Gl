@@ -2,7 +2,7 @@
 /* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { z } from 'zod'
-import { type BoxNode, BoxNodeSchema } from './schema.js'
+import { type BoxNode, BoxNodeSchema } from './box-schema.js'
 
 /* 组件 ID 在节点内稳定，面按外侧观察的逆时针顺序记录顶点，末尾不重复首点 */
 const componentId = z.string().min(1)

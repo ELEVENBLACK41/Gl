@@ -1,13 +1,13 @@
 /** 按构件显示贡献组装双视口，数据注册表始终独立于 React */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { wallDisplay } from '@gl/architecture/render'
-import { boxDisplay } from '@gl/nodes/render'
+import { blockDisplay } from '@gl/nodes/render'
 import type { PlanNodeRenderer, SceneNodeRenderer } from '@gl/viewer-web'
 import { memo } from 'react'
 import { sceneDefinitions } from './scene-registry'
 
-const displays = [wallDisplay, boxDisplay]
+const displays = [wallDisplay, blockDisplay]
 
 export const sceneRenderers: ReadonlyMap<string, SceneNodeRenderer> = new Map(
   displays.map(

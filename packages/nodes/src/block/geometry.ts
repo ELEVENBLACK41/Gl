@@ -11,8 +11,8 @@ import {
   Vector2,
   Vector3,
 } from 'three'
-import { BoxNodeSchema } from './schema.js'
-import { type BlockTopology, createBoxTopology } from './topology.js'
+import type { BlockNode } from './schema.js'
+import type { BlockTopology } from './topology.js'
 
 /* ring 是按外侧绕向排列的局部角点，累加整个面环的法线，允许凹角和连续共线点 */
 function faceNormal(ring: Vector3[]) {
@@ -100,16 +100,11 @@ export function buildBlockGeometry(topology: BlockTopology) {
   return { geometry, origin, getVertexPosition }
 }
 
-/* 正式数据切换前，node 仍按原 Box 定义解释，历史扩展字段不参与渲染格式判断 */
-export function buildBoxRenderModel(node: Readonly<BaseNode>) {
-  const box = BoxNodeSchema.parse(node)
-  try {
-    const shape = buildBlockGeometry(createBoxTopology(box.size))
-    return shape && { ...shape, node: box }
-  } catch (error) {
-    if (error instanceof RangeError) return null
-    throw error
-  }
+/* node 由注册表匹配，正式快照和摆放草稿都使用构件自身的局部拓扑 */
+export function buildBlockRenderModel(node: Readonly<BaseNode>) {
+  const block = node as BlockNode
+  const shape = buildBlockGeometry(block.topology)
+  return shape && { ...shape, node: block }
 }
 
 /* geometry 属于命中的网格，faceIndex 是 Three.js 在该几何上的三角形序号 */

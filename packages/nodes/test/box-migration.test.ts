@@ -3,10 +3,10 @@
 
 import { SceneDocumentSchema } from '@gl/core/schema'
 import { expect, test } from 'vitest'
-import { migrateBoxNode } from '../src/box/migrate-box-node.js'
-import { BoxNodeSchema } from '../src/box/schema.js'
-import { createBoxTopology } from '../src/box/topology.js'
-import { validateBlockPrism } from '../src/box/validate-block-prism.js'
+import { BoxNodeSchema } from '../src/block/box-schema.js'
+import { migrateBoxNode } from '../src/block/migrate-box-node.js'
+import { createBoxTopology } from '../src/block/topology.js'
+import { validateBlockPrism } from '../src/block/validate-block-prism.js'
 
 const identity = { id: 'box_old', type: 'primitive:box', parentId: 'level_upper' }
 

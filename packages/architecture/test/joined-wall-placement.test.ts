@@ -1,5 +1,5 @@
 /** 验证 Box 摆放与正式墙体接角轮廓一致 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import {
   checkFloorPlacement,
@@ -9,9 +9,10 @@ import {
   validateSceneDocument,
 } from '@gl/core'
 import {
-  boxDefinition,
+  blockDefinition,
   buildingDefinition,
-  createBoxNode,
+  type CreateBlockNodeInput,
+  createBlockNode,
   createDefaultScene,
   levelDefinition,
   siteDefinition,
@@ -33,7 +34,7 @@ function createCorner(...ends: [x: number, z: number, thickness?: number][]) {
     buildingDefinition,
     levelDefinition,
     wallDefinition,
-    boxDefinition,
+    blockDefinition,
   ]) {
     registry.register(definition)
   }
@@ -52,11 +53,16 @@ function createCorner(...ends: [x: number, z: number, thickness?: number][]) {
   )
   expect(store.addNodes(walls).success).toBe(true)
   const snapshot = store.getState()
-  const box = createBoxNode({ parentId, position: [-0.5, 0, -0.5] })
+  const box = createBlockNode({ parentId, position: [-0.5, 0, -0.5] })
 
   /* fields 覆盖默认 Box 参数，mode 指定本次查询是否应用对齐偏移 */
-  function check(fields: Partial<typeof box> = {}, mode?: 'snap' | 'reference') {
-    return checkFloorPlacement({ ...box, ...fields }, snapshot, registry, { alignmentMode: mode })
+  function check(fields: Partial<CreateBlockNodeInput> = {}, mode?: 'snap' | 'reference') {
+    return checkFloorPlacement(
+      createBlockNode({ parentId, position: box.position, ...fields }),
+      snapshot,
+      registry,
+      { alignmentMode: mode },
+    )
   }
   /* extra 提供绘制前已摆放的构件，三种画法共用当前楼层 */
   function drawing(...extra: (typeof box)[]) {
@@ -94,10 +100,14 @@ test('先放 Box 再补墙角与先画墙再放 Box 一致', () => {
   const { drawing, box } = createCorner([2, 0])
   expect(drawing(box)([[0, 0]], [0, 2], 'line').kind).toBe('invalid')
   /* 这个小盒子仅被原墙延伸出的半个外角覆盖 */
-  const tiny = { ...box, position: [-0.04, 0, -0.08], size: [0.02, 1, 0.02] } satisfies typeof box
+  const tiny = createBlockNode({
+    parentId: box.parentId,
+    position: [-0.04, 0, -0.08],
+    size: [0.02, 1, 0.02],
+  })
   expect(drawing(tiny)([[0, 0]], [0, 2], 'line').kind).toBe('invalid')
   expect(
-    createCorner([2, 0], [0, 2]).check({ position: tiny.position, size: tiny.size }).status,
+    createCorner([2, 0], [0, 2]).check({ position: tiny.position, size: [0.02, 1, 0.02] }).status,
   ).toBe('conflict')
   expect(drawing({ ...box, position: [-0.6, 0, -0.5] })([[0, 0]], [0, 2], 'line').kind).not.toBe(
     'invalid',
@@ -125,7 +135,9 @@ test('已有重叠不阻止无关绘制，矩形任一边和多边形已取边�
 /* 原墙已有少量穿透时，接角不能继续扩大同一处碰撞 */
 test('有历史穿透的原墙改变占地后重新检查', () => {
   const { drawing, box } = createCorner([2, 0])
-  const validate = drawing({ ...box, position: [-0.02, 0, -0.08], size: [0.08, 1, 0.02] })
+  const validate = drawing(
+    createBlockNode({ parentId: box.parentId, position: [-0.02, 0, -0.08], size: [0.08, 1, 0.02] }),
+  )
   expect(validate([[0, 0]], [0, 2], 'line').kind).toBe('invalid')
 })
 
@@ -133,8 +145,8 @@ test('有历史穿透的原墙改变占地后重新检查', () => {
 test('Polygon 开放边允许继续取点，闭合时以最终轮廓判定', () => {
   const { drawing, box } = createCorner()
   const validate = drawing(
-    { ...box, position: [0.06, 0, 0.1], size: [0.01, 1, 0.01] },
-    { ...box, id: 'other', position: [-0.43, 0, 0.19], size: [0.01, 1, 0.01] },
+    createBlockNode({ parentId: box.parentId, position: [0.06, 0, 0.1], size: [0.01, 1, 0.01] }),
+    createBlockNode({ parentId: box.parentId, position: [-0.43, 0, 0.19], size: [0.01, 1, 0.01] }),
   )
   expect(validate([[0, 0]], [1, 0]).kind).toBe('append')
   expect(
@@ -260,7 +272,7 @@ test('窄矩形保留侧边净空，放行原墙历史穿透，拦截新对角�
   )
   /* x、z 为微型探针中心，用于检查侧边净空、斜墙内部与外框历史碰撞 */
   function probe(x: number, z: number) {
-    return { ...box, position: [x, 0, z], size: [0.002, 1, 0.002] } satisfies typeof box
+    return createBlockNode({ parentId: box.parentId, position: [x, 0, z], size: [0.002, 1, 0.002] })
   }
   /* obstacle 是已有 Box，frame 包含外框和第一条对角线 */
   function draw(obstacle: typeof box, frame = walls) {
@@ -320,7 +332,11 @@ test('切开旧墙不把未扩大的历史重叠当作新增碰撞', () => {
   const wall = createWallNode({ parentId, height: 3, start: [-10, 0], end: [10, 0] })
   const corner = createWallNode({ parentId, height: 3, start: [10, 0], end: [10, 2] })
   for (const x of [-9, 9, 0]) {
-    const obstacle = { ...box, position: [x, 0, 0], size: [0.02, 1, 0.02] } satisfies typeof box
+    const obstacle = createBlockNode({
+      parentId: box.parentId,
+      position: [x, 0, 0],
+      size: [0.02, 1, 0.02],
+    })
     const validate = createWallPolygonValidator([wall, obstacle], parentId, { registry, height: 3 })
     expect(validate([[0, 0]], [0, 2], 'line').kind).toBe(x === 0 ? 'invalid' : 'close')
     const joined = createWallPolygonValidator([wall, corner, obstacle], parentId, {
@@ -371,7 +387,7 @@ test('修改可写文档的墙端和父级后，重新派生接角与楼层分�
 test('旧版自定义接角仍参与查询，过期轮廓不能覆盖领域计算', () => {
   const { snapshot, registry, box } = createCorner([2, 0], [0, 2])
   const legacy = new NodeRegistry()
-  legacy.register(boxDefinition)
+  legacy.register(blockDefinition)
   legacy.register({ ...wallDefinition, buildFloorPlans: undefined })
   const plans = getFloorContext(snapshot, registry).footprints
   expect(checkFloorPlacement(box, snapshot, legacy).status).toBe('clear')

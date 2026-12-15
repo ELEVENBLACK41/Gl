@@ -2,7 +2,7 @@
 /* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { assert, expect, test } from 'vitest'
-import { BlockTopologySchema, createBoxTopology } from '../src/box/topology.js'
+import { BlockTopologySchema, createBoxTopology } from '../src/block/topology.js'
 
 /* 三轴取不同尺寸，检查底面中心锚点和每个角点的位置 */
 test('2 × 3 × 4 m 长方体的八个角点以底面中心为局部原点', () => {

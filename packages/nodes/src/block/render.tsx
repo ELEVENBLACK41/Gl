@@ -1,18 +1,18 @@
 /**
- * 从局部拓扑绘制 Box 及摆放预览，保留原节点的放置变换
+ * 从局部拓扑绘制 Block 及摆放预览，保留原节点的放置变换
  * 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye
  */
 
 import type { BaseNode } from '@gl/core/schema'
 import type {} from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
-import { buildBoxRenderModel } from './geometry.js'
+import { buildBlockRenderModel } from './geometry.js'
 
 /* 摆放时让预览网格退出射线拾取 */
 function skipRaycast() {}
 
 /* 根据 node 的局部原点绘制构件，preview 指定半透明预览 */
-export function BoxRenderer({
+export function BlockRenderer({
   node,
   preview = false,
 }: {
@@ -20,8 +20,8 @@ export function BoxRenderer({
   preview?: boolean
 }) {
   const model = useMemo(
-    /* 过渡期从原 Box 尺寸生成拓扑，不改变文档读取规则 */
-    () => buildBoxRenderModel(node),
+    /* 从已校验的局部拓扑生成网格 */
+    () => buildBlockRenderModel(node),
     [node],
   )
   useEffect(

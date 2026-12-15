@@ -1,15 +1,16 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
 
 import { createWallNode, wallDefinition } from '@gl/architecture'
 import { createSceneStore, getFloorContext, validateSceneDocument } from '@gl/core'
 import { createDrawToolCursor, getFloorMoveTarget } from '@gl/editor-web'
 import {
-  boxDefinition,
+  blockDefinition,
   buildingDefinition,
-  createBoxNode,
+  createBlockNode,
   createDefaultScene,
   levelDefinition,
+  migrateBoxNodes,
   siteDefinition,
 } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
@@ -45,7 +46,7 @@ test('内置构件都已注册，平面与三维显示能力成对提供', () =>
     buildingDefinition,
     levelDefinition,
     wallDefinition,
-    boxDefinition,
+    blockDefinition,
   ]) {
     expect(registry.get(definition.type)?.schema).toBe(definition.schema)
   }
@@ -54,7 +55,7 @@ test('内置构件都已注册，平面与三维显示能力成对提供', () =>
     .map(/* 按持久类型匹配 */ (item) => item.type)
   expect(new Set(sceneRenderers.keys())).toEqual(new Set(expected))
   expect(new Set(planRenderers.keys())).toEqual(new Set(expected))
-  const box = createBoxNode({ parentId: 'level' })
+  const box = createBlockNode({ parentId: 'level' })
   expect(planRenderers.get(box.type)?.getFill?.(box)).toBe(box.color)
 })
 
@@ -82,8 +83,8 @@ test('创建、移动与画墙复核最新快照，失败不发布且不影响�
   const original = other.store.getState()
   const publish = vi.fn()
   store.subscribe(publish)
-  const box = createBoxNode({ parentId: level })
-  const duplicate = createBoxNode({ parentId: level })
+  const box = createBlockNode({ parentId: level })
+  const duplicate = createBlockNode({ parentId: level })
   expect(operations.validatePlacement(duplicate).status).toBe('clear')
   expect(operations.commitNewNode(box)).toBeNull()
   expect(operations.commitNewNode(duplicate)).toBeTruthy()
@@ -103,9 +104,13 @@ test('创建、移动与画墙复核最新快照，失败不发布且不影响�
 
 /* 非正方形绕 Y 轴转动后，平面轮廓保留原起角和绕向 */
 test('Box 平面四角使用楼层坐标，忽略高度并保留旋转方向', () => {
-  const box = createBoxNode({ parentId: 'level', position: [3, 7, 5] })
-  const rotated = { ...box, size: [4, 1, 2], rotation: Math.PI / 2 }
-  expect(boxDefinition.floorplan(rotated)[0]?.outer).toEqual([
+  const rotated = createBlockNode({
+    parentId: 'level',
+    position: [3, 7, 5],
+    size: [4, 1, 2],
+    rotation: Math.PI / 2,
+  })
+  expect(blockDefinition.floorplan(rotated)[0]?.outer).toEqual([
     [2, 7],
     [2, 3],
     [4, 3],
@@ -149,7 +154,7 @@ test('同层墙批次只在依赖变化时失效', () => {
   store.addNodes([a, b])
   const before = getFloorContext(store.getState(), registry).footprints.get(a.id)
   expect(before).toBeDefined()
-  store.addNode(createBoxNode({ parentId: level, position: [3, 0, 5] }))
+  store.addNode(createBlockNode({ parentId: level, position: [3, 0, 5] }))
   expect(getFloorContext(store.getState(), registry).footprints.get(a.id)).toBe(before)
   store.updateNode(b.id, { start: [1, 0] })
   /* 从共端点移动到墙身得到新的 T 接轮廓，继续移离才恢复平端 */
@@ -175,4 +180,49 @@ test('双视口订阅共享同一个绘制候选', () => {
   expect(first.mock.calls[0]![0].candidate).toBe(second.mock.calls[0]![0].candidate)
   cursor.setTargets([], undefined, undefined, undefined, validate)
   expect(validate).toHaveBeenCalledTimes(2)
+})
+
+/* 用宿主注册表验证旧场景只在加载时迁移，正式提交不能恢复尺寸或破坏组件引用 */
+test('旧 Box 与新建 Block 共用正式拓扑，重载保留组件身份和扩展', () => {
+  const { registry, store, upper } = session()
+  const scene = JSON.parse(JSON.stringify(store.getState()))
+  const fresh = createBlockNode({ parentId: upper, size: [2, 3, 4], position: [1, 0.5, 2] })
+  const old = {
+    id: 'box_old',
+    type: fresh.type,
+    parentId: upper,
+    size: [2, 3, 4],
+    position: fresh.position,
+    custom: { size: 5 },
+  }
+  scene.nodes[old.id] = old
+  const loaded = createSceneStore(migrateBoxNodes(scene), registry)
+  const snapshot = loaded.getState()
+  expect(snapshot.nodes[old.id]).toEqual({ ...fresh, id: old.id, custom: old.custom })
+  expect(snapshot.nodes[old.id]).not.toHaveProperty('size')
+  expect(old.size).toEqual([2, 3, 4])
+  const edited = JSON.parse(JSON.stringify(snapshot))
+  Object.assign(edited.nodes[old.id].topology.faces[0], { id: 'edited', label: '侧面' })
+  const restored = createSceneStore(migrateBoxNodes(edited), registry)
+  expect(restored.getState()).toEqual(edited)
+  expect(loaded.addNode({ ...old, id: 'legacy' }).success).toBe(false)
+  expect(loaded.addNode({ ...fresh, size: old.size }).success).toBe(false)
+  fresh.topology.faces[0]!.vertexIds[0] = 'missing'
+  expect(loaded.addNode(fresh).success).toBe(false)
+  expect(loaded.getState()).toBe(snapshot)
+  old.size[0] = 0
+  expect(() => migrateBoxNodes(scene)).toThrowError(
+    expect.objectContaining({
+      issues: [expect.objectContaining({ path: ['nodes', old.id, 'size', 0] })],
+    }),
+  )
+})
+
+/* 损坏的 JSON 缺少节点索引时，迁移应交回文档校验报告结构错误 */
+test('加载缺失节点索引的场景保留文档错误路径', () => {
+  const registry = createEditorSceneRegistry()
+  const invalid = JSON.parse('{"schemaVersion":1,"units":"meters","rootNodeIds":[],"nodes":null}')
+  expect(() => createSceneStore(migrateBoxNodes(invalid), registry)).toThrowError(
+    expect.objectContaining({ issues: [expect.objectContaining({ path: ['nodes'] })] }),
+  )
 })

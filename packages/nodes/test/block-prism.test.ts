@@ -9,13 +9,13 @@ import {
   NodeRegistry,
 } from '@gl/core'
 import { expect, test } from 'vitest'
-import { z } from 'zod'
-import { boxDefinition } from '../src/box/definition.js'
-import { buildBlockPlanGeometry } from '../src/box/plan.js'
-import { BoxNodeSchema } from '../src/box/schema.js'
-import { type BlockTopology, BlockTopologySchema, createBoxTopology } from '../src/box/topology.js'
-import { validateBlockOrientation } from '../src/box/validate-block-orientation.js'
-import { validateBlockPrism } from '../src/box/validate-block-prism.js'
+import { BoxNodeSchema } from '../src/block/box-schema.js'
+import { blockDefinition } from '../src/block/definition.js'
+import { buildBlockPlanGeometry } from '../src/block/plan.js'
+import { BlockNodeSchema } from '../src/block/schema.js'
+import { type BlockTopology, createBoxTopology } from '../src/block/topology.js'
+import { validateBlockOrientation } from '../src/block/validate-block-orientation.js'
+import { validateBlockPrism } from '../src/block/validate-block-prism.js'
 import {
   buildingDefinition,
   createDefaultScene,
@@ -117,41 +117,25 @@ const box = BoxNodeSchema.parse({
   size: [4, 1, 2],
 })
 
-/* 隔离注册表只替换节点的输入格式，沿用正式定义的占用、吸附和楼层归属规则 */
-const blockSchema = BoxNodeSchema.omit({ size: true }).extend({
-  blockVersion: z.literal(1),
-  topology: BlockTopologySchema,
-})
-
 /* topology 是已验收的几何样例，保留 box 的楼层和放置变换 */
 function blockWith(topology: BlockTopology) {
-  return blockSchema.parse({ ...box, blockVersion: 1, topology })
+  const { size, ...fields } = box
+  return BlockNodeSchema.parse({ ...fields, blockVersion: 1, topology })
 }
 
-/* 对照旧旋转长方体路径，覆盖默认、直角、正负斜放和带同名扩展的旧对象 */
-test('正式 Box 的二维轮廓保留原起角、旋转方向和角点坐标', () => {
+/* 对照旧旋转长方体路径，覆盖默认、直角和正负斜放 */
+test('正式 Block 的二维轮廓保留原起角、旋转方向和角点坐标', () => {
   for (const rotation of [0, Math.PI / 2, Math.PI / 7, -Math.PI / 3]) {
-    const node = { ...box, rotation, topology: { kind: 'metadata' }, blockVersion: 0 }
-    const expected = [{ outer: getVolumeCorners(getAxisAlignedBounds(node)) }]
+    const expected = [{ outer: getVolumeCorners(getAxisAlignedBounds({ ...box, rotation })) }]
     const block = { ...blockWith(createBoxTopology(box.size)), rotation }
-    expect(boxDefinition.floorplan(node)).toEqual(expected)
-    expect(buildBlockPlanGeometry(block)).toEqual(expected)
-    expect(boxDefinition.getFloorPlacementVolume(block)).toEqual(
-      boxDefinition.getFloorPlacementVolume(node),
-    )
+    expect(blockDefinition.floorplan(block)).toEqual(expected)
+    expect(blockDefinition.getFloorPlacementVolume(block)).toEqual({
+      levelId: box.parentId,
+      position: box.position,
+      size: box.size,
+      rotation,
+    })
   }
-})
-
-/* 旧格式能保存但无法无损迁移的尺寸仍按原四角规则显示，迁移失败由加载入口处理 */
-test('旧 Box 半宽无法精确还原时保留原有平面轮廓', () => {
-  const node = BoxNodeSchema.parse({
-    ...box,
-    position: [0, 0, 0],
-    size: [3 * Number.MIN_VALUE, 1, 1],
-  })
-  expect(boxDefinition.floorplan(node)).toEqual([
-    { outer: getVolumeCorners(getAxisAlignedBounds(node)) },
-  ])
 })
 
 /* 面与顶点重排不改变起角，内部接缝和同向共线分片端点不形成额外角点 */
@@ -171,7 +155,7 @@ test('L 形二维外环只保留六个转角，旋转后凹口位置不变形', 
     const node = { ...blockWith(topology), rotation: Math.PI / 2 }
     const original = structuredClone(node)
     const plan = buildBlockPlanGeometry(node)
-    expect(boxDefinition.getFloorPlacementVolume(node)).toEqual({
+    expect(blockDefinition.getFloorPlacementVolume(node)).toEqual({
       levelId: 'upper',
       footprint: plan[0],
       minY: 6,
@@ -208,7 +192,7 @@ test('局部原点偏离几何中心时仍固定另一侧，修改高度不改�
   for (const { position } of node.topology.vertices) position[1] += 5
   expect(buildBlockPlanGeometry(node)).toEqual(before)
   node.rotation = Math.PI / 2
-  expect(boxDefinition.getFloorPlacementVolume(node)).toEqual({
+  expect(blockDefinition.getFloorPlacementVolume(node)).toEqual({
     levelId: 'upper',
     position: [3, 12, 4],
     size: [6, 1, 2],
@@ -231,7 +215,7 @@ test('非矩形四边形使用实际占地', () => {
       ring,
     ),
   )
-  expect(boxDefinition.getFloorPlacementVolume(node)).toEqual({
+  expect(blockDefinition.getFloorPlacementVolume(node)).toEqual({
     levelId: 'upper',
     minY: 6,
     maxY: 9,
@@ -246,20 +230,13 @@ test('非矩形四边形使用实际占地', () => {
   })
 })
 
-/* 用默认场景的两层与独立注册表验证拓扑节点，不切换正式文档格式 */
+/* 用默认场景的两层与正式定义验证拓扑节点 */
 function createPlacementScene() {
   const registry = new NodeRegistry()
   for (const definition of [siteDefinition, buildingDefinition, levelDefinition]) {
     registry.register(definition)
   }
-  registry.register({
-    ...boxDefinition,
-    schema: blockSchema,
-    /* node 为隔离样例中的拓扑节点，二维角点也交给真实吸附查询 */
-    floorplan(node) {
-      return buildBlockPlanGeometry(blockSchema.parse(node))
-    },
-  })
+  registry.register(blockDefinition)
   const scene = createDefaultScene(registry)
   if (!scene.success) throw scene.error
   const levels = Object.values(scene.data.nodes).filter(
@@ -308,7 +285,7 @@ test('宽度超出浮点范围时保留有限端点和高度区间', () => {
     ],
   }
   expect(buildBlockPlanGeometry(node)).toEqual([footprint])
-  expect(boxDefinition.getFloorPlacementVolume(node)).toEqual({
+  expect(blockDefinition.getFloorPlacementVolume(node)).toEqual({
     levelId: 'upper',
     footprint,
     minY: 7,

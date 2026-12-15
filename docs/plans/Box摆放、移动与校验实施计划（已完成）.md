@@ -10,7 +10,7 @@
 
 用 Box 跑通共用的构件编辑流程，覆盖悬停、单选、选中操作条、摆放和移动、空间校验、吸附和测量反馈、修改尺寸、复制删除与撤销。下一种构件通过宿主接入已有的选择、动作和提交流程，并提供自己的数据、显示与约束
 
-历史基线（`72a33db`），Box 卡片已接入摆放预览、确认和 Esc 取消，三维视口已有短点击分发。Box 文档保存楼层局部位置、绕 Y 轴旋转和三个尺寸，以底面中心为锚点。三维构件悬停与选中、移动已有节点、空间规则、历史及 Mesh 编辑待实施。第一轮的浏览器验收继续按下方清单执行。[摆放协调器](../../packages/editor-web/src/tools/placement/use-node-placement.ts) · [Box 数据](../../packages/nodes/src/box/schema.ts) · [场景 Store](../../packages/core/src/store/scene-store.ts)
+历史基线（`72a33db`），Box 卡片已接入摆放预览、确认和 Esc 取消，三维视口已有短点击分发。Box 文档保存楼层局部位置、绕 Y 轴旋转和三个尺寸，以底面中心为锚点。三维构件悬停与选中、移动已有节点、空间规则、历史及 Mesh 编辑待实施。第一轮的浏览器验收继续按下方清单执行。[摆放协调器](../../packages/editor-web/src/tools/placement/use-node-placement.ts) · [Box 数据](../../packages/nodes/src/block/box-schema.ts) · [场景 Store](../../packages/core/src/store/scene-store.ts)
 
 ## Pascal 参考与 GL 落点
 
@@ -39,7 +39,7 @@
 
 编辑会话优先把输入交给当前活动工具。空闲时按同一次视口拾取的最近可交互命中分发，场地边与其手柄重叠时沿用手柄优先。工具接管时，保留操作目标 ID，清掉悬停并隐藏普通操作条。移动结束后原节点仍可被选中。删除后清除失效 ID，楼层切换和会话结束时一起清理选中、候选和辅助显示
 
-场地和楼层各用自己的参考系。Viewer 用楼栋变换和楼层标高定位当前水平面，世界命中点经现有 `worldToPlan` 换算为局部 `[x, z]`。新增投影到楼层水平面，保存 `[x, 0, z]`。移动把投影面抬到原 Box 的底面高度，保留其局部 Y、尺寸、旋转和父级。预览与正式渲染都在同一楼层变换下绘制，Box 的半高偏移由显示层处理一次。[平面参考](../../packages/viewer-web/src/canvas/plan-reference.ts) · [现有屏幕投影](../../packages/viewer-web/src/canvas/plan-drag-handle.tsx) · [Box 显示](../../packages/nodes/src/box/render.tsx)
+场地和楼层各用自己的参考系。Viewer 用楼栋变换和楼层标高定位当前水平面，世界命中点经现有 `worldToPlan` 换算为局部 `[x, z]`。新增投影到楼层水平面，保存 `[x, 0, z]`。移动把投影面抬到原 Box 的底面高度，保留其局部 Y、尺寸、旋转和父级。预览与正式渲染都在同一楼层变换下绘制，Box 的半高偏移由显示层处理一次。[平面参考](../../packages/viewer-web/src/canvas/plan-reference.ts) · [现有屏幕投影](../../packages/viewer-web/src/canvas/plan-drag-handle.tsx) · [Box 显示](../../packages/nodes/src/block/render.tsx)
 
 ## 包职责
 
@@ -48,7 +48,7 @@
 | `packages/viewer-web/src/canvas/`、`renderers/` | 提供楼层局部落点、对象到节点 ID 的映射、对象包围范围与屏幕投影。轮廓、线和手柄接收视口输入和显示参数，场地与构件复用短点击和投影计算 |
 | `packages/editor-web/src/tools/placement/` | `useNodePlacement` 维护新建和移动的候选、确认与取消，两侧从同一份候选派生预览。工具切换与输入归属由 [工具会话](../../packages/editor-web/src/tools/use-tool-session.ts) 协调 |
 | `packages/editor-web/src/selection/`、`panels/` | 根据命中维护会话中的悬停和选中，按当前可用动作显示一处浮动操作条。视口中的共用反馈区呈现当前工具提示或失败原因 |
-| `packages/nodes/src/box/` | Box 的创建、显示、尺寸语义和落地占用体。预览复用已有几何和锚点。S2 在此维护长方体初始拓扑和编辑规则，尺寸、轮廓与占用体均从拓扑派生 |
+| `packages/nodes/src/block/` | Box 的创建、显示、尺寸语义和落地占用体。预览复用已有几何和锚点。S2 在此维护长方体初始拓扑和编辑规则，尺寸、轮廓与占用体均从拓扑派生 |
 | `apps/web/src/components/editor-session.tsx`、`apps/web/src/lib/` | 宿主组装工具、楼层参考、渲染与领域贡献，并把提交交给当前 Store。应用专用高亮和状态色从根样式 token 读取后传入视口 |
 | `packages/core/src/store/` | 管理正式文档与历史。现有 `addNode` 和 `updateNode` 通过 `validateSceneDocument` 校验候选文档，成功后发布一次不可变快照 |
 | `packages/core/src/placement/` | 通过 `NodeDefinition` 读取构件提供的楼层局部占用体，共用同层碰撞查询 |
@@ -79,7 +79,7 @@
 - 查询读取通过 `NodeDefinition.getFloorPlacementVolume` 提供的占用体，比较候选与同楼层的参与节点。移动时按原节点 ID 排除自身。公共算法用底面中心和尺寸算楼层局部的 XZ 占地与 Y 高度区间。三个轴都有超过接触容差的重叠才拦截，默认朝向的 Box 贴面、贴边或贴角均通过。接触容差取 `1e-6 m` 吸收坐标计算的浮点误差
 - 楼层局部 AABB 负责粗筛和对齐。对绕 Y 轴旋转的占用体，SAT 继续检查两块矩形各自的长宽轴，沿用相同接触容差。仅当任一构件显式声明占用体为近似形状时，冲突提示写「包围盒重叠」
 - 同一规则用于预览和确认。确认使用最新快照，在调用 Store 前同步重算。返回第一个冲突即可给出提示并阻止提交。以后有楼层可摆放轮廓和对应业务规则时，用同一个校验入口检查占地范围。当前 `Site.boundary` 表达场地外环，Box 是首个接入公共占用体契约的正式构件
-- 空间规则约束本次新增或移动的候选。过去用侧栏重复点出的重叠 Box 仍能载入和修整，移动到合法位置即可提交。文档关系继续走现有的 `validateSceneDocument`，楼层归属由已注册的 Box 定义校验。[Box 归属约束](../../packages/nodes/src/box/definition.ts) · [文档校验](../../packages/core/src/validation/scene-document.ts) · [实施规划 M3 与 M4](../Pascal类3D编辑器-从零到完整项目实施规划.md)
+- 空间规则约束本次新增或移动的候选。过去用侧栏重复点出的重叠 Box 仍能载入和修整，移动到合法位置即可提交。文档关系继续走现有的 `validateSceneDocument`，楼层归属由已注册的 Box 定义校验。[Box 归属约束](../../packages/nodes/src/block/definition.ts) · [文档校验](../../packages/core/src/validation/scene-document.ts) · [实施规划 M3 与 M4](../Pascal类3D编辑器-从零到完整项目实施规划.md)
 
 ## 实施轮次与验收
 
@@ -94,7 +94,7 @@
 | `packages/viewer-web/src/canvas/` 的 `plan-pointer-projection.ts`、`plan-drag-handle.tsx`、`scene-pointer-events.ts`、`3D-viewer.tsx`，以及 `interaction/short-click.ts` | 共用射线投影，Viewer 提供视口内落点和短点击 |
 | 新增 `packages/editor-web/src/tools/placement/use-node-placement.ts`、`3D-placement-preview.tsx`，修改该包的 `src/index.ts` 和 `src/panels/editor-viewports.tsx` | 对宿主提供构件工具，视口呈现一处反馈，预览订阅候选 |
 | `packages/editor-web/src/tools/site/use-site-boundary-drag.ts`、`apps/web/src/components/editor-session.tsx` 和 `build-palette.tsx` | 用场地工具现有草稿和摆放状态决定输入归属。宿主组装卡片激活、Box 默认参数与正式提交 |
-| `packages/nodes/src/box/render.tsx` | 同一绘制入口接收预览所需的透明度和拾取设置，复用底面锚点 |
+| `packages/nodes/src/block/render.tsx` | 同一绘制入口接收预览所需的透明度和拾取设置，复用底面锚点 |
 
 - [x] 点卡片后正式场景节点数不变。移动鼠标可以预览，点击非原点落下一个 Box，输出坐标是当前楼层的局部坐标
 - [x] Esc 清空草稿。离开视口或切到单 2D 后回到待落点。收起 Build 后还能从 Split 的三维侧摆放
@@ -125,7 +125,7 @@
 
 ### 第四轮 · 同层 Box 空间校验
 
-通过 `@gl/core` 的 `checkFloorPlacement` 提供纯数据判定，Box 在节点定义里声明占用体。宿主将同一个节点注册表交给场景 Store 和碰撞查询，新建和移动沿用共用的摆放协调器。[公共查询](../../packages/core/src/placement/check-floor-placement.ts) · [Box 节点定义](../../packages/nodes/src/box/definition.ts)
+通过 `@gl/core` 的 `checkFloorPlacement` 提供纯数据判定，Box 在节点定义里声明占用体。宿主将同一个节点注册表交给场景 Store 和碰撞查询，新建和移动沿用共用的摆放协调器。[公共查询](../../packages/core/src/placement/check-floor-placement.ts) · [Box 节点定义](../../packages/nodes/src/block/definition.ts)
 
 - [x] 两个同层 Box 重叠时拦截，贴边、贴角和分离时可提交。用具有不同尺寸的 Box 验证底面与高度区间
 - [x] 旋转 Box 的 AABB 相交但实体分离时允许摆放，贴边和贴角允许摆放，实际穿透超过容差时拦截
