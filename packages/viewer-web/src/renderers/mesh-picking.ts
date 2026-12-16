@@ -16,7 +16,14 @@ import { measureScreenSegment } from '../canvas/screen-segment'
 type Point = readonly [number, number, number]
 type Axis = 'x' | 'y' | 'z'
 
+export interface MeshMoveDelta {
+  local: Point
+  distance: number
+}
+
 export interface MeshMoveDrag {
+  /* 平移单轴按下时的世界参数，null 表示投影退化，其他操作不提供 */
+  initialParameter?: number | null
   constraint: Axis | 'xy' | 'xz' | 'yz' | `rotate-${Axis}` | `scale-${Axis}`
   pointerId: number
   cancel: () => void
@@ -27,7 +34,8 @@ export interface MeshSelection {
     anchor: Point
     active?: MeshMoveDrag['constraint']
     start: (drag: MeshMoveDrag) => boolean
-    end: (drag: MeshMoveDrag) => void
+    update: (drag: MeshMoveDrag, delta: MeshMoveDelta | null) => void
+    end: (drag: MeshMoveDrag, final: MeshMoveDelta | null) => void
     colors: { x: string; y: string; z: string; hover: string; active: string }
   }
   mode: 'vertex' | 'edge' | 'face'

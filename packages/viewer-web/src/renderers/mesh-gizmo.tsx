@@ -4,6 +4,7 @@
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import { useRef, useState } from 'react'
 import { DoubleSide, type Group, Vector3 } from 'three'
+import { createAxisDrag } from '../canvas/axis-drag'
 import { usePointerDrag } from '../interaction/use-pointer-drag'
 import type { MeshMoveDrag, MeshSelection } from './mesh-picking'
 
@@ -72,18 +73,40 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
   /* event 由独立热区命中，三类变换共用主指针捕获和取消入口 */
   function press(event: ThreeEvent<PointerEvent>) {
     const constraint: MeshMoveDrag['constraint'] = event.object.userData.handle
-    if (!constraint || active || firstHandle(event) !== event.object) return
+    if (!constraint || active || firstHandle(event) !== event.object || !pivot.current) return
+    /* 与绘制共用已补偿的局部锚点，固定楼层和节点的组合变换 */
+    const anchor = pivot.current
+    anchor.updateWorldMatrix(true, false)
+    const axisDrag =
+      constraint === 'x' || constraint === 'y' || constraint === 'z'
+        ? createAxisDrag(
+            constraint,
+            anchor.matrixWorld,
+            event.camera,
+            canvas.getBoundingClientRect(),
+            event.nativeEvent,
+          )
+        : undefined
     let drag: MeshMoveDrag
     const accepted = startPointerDrag(event.nativeEvent, canvas, {
       sessionHandlesEscape: true,
       /* cancel 交由编辑会话统一处理 Esc、清选和切换工具 */
       onStart(cancel) {
-        drag = { constraint, pointerId: event.nativeEvent.pointerId, cancel }
+        drag = {
+          constraint,
+          pointerId: event.nativeEvent.pointerId,
+          initialParameter: axisDrag?.initialParameter,
+          cancel,
+        }
         return gizmo.start(drag)
       },
-      /* 当前阶段正常释放与取消都只结束手势，不修改正式拓扑 */
-      onEnd() {
-        gizmo.end(drag)
+      /* pointer 为捕获到的原生指针，无效投影也要覆盖上一帧反馈 */
+      onMove(pointer) {
+        if (axisDrag) gizmo.update(drag, axisDrag.measure(pointer))
+      },
+      /* pointer 为空表示取消，松手位置独立复算，不复用最后一帧 */
+      onEnd(pointer) {
+        gizmo.end(drag, pointer && axisDrag ? axisDrag.measure(pointer) : null)
       },
     })
     if (!accepted) return

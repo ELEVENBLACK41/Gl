@@ -6,6 +6,7 @@
 
 import type { NodeRegistry } from '@gl/core'
 import type {
+  MeshMoveDelta,
   MeshMoveDrag,
   PlanNodeRenderer,
   PlanPoint,
@@ -39,6 +40,7 @@ interface MeshSession {
   hover: string | null
   /* 捕获期间同一会话的 nodeId、mode、selected 固定为源选择 */
   drag?: MeshMoveDrag
+  delta?: MeshMoveDelta | null
 }
 
 interface ToolViewports<DrawTool> {
@@ -135,11 +137,29 @@ export function useToolSession<DrawTool extends DrawingTool>(
     return true
   }
 
+  /* delta 是从按下点累计的局部位移，null 表示当前射线无法求解 */
+  function updateMeshMove(drag: MeshMoveDrag, delta: MeshMoveDelta | null) {
+    setMesh(
+      /* 仅更新仍持有该指针的会话，取消后不接收迟到的事件 */
+      (current) => current?.drag === drag ? { ...current, delta } : current,
+    )
+  }
+
+  /* drag 提供活动约束，delta 按米显示，未移动时为零，舍入只影响文案 */
+  function meshMoveFeedback(drag: MeshMoveDrag, delta?: MeshMoveDelta | null) {
+    const label = describeConstraint(drag.constraint)
+    if (drag.initialParameter === undefined) return `已锁定 ${label} · Esc 取消拖动`
+    if (drag.initialParameter === null || delta === null)
+      return `${label} · 无法测量，请调整视角后重试 · Esc 取消拖动`
+    const distance = Number((delta?.distance ?? 0).toFixed(3))
+    return `${label} ${distance > 0 ? '+' : ''}${distance.toFixed(3)} m · Esc 取消拖动`
+  }
+
   /* drag 的释放或取消只结束自身，不覆盖后来切换的选择 */
   function endMeshMove(drag: MeshMoveDrag) {
     setMesh(
       /* current 可能已因切换模式或卸载而失效 */
-      (current) => current?.drag === drag ? { ...current, drag: undefined } : current,
+      (current) => current?.drag === drag ? { ...current, drag: undefined, delta: undefined } : current,
     )
   }
 
@@ -282,6 +302,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     selectComponent,
     hoverComponent,
     startMeshMove,
+    updateMeshMove,
     endMeshMove,
     startMeshEdit,
     finishMeshEdit,
@@ -295,7 +316,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     selectLevelNode,
     activeToolId: drawTool?.id ?? (placement.intent === 'create' ? placement.activeType : null),
     feedback: mesh?.drag
-      ? `已锁定 ${describeConstraint(mesh.drag.constraint)} · Esc 取消拖动`
+      ? meshMoveFeedback(mesh.drag, mesh.delta)
       : mesh
         ? mesh.selected
           ? `已选中 1 个${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]} · Esc 清除选择`

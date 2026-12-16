@@ -273,6 +273,7 @@ function EditableSite({
                   colors: palette.gizmo,
                   active: mesh.drag?.constraint,
                   start: toolSession.startMeshMove,
+                  update: toolSession.updateMeshMove,
                   end: toolSession.endMeshMove,
                 }
               : undefined,
