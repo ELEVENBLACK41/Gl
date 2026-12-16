@@ -13,6 +13,8 @@ import type { ActionView, NodeAction } from '../selection/node-actions'
 
 export interface NodeMenu {
   label: string
+  feedback?: string | null
+  invalid?: boolean
   actions: readonly NodeAction[]
   attributes?: Record<`data-${string}`, string | null | undefined>
   focusAction?: string
@@ -108,6 +110,17 @@ export function NodeActionMenu({
               </Tooltip>
             </Fragment>
           ),
+        )}
+        {/* 跟随操作栏的提示不参与菜单测量，鼠标可穿透到下方的网格 */}
+        {menu.feedback && (
+          <p
+            role="status"
+            className={`pointer-events-none absolute top-full left-1/2 mt-1 w-max -translate-x-1/2 whitespace-nowrap rounded-full border border-border/50 bg-background/90 px-3 py-1 text-center text-[10px] font-medium tabular-nums shadow-sm backdrop-blur-md ${
+              menu.invalid ? 'text-destructive' : 'text-muted-foreground'
+            }`}
+          >
+            {menu.feedback}
+          </p>
         )}
       </div>
     </TooltipProvider>

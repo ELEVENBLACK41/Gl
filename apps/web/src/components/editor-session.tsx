@@ -224,6 +224,9 @@ function EditableSite({
   /* 预览只覆盖显示数据，工具选择、命令和空间查询继续使用正式节点 */
   const display = getPreviewLevels(levels, candidate)
   const invalidColor = mesh?.drag && reason ? palette?.invalidColor : undefined
+  /* 网格提示跟随构件操作栏，其余工具沿用视口底部的提示 */
+  const feedback = hint ? `${toolSession.feedback} · ${hint}` : toolSession.feedback
+  const meshMenu = mesh && menu ? { ...menu, feedback, invalid: !!hint } : undefined
   const componentIds = useMemo(
     /* 正式拓扑变化时按组件种类核对 ID，保留仍存在的选择 */
     () => {
@@ -288,7 +291,7 @@ function EditableSite({
         ? {
             /* 无可用方向时保留顶点高亮和清选操作，不创建空手柄 */
             gizmo:
-              component && !lockedVertex
+              component && !lockedVertex && mesh.tool === 'transform'
                 ? {
                     anchor: component.anchor,
                     translationOnly: vertexAxes,
@@ -342,9 +345,9 @@ function EditableSite({
       {/* 编辑器主视口，负责排布二维和三维内容 */}
       <EditorViewports
         isEditing={dragging}
-        feedback={hint ? `${toolSession.feedback} · ${hint}` : toolSession.feedback}
+        feedback={meshMenu ? null : feedback}
         snapping={mesh ? toolSession.meshSnapping : placement.snapping}
-        selectionActions={menu}
+        selectionActions={meshMenu ?? menu}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
         onLayoutChange={clearViewportInput}
         plan={

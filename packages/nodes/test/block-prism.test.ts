@@ -11,6 +11,7 @@ import {
 import { expect, test } from 'vitest'
 import { BoxNodeSchema } from '../src/block/box-schema.js'
 import { blockDefinition } from '../src/block/definition.js'
+import { extrudeBlockFace } from '../src/block/extrude-face.js'
 import { buildBlockPlanGeometry } from '../src/block/plan.js'
 import { BlockNodeSchema } from '../src/block/schema.js'
 import { type BlockTopology, createBoxTopology } from '../src/block/topology.js'
@@ -329,6 +330,68 @@ function createPlacementScene() {
   )
   return { registry, document: scene.data, parentId: levels[0]!.id, upperId: levels[1]!.id }
 }
+
+/* 先沿 +X 外挤，再选择新增的 +Z 侧壁，检验实际生成的凹口 */
+test('外挤保留端面身份，连续外挤按 L 形占用楼层', () => {
+  const { registry, document, parentId } = createPlacementScene()
+  const source = { ...blockWith(createBoxTopology([2, 2, 2])), parentId }
+  const original = structuredClone(source)
+  const first = extrudeBlockFace(source, 'side-1', 1)
+  if (!first.success) throw new Error(first.issue.message)
+  const { vertices, edges, faces } = first.data.topology
+  expect(vertices).toHaveLength(12)
+  expect(edges).toHaveLength(20)
+  expect(faces).toHaveLength(10)
+  expect(edges).toEqual(expect.arrayContaining(source.topology.edges))
+  expect(faces.map(/* face 为挤出后的逻辑面 */ (face) => face.id)).toContain('side-1')
+  const positions = new Map<string, [number, number, number]>()
+  for (const vertex of vertices) positions.set(vertex.id, vertex.position)
+  let sideId = ''
+  for (const face of faces) {
+    const points = face.vertexIds.map(/* id 定位面环坐标 */ (id) => positions.get(id)!)
+    expect(points.every(/* x 为原端面坐标 */ ([x]) => x === 1)).toBe(false)
+    if (face.id === 'side-1') expect(points.every(/* x 为新端面坐标 */ ([x]) => x === 2)).toBe(true)
+    if (points.every(/* 选取新增分片 */ ([x, , z]) => x >= 1 && z === 1)) sideId = face.id
+  }
+  expect(
+    resolveBlockSelection(first.data, { nodeId: source.id, mode: 'face', selected: sideId }),
+  ).toBeTruthy()
+  const second = extrudeBlockFace(first.data, sideId, 1)
+  if (!second.success) throw new Error(second.issue.message)
+  expect(buildBlockPlanGeometry(second.data)[0]!.outer).toHaveLength(6)
+  const store = createSceneStore(document, registry)
+  expect(store.addNode(second.data).success).toBe(true)
+  const small = { ...blockWith(createBoxTopology([0.5, 1, 0.5])), id: 'small', parentId }
+  /* x 是小构件在楼层中的中心横坐标，凹口右边界位于 x = 4 */
+  function placement(x: number) {
+    const candidate: typeof small = { ...small, position: [x, 7, 6.5] }
+    return checkFloorPlacement(candidate, store.getState(), registry).status
+  }
+  expect(placement(3.75)).toBe('clear')
+  expect(placement(3.76)).toBe('conflict')
+  expect(source).toEqual(original)
+})
+
+/* 原始面积小于浮点数表示范围时，顶面仍有确定的外法线 */
+test('极小顶面也能沿正 Y 外挤', () => {
+  const source = blockWith(createBoxTopology([1e-200, 1, 1e-200]))
+  const result = extrudeBlockFace(source, 'top', 1)
+  if (!result.success) throw new Error(result.issue.message)
+  expect(
+    result.data.topology.vertices
+      .slice(-4)
+      .map(/* vertex 为新端点 */ (vertex) => vertex.position[1]),
+  ).toEqual([2, 2, 2, 2])
+})
+
+/* 未选中有效面或距离不合法时，不产生候选 */
+test('单面外挤拒绝缺失面、内挤和无效距离', () => {
+  const source = blockWith(createBoxTopology([2, 2, 2]))
+  expect(extrudeBlockFace(source, 'missing', 1).success).toBe(false)
+  for (const distance of [-1, 0, Infinity, NaN]) {
+    expect(extrudeBlockFace(source, 'top', distance).success).toBe(false)
+  }
+})
 
 /* 相邻两个可表示的局部 X 没有可表示的中点，不能让派生中心移动实际边界 */
 test('远离局部原点的窄矩形平移后保留四角，实际穿入时仍拦截', () => {

@@ -1,10 +1,10 @@
 /** 按相机投影挂载三维视口的可交互浮层和辅助标注 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { useFrame, useThree } from '@react-three/fiber'
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Box3, type Camera, type Object3D, Vector3 } from 'three'
+import { Box3, type Camera, type Object3D, OrthographicCamera, Vector3 } from 'three'
 
 const overlayEvents = [
   'pointerdown',
@@ -22,17 +22,15 @@ function stopViewportInput(event: Event) {
   event.stopPropagation()
 }
 
-/* project 将锚点写成视口标准坐标，interactive 允许 children 接收独立输入，above 将完整命中框放在锚点上方，clearance 预留辅助图形的世界高度 */
+/* project 写入标准坐标，objectMenu 使用世界锚点统一投影与缩放，interactive 控制输入 */
 export function ViewportOverlay({
   project,
-  above = false,
-  clearance = 0,
+  objectMenu = false,
   interactive,
   children,
 }: {
-  above?: boolean
-  clearance?: number
   project: (camera: Camera, target: Vector3) => boolean
+  objectMenu?: boolean
   interactive: boolean
   children: ReactNode
 }) {
@@ -94,83 +92,72 @@ export function ViewportOverlay({
       const element = overlay.current?.element
       if (!element) return
       camera.updateMatrixWorld()
+      const anchored = size.width > 0 && size.height > 0 && project(camera, projected)
+      let scale = 1
+      if (anchored && objectMenu) {
+        /* 先按世界距离计算大小，再投影同一锚点，菜单和提示共用缩放上下限 */
+        const ratio =
+          camera instanceof OrthographicCamera
+            ? camera.zoom / 20
+            : 12 / camera.position.distanceTo(projected)
+        scale = Math.min(1, Math.max(0.5, ratio))
+        projected.project(camera)
+      }
       const visible =
-        size.width > 0 &&
-        size.height > 0 &&
-        project(camera, projected) &&
+        anchored &&
         Math.abs(projected.z) <= 1 &&
-        (above || !interactive || (Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1))
+        (objectMenu || !interactive || (Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1))
       element.style.display = visible ? '' : 'none'
       if (!visible) return
       const screenX = ((projected.x + 1) * size.width) / 2
       const screenY = ((1 - projected.y) * size.height) / 2
-      if (above) {
-        /* 由锚点的标准深度还原透视缩放，菜单留白跟随构件一起缩放 */
-        const inverse = camera.projectionMatrixInverse.elements
-        const inverseW = inverse[11] * projected.z + inverse[15]
-        const gap = clearance * inverseW * camera.projectionMatrix.elements[5] * size.height / 2
-        /* 菜单底边中心始终跟随构件上沿，超出视口时自然裁剪 */
-        element.style.transform = `translate3d(${screenX}px, ${screenY - gap - 8}px, 0) translate(-50%, -100%)`
-        return
-      }
-      element.style.transform = `translate3d(${screenX}px, ${screenY}px, 0) translate(-50%, -50%)`
+      element.style.transform = `translate3d(${screenX}px, ${screenY}px, 0) translate(-50%, -50%) scale(${scale})`
     },
   )
 
   return null
 }
 
-/* 将 children 锚定到 objectRef 的屏幕包围范围上沿，interactive 控制输入接收，clearance 为上方留白（米） */
+/* objectRef 是选中构件，nodeId 定位本体以排除手柄，clearance 是网格手柄的最大伸出距离 */
 export function ObjectOverlay({
   objectRef,
-  clearance,
+  nodeId,
+  clearance = 0,
   interactive,
   children,
 }: {
+  nodeId: string
   clearance?: number
   objectRef: RefObject<Object3D | null>
   interactive: boolean
   children: ReactNode
 }) {
   const [bounds] = useState(
-    /* 在相机更新时复用同一世界包围盒 */
+    /* 相机更新时复用构件包围盒 */
     () => new Box3(),
   )
 
-  /* 用 camera 投影对象的包围范围，将屏幕上沿中心写入 target */
-  function project(camera: Camera, target: Vector3) {
+  /* target 保存顶部中心上方的世界锚点，普通选中和网格编辑共用同一位置 */
+  function project(_camera: Camera, target: Vector3) {
     const object = objectRef.current
     if (!object) return false
-    object.updateWorldMatrix(true, false)
-    bounds.setFromObject(object)
+    const body = object.getObjectByName(nodeId) ?? object
+    body.updateWorldMatrix(true, false)
+    bounds.setFromObject(body)
     if (bounds.isEmpty()) return false
-
-    bounds.getCenter(target).project(camera)
-    const depth = target.z
-    if (Math.abs(depth) > 1) return false
-
-    let left = Infinity
-    let right = -Infinity
-    let top = -Infinity
     const { min, max } = bounds
-    for (const x of [min.x, max.x]) {
-      for (const y of [min.y, max.y]) {
-        for (const z of [min.z, max.z]) {
-          target.set(x, y, z).project(camera)
-          if (Math.abs(target.z) > 1) continue
-          left = Math.min(left, target.x)
-          right = Math.max(right, target.x)
-          top = Math.max(top, target.y)
-        }
-      }
-    }
-    target.set((left + right) / 2, top, depth)
-    return Number.isFinite(top)
+    const extent = Math.max(max.x - min.x, max.y - min.y, max.z - min.z)
+    /* Pascal 的标准手柄伸出 0.84 m，较短的 GL 手柄也为菜单和提示保留相同净空 */
+    const lift = Math.max(Math.min(1.4, extent * 0.25), Math.max(0.84, clearance) + 0.31)
+    const x = (min.x + max.x) / 2
+    const z = (min.z + max.z) / 2
+    target.set(x, max.y + lift, z)
+    return true
   }
 
   return (
     /* 视口浮层接收对象投影并统一管理 DOM 挂载 */
-    <ViewportOverlay project={project} interactive={interactive} above clearance={clearance}>
+    <ViewportOverlay project={project} interactive={interactive} objectMenu>
       {children}
     </ViewportOverlay>
   )

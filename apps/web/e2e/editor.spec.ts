@@ -501,19 +501,24 @@ test('Block 网格会话切换点边面模式，完成、Esc、切层和换目�
   await checkHint('点','Vertex')
   await page.waitForTimeout(300)
   const bounds=(await menu.boundingBox())!
-  await page.screenshot({path:'test-results/mesh-icons.png',clip:{x:bounds.x-54,y:bounds.y-58,width:bounds.width+108,height:bounds.height+82}})
+  await page.screenshot({
+    path: 'test-results/mesh-icons.png',
+    clip: { x: bounds.x - 54, y: bounds.y - 58, width: bounds.width + 108, height: bounds.height + 110 },
+  })
   await expect(page.getByRole('button', { name: /旋转手柄|^移动$/ })).toHaveCount(0)
   await expect(menu.getByRole('button', { name: '面', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   )
   await menu.getByRole('button', { name: '点', exact: true }).click()
+  await expect(menu.getByRole('button', { name: '挤出' })).toBeDisabled()
   await split.click()
   await expect(scene.getByRole('button', { name: '点', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',
   )
   await menu.getByRole('button', { name: '边', exact: true }).click()
+  await expect(menu.getByRole('button', { name: '挤出' })).toBeDisabled()
   await split.click()
   await expect(menu.getByRole('button', { name: '边', exact: true })).toHaveAttribute(
     'aria-pressed',
@@ -687,7 +692,8 @@ test('单三维松手保留侧面，完成按钮不提交尚未释放的手势',
   await expect(page.getByRole('status').filter({ hasText: '平移 Z' })).toContainText('+1.000 m')
   await page.mouse.up()
   await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
-  await page.mouse.click(x, y - 37)
+  /* 侧面拉长后菜单随顶部中心向下移动，从未被按钮遮挡的顶面内部重新选面 */
+  await page.mouse.click(x, y - 15)
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
   await page.mouse.move(x, y - 26)
   await page.mouse.down()
@@ -729,8 +735,40 @@ test('网格拾取只选可见组件，面内对角线不可选，平面不接�
     cy = bounds.y + bounds.height / 2
   await page.mouse.move(cx, cy - 21)
   await expect(menu).toHaveAttribute('data-mesh-hovered', 'top', { timeout: 3000 })
+  const extrude = menu.getByRole('button', { name: '挤出' })
+  /* 胶囊提示居中跟在网格菜单下方，不能遮挡同一位置的三维拾取 */
+  const tip = menu.getByRole('status')
+  await expect(tip).toContainText('选择面')
+  await expect(tip).toHaveCSS('pointer-events', 'none')
+  const bar = (await menu.boundingBox())!
+  const pill = (await tip.boundingBox())!
+  expect(Math.abs(pill.x + pill.width / 2 - bar.x - bar.width / 2)).toBeLessThan(1)
+  expect(pill.y - bar.y - bar.height).toBeGreaterThan(0)
+  expect(pill.y - bar.y - bar.height).toBeLessThan(6)
+  await expect(extrude).toBeDisabled()
   await expect(menu).not.toHaveAttribute('data-mesh-selected')
   await page.mouse.click(cx, cy - 21)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  /* 挤出独占变换入口，清选时复位，切回后仍可从原顶面拖动 Y 杆 */
+  await extrude.click()
+  await expect(extrude).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('group', { name: '组件位移吸附' })).toHaveCount(0)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await page.keyboard.press('Escape')
+  await expect(extrude).toBeDisabled()
+  await expect(extrude).toHaveAttribute('aria-pressed', 'false')
+  await page.mouse.click(cx, cy - 21)
+  /* 鼠标仍在拖动时用键盘切换工具，松手不能发布旧的顶面高度 */
+  await page.mouse.move(cx, cy - 26)
+  await page.mouse.down()
+  await page.mouse.move(cx, cy - 46)
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'y')
+  await extrude.press('Enter')
+  await expect(extrude).toHaveAttribute('aria-pressed', 'true')
+  await expect(menu).not.toHaveAttribute('data-mesh-constraint')
+  await page.mouse.up()
+  await extrude.click()
+  await expect(extrude).toHaveAttribute('aria-pressed', 'false')
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
   /* 楼层列表独占 Esc，不得同时清掉顶面 */
   await page.getByRole('button', { name: /^楼层/ }).click()
@@ -852,6 +890,20 @@ test('网格拾取只选可见组件，面内对角线不可选，平面不接�
   await expect(scene.getByRole('button', { name: '面', exact: true })).toBeFocused({
     timeout: 2000,
   })
+  /* 从菜单实际宽度和布局宽度读出缩放，拉近不超过原尺寸，拉远不小于一半 */
+  function menuScale() {
+    return menu.evaluate(
+      /* element 是操作栏本身，不含下方提示 */
+      (element) =>
+        element.getBoundingClientRect().width / Number.parseFloat(getComputedStyle(element).width),
+    )
+  }
+  await canvas.hover()
+  /* 轨道相机限制单次滚轮步幅，连续滚动覆盖两端 */
+  for (let i = 0; i < 18; i++) await page.mouse.wheel(0, -120)
+  await expect.poll(menuScale).toBeCloseTo(1, 2)
+  for (let i = 0; i < 32; i++) await page.mouse.wheel(0, 120)
+  await expect.poll(menuScale).toBeCloseTo(0.5, 2)
   await scene.getByRole('button', { name: '2D', exact: true }).click()
   await expect(menu).toHaveCount(0)
   await expect(flat.getByRole('button', { name: '移动', exact: true })).toBeVisible()

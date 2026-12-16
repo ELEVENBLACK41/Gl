@@ -47,6 +47,7 @@ type MeshMeasurement = MeshMoveDelta | MeshRotationDelta
 interface MeshSession {
   nodeId: string
   mode: MeshMode
+  tool: 'transform' | 'extrude'
   selected: string | null
   hover: string | null
   /* 捕获期间同一会话的 nodeId、mode、selected 固定为源选择 */
@@ -156,6 +157,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     setMesh({
       nodeId: selection.selectedNodeId,
       mode: 'face',
+      tool: 'transform',
       selected: null,
       hover: null,
       /* 进入时沿用整件步长，组件默认自由移动，后续切档互不影响 */
@@ -200,6 +202,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     const latest = meshStore.getState()
     if (
       !latest?.selected ||
+      latest.tool !== 'transform' ||
       latest.drag ||
       latest.nodeId !== source.id ||
       latest.mode !== mesh?.mode ||
@@ -331,7 +334,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
   useLayoutEffect(
     /* 网格编辑独占吸附快捷键，切换点边面保留同一份步长 */
     () => {
-      if (!meshMode) return
+      if (!meshMode || mesh?.tool === 'extrude') return
       const stop = listenForSnappingShortcuts(changeMeshSnapping)
       /* event 在指针静止时也能改变当前手势的吸附方式 */
       function changeFree(event: KeyboardEvent) {
@@ -353,7 +356,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
         window.removeEventListener('keyup', changeFree)
       }
     },
-    [meshMode, translating],
+    [meshMode, mesh?.tool, translating],
   )
 
   /* 退出时保留整件选择，恢复对象操作 */
@@ -390,6 +393,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
           ? {
               ...current,
               selected: id,
+              tool: id ? current.tool : 'transform',
               hover: null,
               source: undefined,
               releaseError: null,
@@ -507,7 +511,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     meshMode,
     mesh,
     meshSnapping:
-      mesh && !mesh.drag?.constraint.startsWith('rotate-')
+      mesh && mesh.tool === 'transform' && !mesh.drag?.constraint.startsWith('rotate-')
         ? {
             label: mesh.drag?.constraint.startsWith('scale-') ? '组件缩放吸附' : '组件位移吸附',
             percentage: mesh.drag?.constraint.startsWith('scale-'),
@@ -525,6 +529,20 @@ export function useToolSession<DrawTool extends DrawingTool>(
     endMeshMove,
     startMeshEdit,
     finishMeshEdit,
+    /* 切换挤出时只保留当前面和吸附设置，丢弃上一次操作的草稿与错误 */
+    toggleMeshExtrusion() {
+      const current = meshStore.getState()
+      if (current?.mode !== 'face' || !current.selected) return
+      current.drag?.cancel()
+      setMesh({
+        nodeId: current.nodeId,
+        mode: current.mode,
+        tool: current.tool === 'extrude' ? 'transform' : 'extrude',
+        selected: current.selected,
+        hover: null,
+        snapping: current.snapping,
+      })
+    },
     /* mode 只在网格会话内切换，外部不能借此启动编辑 */
     changeMeshMode(mode: MeshMode) {
       const current = meshStore.getState()
@@ -533,6 +551,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
       setMesh({
         nodeId: current.nodeId,
         mode,
+        tool: 'transform',
         selected: null,
         hover: null,
         snapping: current.snapping,
@@ -544,9 +563,11 @@ export function useToolSession<DrawTool extends DrawingTool>(
     feedback: mesh?.drag
       ? meshMoveFeedback(mesh.drag, mesh.delta, mesh.free)
       : mesh
-        ? mesh.selected
-          ? `已选中 1 个${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]} · Esc 清除选择`
-          : `在 3D 中选择${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]}`
+        ? mesh.tool === 'extrude'
+          ? '已选择单面挤出 · 再次点击挤出恢复变换'
+          : mesh.selected
+            ? `已选中 1 个${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]} · Esc 清除选择`
+            : `在 3D 中选择${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]}`
         : drawTool
           ? drawing.feedback
           : placement.feedback,

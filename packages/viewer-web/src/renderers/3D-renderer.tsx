@@ -1,5 +1,5 @@
 /** 按宿主注册的构件渲染器与楼层轮廓绘制三维节点并分派拾取 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon, SceneSnapshot } from '@gl/core'
 import type { ThreeEvent } from '@react-three/fiber'
@@ -147,7 +147,12 @@ export function SceneRenderer({
               />
               {overlay && (
                 /* 将宿主提供的操作内容锚定到选中对象上方 */
-                <ObjectOverlay objectRef={selectedRoot} interactive clearance={mesh ? gizmoReach : 0}>
+                <ObjectOverlay
+                  objectRef={selectedRoot}
+                  nodeId={node.id}
+                  interactive
+                  clearance={gizmoReach}
+                >
                   {overlay}
                 </ObjectOverlay>
               )}

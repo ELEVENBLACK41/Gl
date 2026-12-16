@@ -21,6 +21,7 @@ import {
   translateBlockComponents,
 } from '@gl/nodes'
 import {
+  BoxIcon,
   CheckIcon,
   Grid2X2Icon,
   MoveIcon,
@@ -40,6 +41,7 @@ type Tools = Pick<
   | 'startMeshEdit'
   | 'finishMeshEdit'
   | 'changeMeshMode'
+  | 'toggleMeshExtrusion'
   | 'mesh'
   | 'handleInput'
   | 'capturedNode'
@@ -225,6 +227,20 @@ const blockActions: EditorNodeActionPlugin = {
     )
     return [
       ...modes,
+      {
+        id: 'extrude',
+        label: '挤出',
+        tooltip: 'Extrude',
+        separator: true,
+        views: ['3d'],
+        pressed: mesh.tool === 'extrude',
+        disabledReason: mesh.mode === 'face' && mesh.selected ? undefined : '请先选中一个面',
+        icon: (
+          /* 单面挤出工具 */
+          <BoxIcon aria-hidden="true" />
+        ),
+        run: toolSession.toggleMeshExtrusion,
+      },
       {
         id: 'finish-mesh',
         label: '完成网格编辑',
