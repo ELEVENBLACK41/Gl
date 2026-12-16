@@ -1,10 +1,10 @@
 /** 解析正式 Block 的组件选择与局部平移自由度 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import type { BlockNode } from './schema.js'
 import type { BlockTopology } from './topology.js'
 
-interface Selection {
+export interface Selection {
   nodeId: string
   mode: 'vertex' | 'edge' | 'face'
   selected: string | null
@@ -47,22 +47,33 @@ function translationAxes(topology: BlockTopology, ids: Set<string>, positions: M
   }
 }
 
-/* node 提供当前正式拓扑，selection 按节点、种类与稳定 ID 定位，锚点不用于面内命中 */
-export function resolveBlockSelection(
+/* node 是本次操作的正式源，selection 的组件 ID 只在对应节点和种类中有效 */
+export function blockSelectionVertexIds(
   node: Pick<BlockNode, 'id' | 'topology'>,
   selection: Selection,
 ) {
   const { mode, selected } = selection
   if (!selected || selection.nodeId !== node.id) return
   const { vertices, edges, faces } = node.topology
-  const ring =
-    mode === 'vertex'
-      ? [selected]
-      : (mode === 'edge' ? edges : faces).find(
-          /* item 属于指定种类 */ (item) => item.id === selected,
-        )?.vertexIds
-  if (!ring) return
-  const ids = new Set(ring)
+  if (mode === 'vertex') {
+    return vertices.some(/* 顶点必须仍存在 */ (vertex) => vertex.id === selected)
+      ? new Set([selected])
+      : undefined
+  }
+  const component = (mode === 'edge' ? edges : faces).find(
+    /* item 属于指定种类 */ (item) => item.id === selected,
+  )
+  if (component) return new Set(component.vertexIds)
+}
+
+/* node 提供当前正式拓扑，selection 按节点、种类与稳定 ID 定位，锚点不用于面内命中 */
+export function resolveBlockSelection(
+  node: Pick<BlockNode, 'id' | 'topology'>,
+  selection: Selection,
+) {
+  const ids = blockSelectionVertexIds(node, selection)
+  if (!ids) return
+  const { vertices } = node.topology
   const positions = new Map(
     vertices.map(/* vertex 使用正式局部坐标 */ (vertex) => [vertex.id, vertex.position]),
   )

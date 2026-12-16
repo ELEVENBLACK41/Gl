@@ -1,5 +1,5 @@
 /** 从正式场景推导工作层、楼栋坐标和可见楼层 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { getFloorContext, type NodeRegistry, type SceneSnapshot } from '@gl/core'
 import type { LevelLayer } from '@gl/editor-web'
@@ -46,6 +46,23 @@ function getLevelGroups(nodes: SceneSnapshot['nodes']) {
           ),
       }),
     )
+}
+
+/* 从 levels 的活动层原位替换 candidate，两侧共用节点列表，正式索引和其他楼层不变 */
+export function getPreviewLevels(
+  levels: ReturnType<typeof getSceneLevels>,
+  candidate: SceneSnapshot['nodes'][string] | undefined,
+) {
+  if (!candidate) return levels
+  const levelNodes = levels.levelNodes.map(
+    /* 保持节点 ID 和渲染顺序，手柄捕获期间不能卸载选择层 */
+    (node) => (node.id === candidate.id ? candidate : node),
+  )
+  const levelLayers = levels.levelLayers.map(
+    /* 下层参照继续使用正式节点 */
+    (layer) => (layer.id === levels.activeLevelId ? { ...layer, nodes: levelNodes } : layer),
+  )
+  return { levelNodes, levelLayers }
 }
 
 /* 按 selectedLevelId 选择 snapshot 的活动层，registry 和摆放查询复用同一份正式轮廓 */

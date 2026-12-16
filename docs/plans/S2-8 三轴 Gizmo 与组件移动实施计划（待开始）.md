@@ -2,7 +2,7 @@
 
 # S2-8 三轴 Gizmo 与组件移动实施计划
 
-**状态　S2-8a～e 已完成，下一步 S2-8f**　承接[构件选择与编辑手柄主计划](./构件选择与编辑手柄实施计划（进行中）.md#s2-从-box-到可编辑-block)的 S2-7。八步依次验收，全部通过后回到主计划 S2-9。S2-9 至 S2-11 和 M3 的优先级不变
+**状态　S2-8a～g 已完成，下一步 S2-8h**　承接[构件选择与编辑手柄主计划](./构件选择与编辑手柄实施计划（进行中）.md#s2-从-box-到可编辑-block)的 S2-7。八步依次验收，全部通过后回到主计划 S2-9。S2-9 至 S2-11 和 M3 的优先级不变
 
 **用户验收主线**　选中 Block → 编辑网格 → 在 3D 选中右侧面 → 沿局部 +X 拖动 1 m → 两侧看到宽度从 2 m 变为 3 m → 松手提交一次 → 再拖顶面改高，按 Esc 恢复。整个过程保持节点原点、对侧位置、拓扑连接和组件 ID 稳定
 
@@ -67,14 +67,14 @@
 
 ### S2-8f　点边面平移命令与实体校验
 
-- [ ] **交付**　用 a 的顶点集合与 d/e 的最终局部位移，从源拓扑生成独立候选。共享顶点只更新一次，面环顺序、组件 ID、未选顶点和节点放置变换不变。失败返回组件路径及原因
+- [x] **交付**　用 a 的顶点集合与 d/e 的最终局部位移，从源拓扑生成独立候选。共享顶点只更新一次，面环顺序、组件 ID、未选顶点和节点放置变换不变。失败返回组件路径及原因
 - **落点**　命令归 [nodes/block](../../packages/nodes/src/block/)，复用 [validateBlockPrism](../../packages/nodes/src/block/validate-block-prism.ts) 及其连接与朝向检查。正式解析走 [BlockNodeSchema](../../packages/nodes/src/block/schema.ts)。不在 Schema 里遍历文档，也不把手柄规则塞进渲染器
 - **验收**　下表的点、边、面均有成功与拒绝样例。先验证命令无输入突变和无累计误差，再验证 [三角化及面映射](../../packages/nodes/src/block/geometry.ts)、[平面与占用](../../packages/nodes/src/block/plan.tsx) 一致。某个合法目标若需要新实体表达，须在本步列出缺口、补齐对应规则并单独复验，不能把全部点移动拒绝后标成完成
 
 ### S2-8g　共享预览与空间复核
 
-- [ ] **交付**　从同一候选同步更新 3D 实体、锚点、位移提示和 2D 投影。无效拓扑不送入实体渲染，保留可显示的原件并标出失败原因；几何有效但碰撞时可显示冲突候选，禁止确认
-- **落点**　参考[摆放草稿](../../packages/editor-web/src/tools/placement/use-node-placement.ts)的订阅方式与[二维](../../packages/editor-web/src/tools/placement/2D-placement-preview.tsx)、[三维预览](../../packages/editor-web/src/tools/placement/3D-placement-preview.tsx)的显示分工。组件变形需要从候选拓扑重建几何，不能只对初始网格平移。由[宿主](../../apps/web/src/components/editor-session.tsx)和[3D 编辑层](../../packages/editor-web/src/viewports/3D-editor.tsx)复用 `hiddenNodeId` 隐藏已由候选接管的正式原件。复用 [checkFloorPlacement](../../packages/core/src/placement/check-floor-placement.ts) 排除原件，并检查最新邻居与正式墙角
+- [x] **交付**　从同一候选同步更新 3D 实体、锚点、位移提示和 2D 投影。无效拓扑不送入实体渲染，保留可显示的原件并标出失败原因；几何有效但碰撞时可显示冲突候选，禁止确认
+- **落点**　参考[摆放草稿](../../packages/editor-web/src/tools/placement/use-node-placement.ts)的订阅方式与[二维](../../packages/editor-web/src/tools/placement/2D-placement-preview.tsx)、[三维预览](../../packages/editor-web/src/tools/placement/3D-placement-preview.tsx)的显示分工。组件变形需要从候选拓扑重建几何，不能只对初始网格平移。由[宿主](../../apps/web/src/components/editor-session.tsx)将[活动层显示列表](../../apps/web/src/lib/scene-levels.ts)中的原件按同一 ID 替换为候选，保留 3D 手柄与捕获。整件摆放继续使用 `hiddenNodeId`。复用 [checkFloorPlacement](../../packages/core/src/placement/check-floor-placement.ts) 排除原件，并检查最新邻居与正式墙角
 - **验收**　原宽 2 m 侧面外移 1 m，两侧宽度同步变成 3 m。改高时只变高度和占用。贴墙允许，超过接触容差的穿入拒绝；异层或竖向分离不误拦。拖动任意帧，正式快照引用及发布计数均不变。有效实体候选在两侧各显示一份，无双影或重合面闪烁。拓扑无效时恢复原件，取消后两侧恢复，反复拖动不堆积临时几何
 
 ### S2-8h　正式提交与联合验收
@@ -99,6 +99,21 @@
 另补一项边拒绝用例，竖边 `vertical-2` 平移到相邻竖边，使两点重合。对 f 的点成功用例须用明确构造的拓扑装入编辑器验证，不能只用默认长方体演示。若希望普通长方体角点离面后仍能提交，必须先明确非共面面环的拆分、稳定 ID 与碰撞语义；现有规则下保持明确拒绝，并单列后续决策
 
 ## 验收记录与交接
+
+### 2026-12-16　S2-8g
+
+- 参考 Pascal [displayTopology](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/selection.tsx)、[createBlockTopologyPreview](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/hosted-edit.ts) 和 [useLiveNodeOverrides](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/store/use-live-node-overrides.ts)。按 E-005～007，GL 两侧共用同一个活动层显示列表和同一个候选，正式快照只读。按 ID 原位覆盖保留手柄捕获，菜单、拓扑标记、三角化和锚点随候选变化。无效拓扑显示原件，碰撞显示冲突候选并标红。松手或 Esc 恢复正式显示
+- [宿主回归](../../apps/web/test/editor.test.ts)验证宽 2 m 正侧外移 1 m 后两侧共用宽 3 m 的候选、锚点 X 为 2 m、快照引用不变且零发布。改高不改占地，贴墙和容差内接触允许，穿入接角墙拒绝。复验异层、上下分离、最新邻居和源节点已替换。[Chrome 回归](../../apps/web/e2e/editor.spec.ts)覆盖分屏接触、冲突、越过对面及取消。另在分屏放大后截图确认侧面、轴和投影同步移动
+- GPT-6.2 Sol High 只读 CR 与 WebGL 探针确认，旧位置属性先解除绑定时几何释放无法回收缓冲。改由标记几何持有位置属性并显式释放。Chrome 分屏每轮移动 20 次，修复前 5 轮缓冲数从 143 增到 227，修复后 5 轮均为 122，顶点模式另测 3 轮均为 123。临时探针已删除。最终复核通过，188 项单测、10 项 Chrome 用例、类型检查、生产构建和变更文件 Biome lint 通过
+
+
+### 2026-12-16　S2-8f
+
+- 参考 Pascal [translateComponents](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/commands.ts#L953-L984) 和 [beginTranslationDrag](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/block/selection.tsx#L2287-L2410)。[GL 平移命令](../../packages/nodes/src/block/translate-components.ts)与锚点复用同一个顶点 ID 集合解析入口。宿主按 E-001、E-002 注册 Block 操作，按 E-007 保留按下时的正式节点。拖动和松手均以累计局部位移求候选，错误返回组件路径与原因。S2-8g 才将候选交给视口和碰撞查询，S2-8h 负责确认
+- [命令回归](../../packages/nodes/test/block-translation.test.ts)验证 2 m 立方体改宽至 3 m、中心 X 偏移 0.5 m、顶面改高至 2.5 m、竖边斜移、顶面四分片中心点平移。射线核对各三角形的面 ID，平面轮廓与占用一致。单角点不共面、竖边重合、零宽和面整体朝内均拒绝。Chrome 用临时服务端样例分别装入源和候选，中心点仍可选，越过外环时显示错误，回到面内清除。探针和临时页面已移除
+- GPT-6.2 Sol High 独立只读 CR 发现超大有限位移与末帧漏检。先复现 1e39 m 候选无法三角化，再提取共用的居中显示范围检查，4e38 m 跨距仍可用。Chrome 验证仅在松手时横移角点也能报告不共面。复核通过，185 项单测、9 项 Chrome、受影响包类型检查、Web 构建及变更文件 Biome lint 通过
+- **后续与 Pascal 对齐**　固定版本的 [inspectBlockTopology](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/block.ts)侧重组件引用与边界。GL 现有竖直拉伸体要求面环共面、侧面竖直。要支持角点离面及顶面水平错移，需统一非共面面环的三角化、拾取身份、二维投影与不同高度占用规则，本轮不隐式拆面或联动其他顶点
+
 
 ### 2026-12-16　S2-8e
 

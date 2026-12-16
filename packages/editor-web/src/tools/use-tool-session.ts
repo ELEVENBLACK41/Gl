@@ -4,7 +4,7 @@
  *  工具管理中心
  */
 
-import type { NodeRegistry } from '@gl/core'
+import type { NodeRegistry, SceneSnapshot } from '@gl/core'
 import type {
   MeshMoveDelta,
   MeshMoveDrag,
@@ -46,6 +46,7 @@ interface MeshSession {
   hover: string | null
   /* 捕获期间同一会话的 nodeId、mode、selected 固定为源选择 */
   drag?: MeshMoveDrag
+  source?: SceneSnapshot['nodes'][string]
   snapping: { mode: 'off' | 'grid'; step: GridStep }
   free?: boolean
   rawDelta?: MeshMoveDelta | null
@@ -156,14 +157,15 @@ export function useToolSession<DrawTool extends DrawingTool>(
     return { ...current, delta }
   }
 
-  /* drag 锁定源选择，initial 为空值表示投影无效，altKey 兼容按下前已持有 Alt */
+  /* source 和 drag 锁定正式节点与源选择，initial 为初始测量，altKey 兼容按下前已持有 Alt */
   function startMeshMove(
+    source: SceneSnapshot['nodes'][string],
     drag: MeshMoveDrag,
     initial: MeshMoveDelta | null | undefined,
     altKey: boolean,
   ) {
-    if (!mesh?.selected || mesh.drag) return false
-    setMesh(withMeshDelta({ ...mesh, hover: null, drag, rawDelta: initial, free: altKey }))
+    if (!mesh?.selected || mesh.drag || mesh.nodeId !== source.id) return false
+    setMesh(withMeshDelta({ ...mesh, hover: null, drag, source, rawDelta: initial, free: altKey }))
     return true
   }
 
@@ -208,7 +210,8 @@ export function useToolSession<DrawTool extends DrawingTool>(
       (current) => {
         if (current?.drag !== drag) return current
         const result = withMeshDelta({ ...current, rawDelta: final, free: altKey })
-        return { ...result, drag: undefined, free: false }
+        /* 有效释放保留源快照供宿主校验最终位移，取消或无效取点时一并清空 */
+        return { ...result, drag: undefined, source: final ? current.source : undefined, free: false }
       },
     )
   }
@@ -292,7 +295,14 @@ export function useToolSession<DrawTool extends DrawingTool>(
       /* current 与点击时的节点和种类一致才接收结果 */
       (current) =>
         current && current.nodeId === mesh?.nodeId && current.mode === mesh.mode
-          ? { ...current, selected: id, hover: null, rawDelta: undefined, delta: undefined }
+          ? {
+              ...current,
+              selected: id,
+              hover: null,
+              source: undefined,
+              rawDelta: undefined,
+              delta: undefined,
+            }
           : current,
     )
   }

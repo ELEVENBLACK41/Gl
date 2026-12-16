@@ -1,15 +1,17 @@
 /** 从最新正式快照复核编辑意图，确认后只发布一次 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { createWallPolygonValidator } from '@gl/architecture'
 import {
   checkFloorPlacement,
   type createSceneStore,
   type FloorAlignmentMode,
+  type FloorPlacementResult,
   type NodeRegistry,
+  type SceneSnapshot,
 } from '@gl/core'
 import { type FloorMoveTarget, type PlacementNode, resolveFloorMove } from '@gl/editor-web'
-import { blockDefinition, SiteNodeSchema } from '@gl/nodes'
+import { blockDefinition, SiteNodeSchema, type translateBlockComponents } from '@gl/nodes'
 import type { PlanPoint } from '@gl/viewer-web'
 import { type DrawTool, polygonTool } from './drawing-tools'
 import { getSceneLevels } from './scene-levels'
@@ -23,7 +25,11 @@ export function createEditorOperations(
 ) {
   /* 对已完成吸附的 node 复核最终位置，movingNodeId 只排除本次移动原件 */
   function checkCommit(node: PlacementNode, movingNodeId?: string) {
-    const result = validatePlacement(node, movingNodeId)
+    return placementIssue(validatePlacement(node, movingNodeId))
+  }
+
+  /* result 统一给预览和确认提供楼层判定原因 */
+  function placementIssue(result: FloorPlacementResult) {
     switch (result.status) {
       case 'clear':
         return null
@@ -33,6 +39,23 @@ export function createEditorOperations(
         return '与同层构件重叠'
       case 'unsupported':
         return '当前构件不支持楼层摆放'
+    }
+  }
+
+  /* source 是按下时的正式节点，translation 是本帧的局部平移结果，冲突实体只供显示 */
+  function previewMeshTranslation(
+    source: SceneSnapshot['nodes'][string],
+    translation: ReturnType<typeof translateBlockComponents>,
+  ) {
+    if (sceneStore.getState().nodes[source.id] !== source)
+      return { reason: '构件已变化，请重新拖动' }
+    if (!translation.success) return { reason: translation.issue.message }
+    const candidate = translation.data
+    if (candidate === source) return { reason: null }
+    const result = validatePlacement(candidate, source.id)
+    return {
+      candidate: result.status === 'clear' || result.status === 'conflict' ? candidate : undefined,
+      reason: placementIssue(result),
     }
   }
 
@@ -158,6 +181,7 @@ export function createEditorOperations(
 
   return {
     commitBlockRotation,
+    previewMeshTranslation,
     validatePlacement,
     commitSiteBoundary,
     commitTwoPointDrawing,

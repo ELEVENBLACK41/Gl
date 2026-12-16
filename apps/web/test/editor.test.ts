@@ -1,10 +1,16 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { createWallNode, wallDefinition } from '@gl/architecture'
-import { createSceneStore, getFloorContext, validateSceneDocument } from '@gl/core'
+import {
+  CONTACT_TOLERANCE,
+  createSceneStore,
+  getFloorContext,
+  validateSceneDocument,
+} from '@gl/core'
 import { createDrawToolCursor, getFloorMoveTarget } from '@gl/editor-web'
 import {
+  type BlockNode,
   blockDefinition,
   buildingDefinition,
   createBlockNode,
@@ -12,11 +18,14 @@ import {
   getBlockRotation,
   levelDefinition,
   migrateBoxNodes,
+  resolveBlockSelection,
   siteDefinition,
+  translateBlockComponents,
 } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
 import { rectangleTool, wallTool } from '../src/lib/drawing-tools'
 import { createEditorOperations } from '../src/lib/editor-operations'
+import { getPreviewLevels, getSceneLevels } from '../src/lib/scene-levels'
 import { createEditorSceneRegistry, sceneDefinitions } from '../src/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '../src/lib/scene-renderers'
 
@@ -145,6 +154,103 @@ test('矩形交叉墙提交一次，四个半段独立拾取且重开后保留 I
   const reopened = createSceneStore(JSON.parse(JSON.stringify(snapshot)), registry)
   const { footprints } = getFloorContext(reopened.getState(), registry)
   for (const wall of diagonals) expect(footprints.has(wall.id)).toBe(true)
+})
+
+/* 真实候选在活动楼层原位显示，复用正式数据而不修改快照 */
+test('组件改宽时双视口共用一份拓扑，锚点同步且正式文档零发布', () => {
+  const { registry, store, upper, selection, operations } = session()
+  selection.level = upper
+  const block = createBlockNode({ parentId: upper, size: [2, 2, 2] })
+  expect(store.addNode(block).success).toBe(true)
+  const snapshot = store.getState()
+  const source = snapshot.nodes[block.id] as BlockNode
+  const levels = getSceneLevels(snapshot, registry, upper)
+  const face = { nodeId: block.id, mode: 'face' as const, selected: 'side-1' }
+  const publish = vi.fn()
+  store.subscribe(publish)
+  for (const dx of [0.1, 0.5, 1, -0.25, 1]) {
+    const result = translateBlockComponents(source, face, [dx, 0, 0])
+    const { candidate, reason } = operations.previewMeshTranslation(source, result)
+    expect(reason).toBeNull()
+    if (!candidate) throw new Error('没有有效预览')
+    const display = getPreviewLevels(levels, candidate)
+    const layer = display.levelLayers.find(
+      /* 当前高度为 4 m 的活动层 */ (item) => item.id === upper,
+    )!
+    expect(layer.nodes).toBe(display.levelNodes)
+    expect(layer.nodes).toEqual([candidate])
+    expect(layer.nodes[0]).toBe(candidate)
+    expect(resolveBlockSelection(candidate, face)?.anchor).toEqual([1 + dx, 1, 0])
+    expect(blockDefinition.getFloorPlacementVolume(candidate)).toMatchObject({
+      size: [2 + dx, 2, 2],
+    })
+    expect(blockDefinition.floorplan(candidate)[0]?.outer[1]?.[0]).toBeCloseTo(1 + dx)
+    expect(levels.levelNodes[0]).toBe(source)
+    expect(store.getState()).toBe(snapshot)
+  }
+  const bad = operations.previewMeshTranslation(
+    source,
+    translateBlockComponents(source, face, [-2.1, 0, 0]),
+  )
+  expect(bad.reason).toContain('整体朝内')
+  expect(getPreviewLevels(levels, bad.candidate)).toBe(levels)
+  expect(publish).not.toHaveBeenCalled()
+})
+
+/* 同层竖向隔离及异层重叠均允许，邻居变化后必须对同一候选重新判定 */
+test('顶面改高复核最新高度区间，取消和切层不能沿用候选', () => {
+  const { store, level, upper, selection, operations } = session()
+  const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+  const above = createBlockNode({ parentId: level, position: [0, 2.5, 0] })
+  expect(store.addNodes([block, above, createBlockNode({ parentId: upper })]).success).toBe(true)
+  const source = store.getState().nodes[block.id] as BlockNode
+  const result = translateBlockComponents(
+    source,
+    { nodeId: block.id, mode: 'face', selected: 'top' },
+    [0, 0.5, 0],
+  )
+  const clear = operations.previewMeshTranslation(source, result)
+  expect(clear.reason).toBeNull()
+  expect(blockDefinition.floorplan(clear.candidate!)).toEqual(blockDefinition.floorplan(source))
+  expect(blockDefinition.getFloorPlacementVolume(clear.candidate!)).toMatchObject({
+    size: [2, 2.5, 2],
+  })
+  store.updateNode(above.id, { position: [0, 2.49, 0] })
+  const conflict = operations.previewMeshTranslation(source, result)
+  expect(conflict.candidate).toBe(clear.candidate)
+  expect(conflict.reason).toContain('重叠')
+  selection.level = upper
+  expect(operations.previewMeshTranslation(source, result).candidate).toBeUndefined()
+  selection.level = level
+  store.updateNode(block.id, { position: [1, 0, 0] })
+  expect(operations.previewMeshTranslation(source, result)).toEqual({
+    reason: '构件已变化，请重新拖动',
+  })
+})
+
+/* 真实接角墙参与占用，接触容差内允许，穿入必须给出原因 */
+test('侧面预览与正式接角墙共用碰撞容差', () => {
+  const { store, registry, level, operations } = session()
+  const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+  const wall = createWallNode({ parentId: level, start: [2.1, -2], end: [2.1, 2], height: 3 })
+  const corner = createWallNode({ parentId: level, start: [2.1, 2], end: [4, 2], height: 3 })
+  expect(store.addNodes([block, wall, corner]).success).toBe(true)
+  const snapshot = store.getState()
+  expect(getFloorContext(snapshot, registry).footprints.has(wall.id)).toBe(true)
+  const source = snapshot.nodes[block.id] as BlockNode
+  /* dx 从按下时的 X 正侧面向墙体移动 */
+  function preview(dx: number) {
+    const result = translateBlockComponents(
+      source,
+      { nodeId: block.id, mode: 'face', selected: 'side-1' },
+      [dx, 0, 0],
+    )
+    return operations.previewMeshTranslation(source, result)
+  }
+  expect(preview(1).reason).toBeNull()
+  expect(preview(1 + CONTACT_TOLERANCE / 2).reason).toBeNull()
+  expect(preview(1 + CONTACT_TOLERANCE * 2).reason).toContain('重叠')
+  expect(store.getState()).toBe(snapshot)
 })
 
 /* 其他构件变化保留轮廓，邻墙变化重算当前层的接角 */

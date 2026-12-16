@@ -1,5 +1,5 @@
 /** 公开空间层级与通用构件的纯数据能力 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 export {
   type BlockNode,
@@ -10,6 +10,7 @@ export {
   getBlockRotation,
   migrateBoxNodes,
   resolveBlockSelection,
+  translateBlockComponents,
 } from './block/index.js'
 export { buildingDefinition } from './building/definition.js'
 export { type BuildingNode, BuildingNodeSchema } from './building/schema.js'

@@ -1,5 +1,5 @@
 /** 将 Block 面环转换为三维显示几何，并关联射线命中的三角形与拓扑面 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import type { BaseNode } from '@gl/core/schema'
 import {
@@ -11,6 +11,7 @@ import {
   Vector2,
   Vector3,
 } from 'three'
+import { getBlockDisplayBounds } from './display-bounds.js'
 import type { BlockNode } from './schema.js'
 import type { BlockTopology } from './topology.js'
 
@@ -45,18 +46,13 @@ function projectFace(ring: Vector3[], normal: Vector3) {
 
 /* topology 已通过领域校验。局部角点使用双精度完成三角化，origin 只供显示层补偿 */
 export function buildBlockGeometry(topology: BlockTopology) {
-  const bounds = new Box3()
+  const display = getBlockDisplayBounds(topology.vertices)
+  if (!display) return null
+  const bounds = new Box3(new Vector3(...display.min), new Vector3(...display.max))
+  const origin = new Vector3(...display.center)
   const points = new Map<string, Vector3>()
   for (const { id, position } of topology.vertices) {
-    const point = new Vector3(...position)
-    bounds.expandByPoint(point)
-    points.set(id, point)
-  }
-  const origin = bounds.getCenter(new Vector3())
-  for (const point of points.values()) {
-    point.sub(origin)
-    const extent = Math.max(Math.abs(point.x), Math.abs(point.y), Math.abs(point.z))
-    if (!Number.isFinite(Math.fround(extent))) return null
+    points.set(id, new Vector3(...position).sub(origin))
   }
 
   const positions: number[] = []

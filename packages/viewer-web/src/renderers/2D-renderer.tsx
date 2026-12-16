@@ -1,6 +1,6 @@
 /**
  * 2D 平面渲染器，按宿主注册的几何生成能力绘制构件轮廓
- * 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+ * 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanGeometryBuilder, FloorPlanPolygon, FloorPlanRing, SceneSnapshot } from '@gl/core'
 import { memo } from 'react'
@@ -53,7 +53,7 @@ export const PlanNodeGeometry = memo(
 export const PlanSceneRenderer = memo(
   /*
    * 用 renderers 显示 nodes 的平面轮廓，footprints 提供楼层派生轮廓，hoveredNodeId 和 selectedNodeId 对应共用选择状态
-   * hiddenNodeId 在移动候选接管显示时隐藏原构件
+   * hiddenNodeId 在移动候选接管显示时隐藏原构件，selectedStroke 提供选中构件的预览反馈色
    */
   function PlanSceneRenderer({
     nodes,
@@ -61,6 +61,7 @@ export const PlanSceneRenderer = memo(
     renderers,
     hoveredNodeId,
     selectedNodeId,
+    selectedStroke,
     hiddenNodeId,
   }: {
     nodes: readonly SceneNode[]
@@ -68,6 +69,7 @@ export const PlanSceneRenderer = memo(
     renderers: ReadonlyMap<string, PlanNodeRenderer>
     hoveredNodeId: string | null
     selectedNodeId: string | null
+    selectedStroke?: string
     hiddenNodeId?: string | null
   }) {
     return nodes.map(
@@ -79,7 +81,7 @@ export const PlanSceneRenderer = memo(
         const selected = node.id === selectedNodeId
         const hovered = node.id === hoveredNodeId
         const stroke = selected
-          ? 'var(--editor-node-selection)'
+          ? selectedStroke ?? 'var(--editor-node-selection)'
           : hovered
             ? 'var(--editor-node-hover)'
             : 'var(--muted-foreground)'

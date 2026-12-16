@@ -556,6 +556,64 @@ test('Block 网格会话切换点边面模式，完成、Esc、切层和换目�
   await expect(edit).toHaveCount(0)
 })
 
+/* page 用两只相隔 1 m 的长方体核对实时轮廓、接触、冲突和取消恢复 */
+test('网格预览只替换当前构件，冲突标红，无效与取消恢复原件', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  for (const y of [521, 450]) {
+    await tool.click()
+    await plan.click({ position: { x: 248, y } })
+  }
+  const boxes = plan.locator('[data-plan-node-id^="box_"]')
+  const box = boxes.last()
+  const path = box.locator('path')
+  const original = (await path.getAttribute('d'))!
+  const neighbor = (await boxes.first().locator('path').getAttribute('d'))!
+  await box.click()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const bounds = (await canvas.boundingBox())!
+  const cx = bounds.x + bounds.width / 2
+  const cy = bounds.y + bounds.height / 2
+  await page.mouse.click(cx, cy + 5)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+  await page.keyboard.press('Shift')
+  await page.mouse.move(cx, cy + 11)
+  await page.mouse.down()
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'z')
+  const status = page.getByRole('status').filter({ hasText: '平移 Z' })
+  /* 正好贴合邻居时沿 Z 扩展 1 m，候选仍在原节点位置 */
+  await page.mouse.move(cx, cy + 41)
+  await expect(status).toContainText('+1.000 m')
+  await expect(status).not.toContainText('重叠')
+  await expect(path).toHaveAttribute('d', 'M-0.5 -0.5 L0.5 -0.5 L0.5 1.5 L-0.5 1.5 Z')
+  await expect(boxes).toHaveCount(2)
+  await expect(boxes.first().locator('path')).toHaveAttribute('d', neighbor)
+  /* 进入冲突时保留几何，越过对侧时只能显示正式模型 */
+  await page.mouse.move(cx, cy + 56)
+  await expect(status).toContainText('与同层构件重叠')
+  await expect(path).toHaveAttribute('d', 'M-0.5 -0.5 L0.5 -0.5 L0.5 2 L-0.5 2 Z')
+  const invalid = await page.evaluate(
+    /* 从当前主题读取反馈色 */ () => getComputedStyle(document.documentElement).getPropertyValue('--editor-site-invalid').trim(),
+  )
+  await expect(box).toHaveAttribute('stroke', invalid)
+  await page.mouse.move(cx, cy - 28)
+  await expect(status).toContainText('整体朝内')
+  await expect(path).toHaveAttribute('d', original)
+  await page.mouse.move(cx, cy + 41)
+  await expect(path).not.toHaveAttribute('d', original)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', original)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+})
+
 /* page 使用正对楼层的默认分屏相机，验证网格拾取独占三维输入 */
 test('网格拾取只选可见组件，面内对角线不可选，平面不接管输入', async ({ page }) => {
   await page.goto('/editor')
@@ -672,7 +730,17 @@ test('网格拾取只选可见组件，面内对角线不可选，平面不接�
   await page.mouse.click(cx + 18, cy - 6)
   await expect(menu).toHaveAttribute('data-mesh-selected', 't2', { timeout: 3000 })
   await expect(page.getByText(/已选中 1 个顶点/)).toBeVisible()
-  await checkHandle(25, -6, 'x', 't2')
+  /* 单角点横移会令邻面不共面，回零应立即清除诊断，松手后仍保留原选择 */
+  await page.mouse.move(cx + 25, cy - 6)
+  await page.mouse.down()
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'x')
+  const issue = page.getByRole('status').filter({ hasText: '不共面' })
+  await page.mouse.move(cx + 35, cy - 6)
+  await expect(issue).toBeVisible()
+  await page.mouse.move(cx + 25, cy - 6)
+  await expect(issue).toHaveCount(0)
+  await page.mouse.up()
+  await expect(menu).toHaveAttribute('data-mesh-selected', 't2')
   await menu.getByRole('button', { name: '完成网格编辑' }).click()
   await expect(menu).toHaveCount(0)
   await expect(box).toHaveAttribute('stroke', 'var(--editor-node-selection)')

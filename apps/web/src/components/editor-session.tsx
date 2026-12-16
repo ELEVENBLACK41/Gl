@@ -57,7 +57,7 @@ import { daylightPreview } from '@/lib/daylight-preview'
 import type { DrawTool } from '@/lib/drawing-tools'
 import { createEditorOperations } from '@/lib/editor-operations'
 import { createEditorNodeActions, useEditorNodeActions } from '@/lib/node-actions'
-import { getSceneLevels } from '@/lib/scene-levels'
+import { getPreviewLevels, getSceneLevels } from '@/lib/scene-levels'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
 import { BuildPalette } from './build-palette'
@@ -102,7 +102,6 @@ function EditableSite({
     levelHeight,
     levelGroups,
     levelNodes,
-    levelLayers,
     footprints,
     building,
     site,
@@ -203,11 +202,14 @@ function EditableSite({
         )
       : undefined
   const moveTarget = getFloorMoveTarget(selectedNode, registry)
-  const { menu, handles, topology, component } = useEditorNodeActions(nodeActions, selectedNode, {
-    moveTarget,
-    toolSession,
-    operations,
-  })
+  const { menu, handles, topology, component, candidate, reason } = useEditorNodeActions(
+    nodeActions,
+    selectedNode,
+    { moveTarget, toolSession, operations },
+  )
+  /* 预览只覆盖显示数据，工具选择、命令和空间查询继续使用正式节点 */
+  const display = getPreviewLevels(levels, candidate)
+  const invalidColor = mesh?.drag && reason ? palette?.invalidColor : undefined
   const componentIds = useMemo(
     /* 正式拓扑变化时按组件种类核对 ID，保留仍存在的选择 */
     () => {
@@ -231,12 +233,16 @@ function EditableSite({
     /* 目标消失、被替换或切换时，旧手柄不能继续驱动候选 */
     () => {
       if (capturedNode && capturedNode !== moveTarget?.node) cancel()
+      if (mesh?.source && mesh.source !== selectedNode) mesh.drag?.cancel()
       if (meshMode && !topology) {
         cancel()
         selection.setSelectedNodeId(null)
       }
     },
-    [capturedNode, moveTarget?.node, cancel, meshMode, topology, selection.setSelectedNodeId],
+    [
+      capturedNode, moveTarget?.node, cancel, meshMode, mesh?.source, mesh?.drag,
+      selectedNode, topology, selection.setSelectedNodeId,
+    ],
   )
 
   /* 空白短点击清除构件选择和两侧共享的场地选边 */
@@ -264,7 +270,7 @@ function EditableSite({
 
   const levelSelection = {
     mesh:
-      mesh && topology && palette
+      mesh && topology && palette && selectedNode
         ? {
             /* 点边面共用完整手柄，变形后的实体合法性在命令阶段判定 */
             gizmo: component
@@ -272,19 +278,20 @@ function EditableSite({
                   anchor: component.anchor,
                   colors: palette.gizmo,
                   active: mesh.drag?.constraint,
-                  start: toolSession.startMeshMove,
+                  /* 将三维输入绑定到本次按下看到的正式节点 */
+                  start: toolSession.startMeshMove.bind(null, selectedNode),
                   update: toolSession.updateMeshMove,
                   end: toolSession.endMeshMove,
                 }
               : undefined,
             mode: mesh.mode,
-            topology,
+            topology: candidate?.topology ?? topology,
             selected: mesh.selected,
             hovered: mesh.hover,
             colors: {
-              base: palette.alignmentLineColor,
+              base: invalidColor ?? palette.alignmentLineColor,
               hover: palette.nodeHoverColor,
-              selected: palette.nodeSelectionColor,
+              selected: invalidColor ?? palette.nodeSelectionColor,
             },
             /* id 指向三维命中的真实组件 */
             hover: hoverComponent,
@@ -314,7 +321,7 @@ function EditableSite({
       {/* 编辑器主视口，负责排布二维和三维内容 */}
       <EditorViewports
         isEditing={dragging}
-        feedback={toolSession.feedback}
+        feedback={reason ? `${toolSession.feedback} · ${reason}` : toolSession.feedback}
         snapping={toolSession.meshSnapping ?? placement.snapping}
         selectionActions={menu}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
@@ -348,7 +355,8 @@ function EditableSite({
                     <>
                       {/* 根据宿主注册绘制平面构件，沿用共享选择状态 */}
                       <PlanSceneRenderer
-                        nodes={levelNodes}
+                        nodes={display.levelNodes}
+                        selectedStroke={invalidColor}
                         footprints={footprints}
                         renderers={planRenderers}
                         hoveredNodeId={hoveredNodeId}
@@ -406,7 +414,7 @@ function EditableSite({
                 layoutRevision={layoutRevision}
                 onPointerMissed={selectionEnabled ? clearSelection : undefined}
                 planPointer={scenePointer}
-                levelLayers={levelLayers}
+                levelLayers={display.levelLayers}
                 footprints={footprints}
                 renderers={sceneRenderers}
                 selection={{

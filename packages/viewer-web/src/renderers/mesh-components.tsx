@@ -3,10 +3,34 @@
 
 import { Line } from '@react-three/drei/core/Line'
 import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
-import { type Group, type Intersection, Matrix4, type Raycaster } from 'three'
+import { useEffect, useMemo, useRef } from 'react'
+import {
+  BufferAttribute,
+  BufferGeometry,
+  type Group,
+  type Intersection,
+  Matrix4,
+  type Raycaster,
+} from 'three'
 import { MeshGizmo } from './mesh-gizmo'
 import { buildMeshMarkers, type MeshProps, pickComponent } from './mesh-picking'
+
+const markerOrigin = new Float32Array(3)
+
+/* positions 是点或三角形的坐标，几何释放时必须仍持有位置属性，才能一并释放 GPU 缓冲 */
+function MarkerGeometry({ positions }: { positions: Float32Array }) {
+  const geometry = useMemo(
+    /* 直接在几何上安装属性，避免子元素先解除绑定 */
+    () => new BufferGeometry().setAttribute('position', new BufferAttribute(positions, 3)),
+    [positions],
+  )
+  useEffect(
+    /* 只清理当前标记，不影响拖动捕获和本体几何 */
+    () => () => geometry.dispose(),
+    [geometry],
+  )
+  return <primitive object={geometry} attach="geometry" />
+}
 
 /* 辅助图形只参与深度绘制，拾取统一交给局部根 */
 function ignorePick() {}
@@ -102,9 +126,8 @@ export function MeshComponents(props: MeshProps) {
       return (
         /* 用固定像素点标记角点 */
         <points position={vertices[index]} raycast={ignorePick}>
-          <bufferGeometry>
-            <bufferAttribute attach="attributes-position" args={[new Float32Array(3), 3]} />
-          </bufferGeometry>
+          {/* 选中或悬停顶点共用局部零点 */}
+          <MarkerGeometry positions={markerOrigin} />
           <pointsMaterial
             color={color}
             size={11}
@@ -117,12 +140,10 @@ export function MeshComponents(props: MeshProps) {
     return (
       /* 共面的三角形统一使用真实面环的反馈 */
       <mesh raycast={ignorePick}>
-        <bufferGeometry key={id}>
-          <bufferAttribute
-            attach="attributes-position"
-            args={[id === selected && selectedFace ? selectedFace : facePositions(props, id), 3]}
-          />
-        </bufferGeometry>
+        {/* 面高亮沿用当前本体的三角形映射 */}
+        <MarkerGeometry
+          positions={id === selected && selectedFace ? selectedFace : facePositions(props, id)}
+        />
         <meshBasicMaterial
           color={color}
           transparent
@@ -161,9 +182,8 @@ export function MeshComponents(props: MeshProps) {
       {mode === 'vertex' && (
         /* 角点标记按像素显示 */
         <points raycast={ignorePick}>
-          <bufferGeometry>
-            <bufferAttribute attach="attributes-position" args={[points, 3]} />
-          </bufferGeometry>
+          {/* 全部拓扑顶点 */}
+          <MarkerGeometry positions={points} />
           <pointsMaterial
             size={7}
             sizeAttenuation={false}
@@ -176,7 +196,9 @@ export function MeshComponents(props: MeshProps) {
       {hovered && hovered !== selected && highlight(hovered, colors.hover)}
       {selected && highlight(selected, colors.selected)}
       {/* 活动层已选组件的局部移动手柄 */}
-      {selected && selection.gizmo && <MeshGizmo key={`${mode}:${selected}`} gizmo={selection.gizmo} origin={origin} />}
+      {selected && selection.gizmo && (
+        <MeshGizmo key={`${mode}:${selected}`} gizmo={selection.gizmo} origin={origin} />
+      )}
     </group>
   )
 }

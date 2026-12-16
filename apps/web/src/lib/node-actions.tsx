@@ -11,7 +11,13 @@ import {
   type NodeActionPolicy,
   type useToolSession,
 } from '@gl/editor-web'
-import { type BlockNode, blockDefinition, getBlockRotation, resolveBlockSelection } from '@gl/nodes'
+import {
+  type BlockNode,
+  blockDefinition,
+  getBlockRotation,
+  resolveBlockSelection,
+  translateBlockComponents,
+} from '@gl/nodes'
 import {
   CheckIcon,
   Grid2X2Icon,
@@ -54,6 +60,11 @@ interface SelectionPolicy extends NodeActionPolicy {
     node: SceneNode,
     mesh: NonNullable<Tools['mesh']>,
   ) => ReturnType<typeof resolveBlockSelection>
+  translate?: (
+    source: SceneNode,
+    mesh: NonNullable<Tools['mesh']>,
+    delta: readonly [number, number, number],
+  ) => ReturnType<typeof translateBlockComponents>
   topology?: (node: SceneNode) => BlockNode['topology']
   rotation?: (
     context: ActionContext,
@@ -113,6 +124,8 @@ const blockActions: EditorNodeActionPlugin = {
     /* node 由节点类型匹配且已通过正式文档校验 */
     /* mesh 只提供组件身份，方向由正式节点的实体规则决定 */
     resolveSelection: (node, mesh) => resolveBlockSelection(node as BlockNode, mesh),
+    /* source 固定为按下时的 Block，mesh 保留选择，delta 已按当前步长处理 */
+    translate: (source, mesh, delta) => translateBlockComponents(source as BlockNode, mesh, delta),
     topology: (node) => (node as BlockNode).topology,
     /* moveTarget 是整件旋转的起始快照，toolSession 管理捕获与候选 */
     rotation({ toolSession, operations }, moveTarget) {
@@ -238,6 +251,14 @@ export function useEditorNodeActions(
           ...(policy?.menu?.(input) ?? { label: '构件操作' }),
         }
       : undefined
-  const component = topology && mesh ? policy?.resolveSelection?.(node, mesh) : undefined
-  return { menu, handles, topology, component }
+  /* 拖动与松手均从源节点计算，正式快照已替换或当前投影无效时不复用旧结果 */
+  const translation =
+    topology && mesh?.source === node && mesh.delta
+      ? policy?.translate?.(mesh.source, mesh, mesh.delta.local)
+      : undefined
+  const preview = translation && context.operations.previewMeshTranslation(node, translation)
+  /* 手势结束立即恢复正式模型，保留最终位置的诊断，确认由后续提交入口接管 */
+  const candidate = mesh?.drag ? preview?.candidate : undefined
+  const component = topology && mesh ? policy?.resolveSelection?.(candidate ?? node, mesh) : undefined
+  return { menu, handles, topology, component, candidate, reason: preview?.reason }
 }
