@@ -15,6 +15,7 @@ import {
   type BlockNode,
   blockDefinition,
   SiteNodeSchema,
+  scaleBlockComponents,
   translateBlockComponents,
 } from '@gl/nodes'
 import type { PlanPoint, PlanReference } from '@gl/viewer-web'
@@ -47,7 +48,7 @@ export function createEditorOperations(
     }
   }
 
-  /* source 是按下时的正式节点，translation 是本帧的局部平移结果，冲突实体只供显示 */
+  /* source 是按下时的正式节点，translation 为平移或缩放产生的拓扑候选，冲突实体只供显示 */
   function previewMeshTranslation(
     source: SceneSnapshot['nodes'][string],
     translation: ReturnType<typeof translateBlockComponents>,
@@ -71,7 +72,28 @@ export function createEditorOperations(
     selection: Parameters<typeof translateBlockComponents>[1],
     delta: readonly [number, number, number],
   ) {
-    /* 插件只允许正式 Block 进入平移命令，快照身份由预览和确认共用的入口复核 */
+    return commitBlockTransform(reference, source, selection, delta, translateBlockComponents)
+  }
+
+  /* reference、source 与 selection 固定按下时的上下文，factors 为松手时重算的局部倍率 */
+  function commitBlockScale(
+    reference: PlanReference,
+    source: SceneSnapshot['nodes'][string],
+    selection: Parameters<typeof scaleBlockComponents>[1],
+    factors: readonly [number, number, number],
+  ) {
+    return commitBlockTransform(reference, source, selection, factors, scaleBlockComponents)
+  }
+
+  /* 复核 reference 和 source 后，用 transform 对原选择 selection 应用最终参数 values */
+  function commitBlockTransform(
+    reference: PlanReference,
+    source: SceneSnapshot['nodes'][string],
+    selection: Parameters<typeof translateBlockComponents>[1],
+    values: readonly [number, number, number],
+    transform: typeof translateBlockComponents,
+  ) {
+    /* 插件只允许正式 Block 进入组件变换，快照身份由预览和确认共用的入口复核 */
     if (source.type !== blockDefinition.type) return '构件已变化，请重新拖动'
     if (source.parentId !== getActiveLevelId()) return '构件所属楼层已切换'
     /* 楼栋和楼层可独立于构件更新，世界坐标系变化后旧射线失效 */
@@ -90,12 +112,14 @@ export function createEditorOperations(
       building.rotation !== reference.rotation
     )
       return '楼层参考面已变化，请重新拖动'
-    const translation = translateBlockComponents(source as BlockNode, selection, delta)
-    const { candidate, reason } = previewMeshTranslation(source, translation)
+    const { candidate, reason } = previewMeshTranslation(
+      source,
+      transform(source as BlockNode, selection, values),
+    )
     if (reason || !candidate) return reason
     return sceneStore.updateNode(source.id, { topology: candidate.topology })
       ? null
-      : '未能完成组件移动'
+      : '未能完成组件变换'
   }
 
   /* 对比 previousBoundary 和当前场地，防止把过时手势的 points 写入新轮廓 */
@@ -221,6 +245,7 @@ export function createEditorOperations(
   return {
     commitBlockRotation,
     commitBlockTranslation,
+    commitBlockScale,
     previewMeshTranslation,
     validatePlacement,
     commitSiteBoundary,

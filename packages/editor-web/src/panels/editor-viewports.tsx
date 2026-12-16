@@ -146,6 +146,7 @@ export function EditorViewports({
   }
   snapping?: {
     label?: string
+    percentage?: boolean
     mode: PlacementSnappingMode
     step: number
     cycleSnappingMode: () => void
@@ -292,19 +293,25 @@ export function EditorViewports({
                   title="切换吸附模式（Shift）"
                   onClick={snapping.cycleSnappingMode}
                 >
-                  {snappingLabels[snapping.mode]}
+                  {snapping.percentage && snapping.mode === 'grid'
+                    ? '倍率吸附'
+                    : snappingLabels[snapping.mode]}
                 </Button>
                 {snapping.mode === 'grid' && (
-                  /* 切换网格步长并显示当前间距 */
+                  /* 按操作显示米制间距或缩放倍率步长 */
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    aria-label={`网格步长 ${snapping.step} 米`}
-                    title="切换网格步长（Ctrl）"
+                    aria-label={
+                      snapping.percentage
+                        ? `倍率步长 ${snapping.step * 100}%`
+                        : `网格步长 ${snapping.step} 米`
+                    }
+                    title={snapping.percentage ? '切换倍率步长（Ctrl）' : '切换网格步长（Ctrl）'}
                     onClick={snapping.cycleGridStep}
                   >
-                    {snapping.step} m
+                    {snapping.percentage ? `${snapping.step * 100}%` : `${snapping.step} m`}
                   </Button>
                 )}
               </div>

@@ -20,6 +20,7 @@ import {
   levelDefinition,
   migrateBoxNodes,
   resolveBlockSelection,
+  scaleBlockComponents,
   siteDefinition,
   translateBlockComponents,
 } from '@gl/nodes'
@@ -326,6 +327,47 @@ test('旋转后的墙和倒棱台双向精判，异层和低墙放行', () => {
   }
 })
 
+/* 顶面向外放大时只与高处探针碰撞，松手须重新校验源、楼层与最新占用 */
+test('组件缩放冲突、过期或无变化均不发布，成功一次后可重开继续选面', () => {
+  const { store, registry, operations, level, selection, upper } = session()
+  const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+  expect(store.addNode(block).success).toBe(true)
+  const source = store.getState().nodes[block.id] as BlockNode
+  const face = { nodeId: source.id, mode: 'face' as const, selected: 'top' }
+  const larger = [1.5, 1, 1] as const
+  const preview = scaleBlockComponents(source, face, larger)
+  expect(operations.previewMeshTranslation(source, preview).reason).toBeNull()
+  const neighbor = createBlockNode({
+    parentId: level,
+    position: [1.3, 1.8, 0],
+    size: [0.1, 0.1, 0.1],
+  })
+  expect(store.addNode(neighbor).success).toBe(true)
+  const snapshot = store.getState()
+  const publish = vi.fn()
+  store.subscribe(publish)
+  expect(operations.previewMeshTranslation(source, preview)).toMatchObject({
+    candidate: { id: block.id },
+    reason: expect.stringContaining('重叠'),
+  })
+  expect(operations.commitBlockScale(baseReference, source, face, larger)).toContain('重叠')
+  expect(operations.commitBlockScale(baseReference, source, face, [1, 1, 1])).toBeNull()
+  expect(operations.commitBlockScale(baseReference, source, face, [0, 1, 1])).toContain('不能压平')
+  selection.level = upper
+  expect(operations.commitBlockScale(baseReference, source, face, [0.5, 1, 1])).toContain('楼层')
+  selection.level = level
+  expect(store.getState()).toBe(snapshot)
+  expect(publish).not.toHaveBeenCalled()
+  expect(operations.commitBlockScale(baseReference, source, face, [0.5, 1, 1])).toBeNull()
+  expect(operations.commitBlockScale(baseReference, source, face, larger)).toContain('已变化')
+  expect(publish).toHaveBeenCalledTimes(1)
+  const reopened = createSceneStore(JSON.parse(JSON.stringify(store.getState())), registry)
+  const restored = reopened.getState().nodes[block.id] as BlockNode
+  expect(resolveBlockSelection(restored, face)?.anchor).toEqual([0, 2, 0])
+  expect(restored.topology.vertices[1]!.position).toEqual([-0.5, 2, -1])
+  expect(restored.topology.faces).toEqual(source.topology.faces)
+})
+
 /* 上方参照物提供两个吸附坐标，侧方小构件只在棱台完成对齐以后发生冲突 */
 test('吸附平移全部凸体顶点和投影，排除原件并复核最终占用', () => {
   const { operations, store, level } = session()
@@ -347,6 +389,47 @@ test('吸附平移全部凸体顶点和投影，排除原件并复核最终占�
   const moved = blockDefinition.getFloorPlacementVolume({ ...block, position: [dx, 0, dz] })
   expect(result.volume).toEqual(moved)
   expect(block.topology.vertices[0]!.position).toEqual([-1, 0, -1])
+})
+
+/* 高处邻居只与斜柱上部相交，拖回时按同一按下源重建候选 */
+test('顶面 XZ 平移从穿入恢复到合法位置，仅发布一次最终拓扑', () => {
+  const { store, operations, level } = session()
+  const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+  const obstacle = createBlockNode({
+    parentId: level,
+    position: [1.4, 1.8, 1.4],
+    size: [0.1, 0.2, 0.1],
+  })
+  expect(store.addNodes([block, obstacle]).success).toBe(true)
+  const snapshot = store.getState()
+  const source = snapshot.nodes[block.id] as BlockNode
+  const face = { nodeId: block.id, mode: 'face' as const, selected: 'top' }
+  const publish = vi.fn()
+  store.subscribe(publish)
+  /* dx、dz 为相对按下拓扑的局部累计位移 */
+  function preview(dx: number, dz: number) {
+    return operations.previewMeshTranslation(
+      source,
+      translateBlockComponents(source, face, [dx, 0, dz]),
+    )
+  }
+  const valid = preview(0.5, -0.5)
+  expect(valid.reason).toBeNull()
+  const blocked = preview(0.5, 0.5)
+  expect(blocked.candidate).toBeDefined()
+  expect(blocked.reason).toContain('重叠')
+  expect(operations.commitBlockTranslation(baseReference, source, face, [0.5, 0, 0.5])).toContain(
+    '重叠',
+  )
+  expect(preview(0, 0)).toEqual({ reason: null })
+  expect(preview(0.5, -0.5)).toEqual(valid)
+  expect(store.getState()).toBe(snapshot)
+  expect(publish).not.toHaveBeenCalled()
+  expect(operations.commitBlockTranslation(baseReference, source, face, [0.5, 0, -0.5])).toBeNull()
+  expect(publish).toHaveBeenCalledTimes(1)
+  const committed = store.getState().nodes[block.id] as BlockNode
+  expect(committed).toEqual(valid.candidate)
+  expect(resolveBlockSelection(committed, face)?.anchor).toEqual([0.5, 2, -0.5])
 })
 
 /* 装入带扩展字段的正式 Block，核对每次发布、重复释放及重载后的继续编辑 */

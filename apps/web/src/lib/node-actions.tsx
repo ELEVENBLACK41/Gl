@@ -16,6 +16,7 @@ import {
   blockDefinition,
   getBlockRotation,
   resolveBlockSelection,
+  scaleBlockComponents,
   translateBlockComponents,
 } from '@gl/nodes'
 import {
@@ -68,6 +69,14 @@ interface SelectionPolicy extends NodeActionPolicy {
   commitTranslation?: (
     operations: ActionContext['operations'],
   ) => ActionContext['operations']['commitBlockTranslation']
+  scale?: (
+    source: SceneNode,
+    mesh: NonNullable<Tools['mesh']>,
+    factors: readonly [number, number, number],
+  ) => ReturnType<typeof scaleBlockComponents>
+  commitScale?: (
+    operations: ActionContext['operations'],
+  ) => ActionContext['operations']['commitBlockScale']
   topology?: (node: SceneNode) => BlockNode['topology']
   rotation?: (
     context: ActionContext,
@@ -131,6 +140,10 @@ const blockActions: EditorNodeActionPlugin = {
     translate: (source, mesh, delta) => translateBlockComponents(source as BlockNode, mesh, delta),
     /* operations 在释放时按同一领域命令与最新楼层重新校验 */
     commitTranslation: (operations) => operations.commitBlockTranslation,
+    /* mesh 锁定原选择，factors 仅作用于 source 中选中的共享顶点 */
+    scale: (source, mesh, factors) => scaleBlockComponents(source as BlockNode, mesh, factors),
+    /* operations 在松手时复算倍率对应的实体和最新占用 */
+    commitScale: (operations) => operations.commitBlockScale,
     topology: (node) => (node as BlockNode).topology,
     /* moveTarget 是整件旋转的起始快照，toolSession 管理捕获与候选 */
     rotation({ toolSession, operations }, moveTarget) {
@@ -259,11 +272,14 @@ export function useEditorNodeActions(
   /* 仅拖动中显示临时拓扑，松手由插件复核后切回正式节点 */
   const translation =
     topology && mesh?.drag && mesh.source === node && mesh.delta
-      ? policy?.translate?.(mesh.source, mesh, mesh.delta.local)
+      ? 'factors' in mesh.delta
+        ? policy?.scale?.(mesh.source, mesh, mesh.delta.factors)
+        : policy?.translate?.(mesh.source, mesh, mesh.delta.local)
       : undefined
   const preview = translation && context.operations.previewMeshTranslation(node, translation)
   const candidate = preview?.candidate
   const commitTranslation = policy?.commitTranslation?.(context.operations)
+  const commitScale = policy?.commitScale?.(context.operations)
   const component =
     topology && mesh ? policy?.resolveSelection?.(candidate ?? node, mesh) : undefined
   return {
@@ -273,6 +289,7 @@ export function useEditorNodeActions(
     component,
     candidate,
     commitTranslation,
+    commitScale,
     reason: preview?.reason ?? mesh?.releaseError,
   }
 }

@@ -855,7 +855,7 @@ test('网格拾取只选可见组件，面内对角线不可选，平面不接�
   await expect(box).toHaveAttribute('stroke', 'var(--editor-node-selection)')
 })
 
-/* page 通过原有 X 杆错移顶面，核对分屏悬挑、释放后的选择以及斜面拾取 */
+/* page 从顶面 XZ 拖动切回原件，再用 X 杆错移，核对分屏悬挑与斜面拾取 */
 test('斜柱体提交后保留俯视投影和斜面标识', async ({ page }) => {
   await page.goto('/editor')
   await page.getByRole('button', { name: 'Split' }).click()
@@ -877,11 +877,35 @@ test('斜柱体提交后保留俯视投影和斜面标识', async ({ page }) => 
   await page.mouse.click(cx, cy - 21)
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
   await page.keyboard.press('Shift')
+  const path = box.locator('path')
+  const original = (await path.getAttribute('d'))!
+  /* 先沿 Z 单轴预览，取消后再从同一锚点抓取 XZ 平面 */
+  await page.mouse.move(cx, cy - 14)
+  await page.mouse.down()
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'z', { timeout: 3000 })
+  await page.mouse.move(cx, cy + 1)
+  await expect(path).toHaveAttribute('d', 'M-0.5 -0.5 L0.5 -0.5 L0.5 1 L-0.5 1 Z')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', original)
+  await page.mouse.move(cx + 3, cy - 19)
+  await page.mouse.down()
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'xz', { timeout: 3000 })
+  const diagonal = 'M-0.5 -0.5 L0.5 -0.5 L1 0 L1 1 L0 1 L-0.5 0.5 Z'
+  await page.mouse.move(cx + 21, cy - 4)
+  await expect(path).toHaveAttribute('d', diagonal)
+  await page.mouse.move(cx + 3, cy - 19)
+  await expect(path).toHaveAttribute('d', original)
+  await page.mouse.move(cx + 21, cy - 4)
+  await expect(path).toHaveAttribute('d', diagonal)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', original)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
   await page.mouse.move(cx + 7, cy - 21)
   await page.mouse.down()
   await expect(menu).toHaveAttribute('data-mesh-constraint', 'x')
   await page.mouse.move(cx + 25, cy - 21)
-  const path = box.locator('path')
   const outline = 'M-0.5 -0.5 L1 -0.5 L1 0.5 L-0.5 0.5 Z'
   await expect(path).toHaveAttribute('d', outline, { timeout: 3000 })
   await page.mouse.up()
@@ -893,4 +917,121 @@ test('斜柱体提交后保留俯视投影和斜面标识', async ({ page }) => 
   await page.mouse.click(cx - 10, cy - 11)
   await expect(menu).toHaveAttribute('data-mesh-selected', 'side-3')
   await expect(path).toHaveAttribute('d', outline)
+})
+
+/* page 使用默认分屏与 1 m Box，沿顶面 X、Z 两个圆点各放大至 150% */
+test('组件缩放按倍率吸附，取消和无效松手不发布，连续两轴生成倒棱台', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  /* 右侧邻居距中心 1.5 m，顶面放大至 150% 安全，250% 穿入 */
+  for (const x of [301, 248]) {
+    await tool.click()
+    await plan.click({ position: { x, y: 450 } })
+  }
+  const box = plan.locator('[data-plan-node-id^="box_"]').last()
+  const path = box.locator('path')
+  const original = (await path.getAttribute('d'))!
+  await box.click()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const bounds = (await canvas.boundingBox())!
+  const cx = bounds.x + bounds.width / 2
+  const cy = bounds.y + bounds.height / 2
+  await page.mouse.click(cx, cy - 21)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await page.keyboard.press('Shift')
+  const feedback = page.getByRole('status').filter({ hasText: '缩放' })
+  /* 按下 X 轴箭头外侧圆点，以按下位置为 100% */
+  async function startX() {
+    await page.mouse.move(cx + 15, cy - 21)
+    await page.mouse.down()
+    await expect(menu).toHaveAttribute('data-mesh-constraint', 'scale-x')
+    await expect(feedback).toContainText('缩放 X 100%')
+  }
+  await startX()
+  await expect(page.getByRole('button', { name: '倍率步长 50%' })).toBeVisible()
+  await page.keyboard.press('Control')
+  await expect(page.getByRole('button', { name: '倍率步长 25%' })).toBeVisible()
+  for (const step of [10, 5, 50]) {
+    await page.keyboard.press('Control')
+    await expect(page.getByRole('button', { name: `倍率步长 ${step}%` })).toBeVisible()
+  }
+  await page.mouse.move(cx + 9, cy - 21)
+  await expect(feedback).toContainText('缩放 X 50%')
+  await expect(path).toHaveAttribute('d', original)
+  await page.mouse.move(cx + 15, cy - 21)
+  await expect(feedback).toContainText('缩放 X 100%')
+  await page.mouse.move(cx + 34, cy - 21)
+  await expect(feedback).toContainText('与同层构件重叠')
+  const invalid = await page.evaluate(
+    /* 读取主题中的冲突颜色 */
+    () =>
+      getComputedStyle(document.documentElement).getPropertyValue('--editor-site-invalid').trim(),
+  )
+  await expect(box).toHaveAttribute('stroke', invalid)
+  await page.mouse.move(cx + 21, cy - 21)
+  const wider = 'M-0.75 -0.5 L0.75 -0.5 L0.75 0.5 L-0.75 0.5 Z'
+  await expect(path).toHaveAttribute('d', wider, { timeout: 3000 })
+  await expect(feedback).not.toContainText('重叠')
+  await page.keyboard.down('Alt')
+  await expect(feedback).not.toContainText('缩放 X 150%')
+  await page.keyboard.up('Alt')
+  await expect(feedback).toContainText('缩放 X 150%')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', original)
+  await startX()
+  await page.mouse.move(cx + 2, cy - 21)
+  await expect(feedback).toContainText('不能压平或翻转')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', original)
+  /* 最后一次移动合法，只有松手帧穿入，不能提交上一次预览 */
+  const input = await page.context().newCDPSession(page)
+  await input.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: cx + 15,
+    y: cy - 21,
+    button: 'left',
+    buttons: 1,
+    clickCount: 1,
+  })
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'scale-x')
+  await input.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: cx + 21,
+    y: cy - 21,
+    button: 'left',
+    buttons: 1,
+  })
+  await expect(path).toHaveAttribute('d', wider)
+  await input.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: cx + 34,
+    y: cy - 21,
+    button: 'left',
+    clickCount: 1,
+  })
+  await input.detach()
+  await expect(path).toHaveAttribute('d', original)
+  await expect(page.getByRole('status').filter({ hasText: '与同层构件重叠' })).toBeVisible()
+  await startX()
+  await page.mouse.move(cx + 21, cy - 21)
+  await expect(feedback).toContainText('缩放 X 150%')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', wider)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await page.mouse.move(cx, cy - 8)
+  await page.mouse.down()
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'scale-z', { timeout: 3000 })
+  await page.mouse.move(cx, cy - 3)
+  await expect(feedback).toContainText('缩放 Z 150%', { timeout: 3000 })
+  await page.mouse.up()
+  await menu.getByRole('button', { name: '完成网格编辑' }).click()
+  await expect(path).toHaveAttribute('d', 'M-0.75 -0.75 L0.75 -0.75 L0.75 0.75 L-0.75 0.75 Z')
 })

@@ -3,6 +3,7 @@
 
 import type { BlockNode } from './schema.js'
 import type { BlockTopology } from './topology.js'
+import { relativeTolerance, scaledPositions } from './validate-block-orientation.js'
 
 export interface Selection {
   nodeId: string
@@ -12,39 +13,62 @@ export interface Selection {
 
 type Point = BlockTopology['vertices'][number]['position']
 
-/* topology 已通过竖直拉伸体验证，移动 ids 时保持端面等高、侧面竖直，有限位移另做实体校验 */
-function translationAxes(topology: BlockTopology, ids: Set<string>, positions: Map<string, Point>) {
+/* topology 已通过实体校验。axes 只提示单轴移动 ids 能否保持邻面共面，实际位移仍由命令校验 */
+function translationAxes(topology: BlockTopology, ids: Set<string>) {
+  const positions = scaledPositions(topology.vertices)
   let x = true
   let y = true
   let z = true
   for (const { vertexIds } of topology.faces) {
-    const moved = vertexIds.filter(/* id 属于当前面环 */ (id) => ids.has(id))
-    if (!moved.length || moved.length === vertexIds.length) continue
-    const points = vertexIds.map(/* id 已通过拓扑连接检查 */ (id) => positions.get(id)!)
-    const first = points[0]!
-    if (points.every(/* point 与首点等高表示水平端面 */ (point) => point[1] === first[1])) {
-      y = false
-      continue
+    /* 三角面始终共面，整面移动或完全固定也不改变面内关系 */
+    if (vertexIds.length === 3) continue
+    const moved: Point[] = []
+    const fixed: Point[] = []
+    for (const id of vertexIds) {
+      const group = ids.has(id) ? moved : fixed
+      group.push(positions.get(id)!)
     }
+    if (!moved.length || !fixed.length) continue
 
-    /* 两组各自投影到单个 XZ 点时，整列可带动侧面转向，否则只能沿原侧面滑动 */
-    const fixed = vertexIds.filter(/* id 保持原位 */ (id) => !ids.has(id))
-    if (oneColumn(moved) && oneColumn(fixed)) continue
-    x &&= points.every(/* point 与首点同 Z 时侧面平行 X */ (point) => point[2] === first[2])
-    z &&= points.every(/* point 与首点同 X 时侧面平行 Z */ (point) => point[0] === first[0])
+    /* 沿某轴平移时，两组各自的投影必须落在两条平行线上，点投影也允许 */
+    x &&= parallelProjections(moved, fixed, 1, 2)
+    y &&= parallelProjections(moved, fixed, 2, 0)
+    z &&= parallelProjections(moved, fixed, 0, 1)
+    if (!x && !y && !z) break
   }
   return { x, y, z }
+}
 
-  /* group 为同一侧面上同步移动或固定的顶点 ID */
-  function oneColumn(group: string[]) {
-    const [x0, , z0] = positions.get(group[0]!)!
-    return group.every(
-      /* id 指向待比较的局部点 */ (id) => {
-        const [px, , pz] = positions.get(id)!
-        return px === x0 && pz === z0
-      },
-    )
+/* moved、fixed 分别以各自首点为原点，在 u、v 平面检查所有组内向量是否同向或反向 */
+function parallelProjections(moved: Point[], fixed: Point[], u: 0 | 1 | 2, v: 0 | 1 | 2) {
+  let direction: { du: number; dv: number; scaleU: number; scaleV: number } | undefined
+  for (const group of [moved, fixed]) {
+    const first = group[0]!
+    for (let i = 1; i < group.length; i++) {
+      const point = group[i]!
+      const du = point[u] - first[u]
+      const dv = point[v] - first[v]
+      if (!du && !dv) continue
+      const scaleU = Math.abs(point[u]) + Math.abs(first[u])
+      const scaleV = Math.abs(point[v]) + Math.abs(first[v])
+      if (!direction) {
+        direction = { du, dv, scaleU, scaleV }
+        continue
+      }
+      /* 极小错移时相近端点相减会放大舍入误差，按叉积两项各自的端点量级传播 */
+      const forward = direction.du * dv
+      const backward = direction.dv * du
+      const rounding =
+        Number.EPSILON *
+        (direction.scaleU * Math.abs(dv) +
+          Math.abs(direction.du) * scaleV +
+          direction.scaleV * Math.abs(du) +
+          Math.abs(direction.dv) * scaleU)
+      const tolerance = relativeTolerance * (Math.abs(forward) + Math.abs(backward)) + rounding
+      if (Math.abs(forward - backward) > tolerance) return false
+    }
   }
+  return true
 }
 
 /* node 是本次操作的正式源，selection 的组件 ID 只在对应节点和种类中有效 */
@@ -71,6 +95,17 @@ export function resolveBlockSelection(
   node: Pick<BlockNode, 'id' | 'topology'>,
   selection: Selection,
 ) {
+  const component = blockSelectionPivot(node, selection)
+  if (!component) return
+  const { ids, anchor } = component
+  return { vertexIds: [...ids], anchor, axes: translationAxes(node.topology, ids) }
+}
+
+/* node 提供局部顶点，selection 的去重集合与中心供手柄和缩放命令共用 */
+export function blockSelectionPivot(
+  node: Pick<BlockNode, 'id' | 'topology'>,
+  selection: Selection,
+) {
   const ids = blockSelectionVertexIds(node, selection)
   if (!ids) return
   const { vertices } = node.topology
@@ -93,5 +128,5 @@ export function resolveBlockSelection(
     for (const point of points) sum += point[axis] / scale
     anchor[axis] = (sum / points.length) * scale
   }
-  return { vertexIds: [...ids], anchor, axes: translationAxes(node.topology, ids, positions) }
+  return { ids, anchor }
 }

@@ -8,7 +8,7 @@ import { validateBlockTopologyLinks } from './validate-block-topology.js'
 type Point = BlockTopology['vertices'][number]['position']
 
 /* 叉积和点积包含多次乘加，按参与运算的量级估计舍入误差 */
-const relativeTolerance = 64 * Number.EPSILON
+export const relativeTolerance = 64 * Number.EPSILON
 const axes = [0, 1, 2] as const
 /* 依右手系排列叉积的结果轴和两个输入轴 */
 const crossAxes = [

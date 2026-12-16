@@ -2,7 +2,21 @@
 /* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { expect, test } from 'vitest'
-import { resolveMeshMove } from '../src/tools/snapping/mesh-move'
+import { resolveMeshMove, resolveMeshScale } from '../src/tools/snapping/mesh-move'
+
+/* 位移相对抓取点计算，倍率切档与临时自由缩放不能沿用上一档取整结果 */
+test('局部缩放倍率保留未选轴，回零恢复 100%，零和负倍率交给命令拒绝', () => {
+  const drag = { constraint: 'scale-x', scaleLength: 0.35 } as const
+  expect(resolveMeshScale(drag, 0, 0.5)?.factors).toEqual([1, 1, 1])
+  expect(resolveMeshScale(drag, 0.21, 0.5)?.factors).toEqual([1.5, 1, 1])
+  expect(resolveMeshScale(drag, 0.21, 0.1)?.factor).toBe(1.6)
+  expect(resolveMeshScale(drag, 0.21)?.factor).toBeCloseTo(1.6)
+  expect(resolveMeshScale({ ...drag, constraint: 'scale-y' }, -0.175)?.factors).toEqual([1, 0.5, 1])
+  expect(resolveMeshScale({ ...drag, constraint: 'scale-z' }, 0.175)?.factors).toEqual([1, 1, 1.5])
+  expect(resolveMeshScale(drag, -0.35, 0.5)?.factor).toBe(0)
+  expect(resolveMeshScale(drag, -0.7)?.factor).toBe(-1)
+  expect(resolveMeshScale({ ...drag, constraint: 'rotate-x' }, 0.1)).toBeNull()
+})
 
 /* 同一份原始向量在三个局部平面分别锁定不同分量 */
 test('平面距离只包含约束开放的分量', () => {

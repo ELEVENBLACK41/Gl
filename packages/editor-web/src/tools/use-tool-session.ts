@@ -32,7 +32,7 @@ import {
 } from './placement/use-node-placement'
 import { createPlanToolPointers } from './plan-tool'
 import { useSiteBoundaryDrag } from './site/use-site-boundary-drag'
-import { isMeshTranslation, resolveMeshMove } from './snapping/mesh-move'
+import { isMeshTranslation, resolveMeshMove, resolveMeshScale } from './snapping/mesh-move'
 import {
   type GridStep,
   getNextGridStep,
@@ -52,7 +52,7 @@ interface MeshSession {
   snapping: { mode: 'off' | 'grid'; step: GridStep }
   free?: boolean
   rawDelta?: MeshMoveDelta | null
-  delta?: MeshMoveDelta | null
+  delta?: MeshMoveDelta | ReturnType<typeof resolveMeshScale>
   releaseError?: string | null
 }
 
@@ -173,7 +173,11 @@ export function useToolSession<DrawTool extends DrawingTool>(
     /* 手柄未捕获时切档只更新偏好 */
     if (!drag) return current
     const step = !free && snapping.mode === 'grid' ? snapping.step : undefined
-    const delta = rawDelta ? resolveMeshMove(drag.constraint, rawDelta, step) : rawDelta
+    const delta = !rawDelta
+      ? rawDelta
+      : drag.constraint.startsWith('scale-')
+        ? resolveMeshScale(drag, rawDelta.distance, step)
+        : resolveMeshMove(drag.constraint, rawDelta, step)
     return { ...current, delta }
   }
 
@@ -217,11 +221,13 @@ export function useToolSession<DrawTool extends DrawingTool>(
     )
   }
 
-  /* drag 指定活动方向，delta 在步进后以米显示，平面附带两个带符号的分量 */
-  function meshMoveFeedback(drag: MeshMoveDrag, delta?: MeshMoveDelta | null) {
+  /* drag 指定活动方向，delta 按操作显示倍率百分比或米制位移 */
+  function meshMoveFeedback(drag: MeshMoveDrag, delta: MeshSession['delta']) {
     const label = describeConstraint(drag.constraint)
     if (delta === undefined) return `已锁定 ${label} · Esc 取消拖动`
     if (delta === null) return `${label} · 无法测量，请调整视角后重试 · Esc 取消拖动`
+    if ('factors' in delta)
+      return `${label} ${Number((delta.factor * 100).toFixed(2))}% · Esc 取消拖动`
     /* value 只在展示时舍入并归零负零 */
     function signed(value: number) {
       const distance = Number(value.toFixed(3))
@@ -245,7 +251,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
    * final 来自松手射线，按释放时 altKey 和最新步长重算，取消或无效时不复用旧帧
    */
   function endMeshMove(
-    commit: MeshMoveCommit | undefined,
+    commit: { translate?: MeshMoveCommit; scale?: MeshMoveCommit },
     drag: MeshMoveDrag,
     final: MeshMoveDelta | null,
     altKey: boolean,
@@ -265,22 +271,25 @@ export function useToolSession<DrawTool extends DrawingTool>(
     setMesh(released)
     if (
       !final ||
-      !commit ||
       !current.source ||
       !current.selected ||
       current.nodeId !== mesh?.nodeId ||
       current.mode !== mesh.mode ||
-      current.selected !== mesh.selected ||
-      !isMeshTranslation(drag.constraint)
+      current.selected !== mesh.selected
     )
       return
     const { delta } = withMeshDelta({ ...current, rawDelta: final, free: altKey })
     if (!delta) return
-    const releaseError = commit(reference, current.source, current, delta.local)
+    const releaseError =
+      'factors' in delta
+        ? commit.scale?.(reference, current.source, current, delta.factors)
+        : isMeshTranslation(drag.constraint)
+          ? commit.translate?.(reference, current.source, current, delta.local)
+          : null
     if (releaseError && meshStore.getState() === released) setMesh({ ...released, releaseError })
   }
 
-  /* Shift 切换相对位移吸附，Ctrl 只在网格模式下切档 */
+  /* Shift 切换相对位移或倍率吸附，Ctrl 只在吸附开启时切档 */
   function changeMeshSnapping(key: 'Shift' | 'Control') {
     setMesh(
       /* current 的原始位移在静止切档时也参与复算 */
@@ -305,13 +314,13 @@ export function useToolSession<DrawTool extends DrawingTool>(
     () => {
       if (!meshMode) return
       const stop = listenForSnappingShortcuts(changeMeshSnapping)
-      /* event 在指针静止时也能改变当前平移的步进 */
+      /* event 在指针静止时也能改变当前手势的吸附方式 */
       function changeFree(event: KeyboardEvent) {
         if (!translating || event.key !== 'Alt' || event.repeat) return
         event.preventDefault()
         const free = event.altKey
         setMesh(
-          /* current 的旋转和缩放仍只捕获，不应用移动步进 */
+          /* current 保留原始投影，切换 Alt 后重新计算位移或倍率 */
           (current) =>
             current?.drag && current.free !== free ? withMeshDelta({ ...current, free }) : current,
         )
@@ -479,7 +488,8 @@ export function useToolSession<DrawTool extends DrawingTool>(
     meshMode,
     mesh,
     meshSnapping: mesh && {
-      label: '组件位移吸附',
+      label: mesh.drag?.constraint.startsWith('scale-') ? '组件缩放吸附' : '组件位移吸附',
+      percentage: mesh.drag?.constraint.startsWith('scale-'),
       ...mesh.snapping,
       /* 与键盘共用模式切换 */
       cycleSnappingMode: () => changeMeshSnapping('Shift'),
@@ -498,7 +508,13 @@ export function useToolSession<DrawTool extends DrawingTool>(
       const current = meshStore.getState()
       if (!current || current.mode === mode) return
       current.drag?.cancel()
-      setMesh({ nodeId: current.nodeId, mode, selected: null, hover: null, snapping: current.snapping })
+      setMesh({
+        nodeId: current.nodeId,
+        mode,
+        selected: null,
+        hover: null,
+        snapping: current.snapping,
+      })
     },
     selection,
     selectLevelNode,

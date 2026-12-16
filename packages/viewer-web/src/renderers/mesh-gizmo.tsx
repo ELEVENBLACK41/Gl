@@ -84,10 +84,9 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
       canvas.getBoundingClientRect(),
       event.nativeEvent,
     ] as const
+    const axis = constraint.startsWith('scale-') ? constraint.slice(-1) : constraint
     const axisDrag =
-      constraint === 'x' || constraint === 'y' || constraint === 'z'
-        ? createAxisDrag(constraint, ...input)
-        : undefined
+      axis === 'x' || axis === 'y' || axis === 'z' ? createAxisDrag(axis, ...input) : undefined
     const projection =
       constraint === 'xy' || constraint === 'xz' || constraint === 'yz'
         ? createPlaneDrag(constraint, ...input)
@@ -99,6 +98,7 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
       onStart(cancel) {
         drag = {
           constraint,
+          scaleLength: axis === constraint ? undefined : gizmoLength,
           pointerId: event.nativeEvent.pointerId,
           initialParameter: axisDrag?.initialParameter,
           cancel,

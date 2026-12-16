@@ -58,7 +58,7 @@ function prism(points: [number, number][], caps: number[][], outline: number[][]
   return topology
 }
 
-/* 稳定 ID 决定选择，侧面可剪切，端面只能整体改高 */
+/* 稳定 ID 决定选择，平行对边之间可错移，单独移动角点则会扭曲相邻面 */
 test('组件锚点与可移动方向不依赖顶点表顺序', () => {
   const node = { id: 'box_a', topology: createBoxTopology([2, 2, 2]) }
   /* mode 和 selected 来自当前网格会话 */
@@ -75,11 +75,12 @@ test('组件锚点与可移动方向不依赖顶点表顺序', () => {
       vertexIds: ['b2', 't2'],
       axes: { x: true, y: false, z: true },
     })
+    expect(resolve('edge', 'top-2')?.axes).toEqual({ x: false, y: true, z: true })
     expect(resolve('face', 'side-1')).toMatchObject({
       anchor: [1, 1, 0],
-      axes: { x: true, y: false, z: true },
+      axes: { x: true, y: true, z: true },
     })
-    expect(resolve('face', 'top')?.axes).toEqual({ x: false, y: true, z: false })
+    expect(resolve('face', 'top')?.axes).toEqual({ x: true, y: true, z: true })
     node.topology.vertices.reverse()
   }
   expect(resolve('face', null)).toBeUndefined()
@@ -110,8 +111,8 @@ test('锚点保留端面和侧面上的极端常量坐标', () => {
   expect(anchor('side-1')?.[0]).toBe(Number.MAX_VALUE)
 })
 
-/* 四个三角分片共用顶面中心点，移动时必须保持等高 */
-test('顶面内部点可沿 XZ 平移', () => {
+/* 三角面始终共面，但上下端面都有分片时，抬高中心点仍需通过凸体校验 */
+test('分片中心点的共面方向与实际实体许可分开判断', () => {
   const topology = prism(
     [
       [0, 0],
@@ -134,7 +135,11 @@ test('顶面内部点可沿 XZ 平移', () => {
       { id: 'box_a', topology },
       { nodeId: 'box_a', mode: 'vertex', selected: 't4' },
     )?.axes,
-  ).toEqual({ x: true, y: false, z: true })
+  ).toEqual({ x: true, y: true, z: true })
+  const node = blockWith(topology)
+  const center = node.topology.vertices.find(/* 只抬高顶面中心 */ (v) => v.id === 't4')!
+  center.position[1] += 0.5
+  expect(BlockNodeSchema.safeParse(node).success).toBe(false)
 })
 
 /* topology 必须先通过连接和朝向校验，reason 区分实体阶段的具体拒绝原因 */

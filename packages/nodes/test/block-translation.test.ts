@@ -9,6 +9,7 @@ import {
   BlockNodeSchema,
   blockDefinition,
   createBlockNode,
+  resolveBlockSelection,
   translateBlockComponents,
 } from '../src/index.js'
 
@@ -176,6 +177,73 @@ test('分片顶面允许单点平移，越过外环则拒绝', () => {
       [1.1, 0, 0],
     ).success,
   ).toBe(false)
+})
+
+/* 三种局部约束共用同一按下源，变形后原顶面仍能反向移动 */
+test('顶面 X、Z、XZ 错移半米，不改变底面、原点、朝向或组件 ID', () => {
+  const source = createBlockNode({
+    parentId: 'level',
+    size: [2, 2, 2],
+    position: [3, 0.5, 5],
+    rotation: Math.PI / 2,
+  })
+  for (const [dx, dz] of [
+    [0.5, 0],
+    [0, -0.5],
+    [0.5, -0.5],
+  ] as const) {
+    const node = move(source, 'face', 'top', [dx, 0, dz])
+    expect(node.position).toEqual([3, 0.5, 5])
+    expect(node.rotation).toBe(Math.PI / 2)
+    expect(node.topology.faces).toEqual(source.topology.faces)
+    expect(node.topology.edges).toEqual(source.topology.edges)
+    for (const [i, vertex] of source.topology.vertices.entries()) {
+      const [x, y, z] = vertex.position
+      if (!y) expect(node.topology.vertices[i]).toBe(vertex)
+      else
+        expect(node.topology.vertices[i]).toEqual({ id: vertex.id, position: [x + dx, y, z + dz] })
+    }
+    expect(
+      resolveBlockSelection(node, { nodeId: node.id, mode: 'face', selected: 'top' }),
+    ).toMatchObject({
+      anchor: [dx, 2, dz],
+      axes: { x: true, y: true, z: true },
+    })
+    expect(verifyGeometry(node)).toEqual([dx / 2, 1, dz / 2])
+    expect(move(node, 'face', 'top', [-dx, 0, -dz])).toEqual(source)
+  }
+})
+
+/* 顶面自由错移后，两条斜棱由不同起点相减，末位舍入不应改变侧面的平移方向 */
+test('非整数错移后，平行斜棱仍允许侧面沿三个局部轴移动', () => {
+  const source = createBlockNode({ parentId: 'level', size: [2, 2, 2] })
+  for (const shift of [
+    [0.1, 0, 0.3],
+    [1e-6, 0, 1e-6],
+  ] as const) {
+    const node = move(source, 'face', 'top', shift)
+    const selection = { nodeId: node.id, mode: 'face' as const, selected: 'side-1' }
+    for (const delta of [
+      [0.5, 0, 0],
+      [0, 0.5, 0],
+      [0, 0, 0.5],
+    ] as const) {
+      expect(translateBlockComponents(node, selection, delta).success).toBe(true)
+    }
+    expect(resolveBlockSelection(node, selection)?.axes).toEqual({ x: true, y: true, z: true })
+  }
+})
+
+/* 顶面只沿 X 缩小一微米，侧面上下边仍平行，但相邻面的两条斜棱已经不平行 */
+test('真实的微小收分仍限制侧面的面外移动', () => {
+  const source = createBlockNode({ parentId: 'level', size: [2, 2, 2] })
+  for (const { position } of source.topology.vertices) {
+    if (position[1]) position[0] *= 1 - 1e-6
+  }
+  const node = BlockNodeSchema.parse(source)
+  const selection = { nodeId: node.id, mode: 'face' as const, selected: 'side-1' }
+  expect(resolveBlockSelection(node, selection)?.axes).toEqual({ x: true, y: true, z: false })
+  expect(translateBlockComponents(node, selection, [0, 0, 0.5]).success).toBe(false)
 })
 
 /* 斜柱顶面超出底部，俯视投影与三维正面射线都要覆盖悬挑 */

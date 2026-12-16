@@ -10,6 +10,7 @@ export {
   getBlockRotation,
   migrateBoxNodes,
   resolveBlockSelection,
+  scaleBlockComponents,
   translateBlockComponents,
 } from './block/index.js'
 export { buildingDefinition } from './building/definition.js'

@@ -22,7 +22,9 @@ export interface MeshMoveDelta {
 }
 
 export interface MeshMoveDrag {
-  /* 平移单轴按下时的世界参数，null 表示投影退化，其他操作不提供 */
+  /* 缩放柄按下时的局部轴杆长度，供会话将累计距离换算为倍率 */
+  scaleLength?: number
+  /* 单轴按下时的世界参数，null 表示投影退化 */
   initialParameter?: number | null
   constraint: Axis | 'xy' | 'xz' | 'yz' | `rotate-${Axis}` | `scale-${Axis}`
   pointerId: number
