@@ -202,11 +202,8 @@ function EditableSite({
         )
       : undefined
   const moveTarget = getFloorMoveTarget(selectedNode, registry)
-  const { menu, handles, topology, component, candidate, reason } = useEditorNodeActions(
-    nodeActions,
-    selectedNode,
-    { moveTarget, toolSession, operations },
-  )
+  const { menu, handles, topology, component, candidate, commitTranslation, reason } =
+    useEditorNodeActions(nodeActions, selectedNode, { moveTarget, toolSession, operations })
   /* 预览只覆盖显示数据，工具选择、命令和空间查询继续使用正式节点 */
   const display = getPreviewLevels(levels, candidate)
   const invalidColor = mesh?.drag && reason ? palette?.invalidColor : undefined
@@ -281,7 +278,8 @@ function EditableSite({
                   /* 将三维输入绑定到本次按下看到的正式节点 */
                   start: toolSession.startMeshMove.bind(null, selectedNode),
                   update: toolSession.updateMeshMove,
-                  end: toolSession.endMeshMove,
+                  /* 由节点操作插件决定当前组件平移的正式提交入口 */
+                  end: toolSession.endMeshMove.bind(null, commitTranslation),
                 }
               : undefined,
             mode: mesh.mode,

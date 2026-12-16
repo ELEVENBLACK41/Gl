@@ -15,6 +15,11 @@ const components: Partial<Record<MeshMoveDrag['constraint'], [Index, Index?]>> =
   yz: [1, 2],
 }
 
+/* 与位移吸附共用活动轴表，constraint 为旋转或缩放时不能触发平移提交 */
+export function isMeshTranslation(constraint: MeshMoveDrag['constraint']) {
+  return components[constraint] !== undefined
+}
+
 /* constraint 选择活动分量，raw 来自视口，step 为空时保持自由移动 */
 export function resolveMeshMove(
   constraint: MeshMoveDrag['constraint'],

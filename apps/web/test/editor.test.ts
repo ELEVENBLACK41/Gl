@@ -253,6 +253,183 @@ test('侧面预览与正式接角墙共用碰撞容差', () => {
   expect(store.getState()).toBe(snapshot)
 })
 
+/* 默认场景首层的按下参考面 */
+const baseReference = { origin: [0, 0, 0], rotation: 0 } as const
+
+/* 装入带扩展字段的正式 Block，核对每次发布、重复释放及重载后的继续编辑 */
+test('侧面提交一次，JSON 往返后同一面可再次移动且保留扩展字段', () => {
+  const { store, registry, operations, level } = session()
+  const block = createBlockNode({
+    parentId: level,
+    size: [2, 2, 2],
+    position: [2, 0.5, 1],
+    rotation: Math.PI / 2,
+  })
+  Object.assign(block.topology.vertices[2]!, { label: '角点' })
+  Object.assign(block.topology, { label: '实体' })
+  expect(store.addNode({ ...block, custom: { tag: 7 } }).success).toBe(true)
+  const source = store.getState().nodes[block.id]!
+  const face = { nodeId: block.id, mode: 'face' as const, selected: 'side-1' }
+  const publish = vi.fn()
+  store.subscribe(publish)
+  expect(operations.commitBlockTranslation(baseReference, source, face, [1, 0, 0])).toBeNull()
+  expect(publish).toHaveBeenCalledTimes(1)
+  const committed = store.getState().nodes[block.id] as BlockNode
+  expect(committed).toMatchObject({
+    position: block.position,
+    rotation: block.rotation,
+    custom: { tag: 7 },
+    topology: { label: '实体', edges: block.topology.edges, faces: block.topology.faces },
+  })
+  expect(committed.topology.vertices[2]).toMatchObject({ label: '角点', position: [2, 0, -1] })
+  expect(blockDefinition.getFloorPlacementVolume(committed)).toMatchObject({
+    size: [3, 2, 2],
+    position: [2, 0.5, 0.5],
+  })
+  expect(operations.commitBlockTranslation(baseReference, source, face, [1, 0, 0])).toContain(
+    '已变化',
+  )
+  expect(publish).toHaveBeenCalledTimes(1)
+  const reopened = createSceneStore(JSON.parse(JSON.stringify(store.getState())), registry)
+  const restored = reopened.getState().nodes[block.id] as BlockNode
+  expect(restored).toEqual(committed)
+  expect(resolveBlockSelection(restored, face)?.anchor).toEqual([2, 1, 0])
+  const next = createEditorOperations(reopened, registry, /* 重开时仍在同一楼层 */ () => level)
+  expect(next.commitBlockTranslation(baseReference, restored, face, [-1, 0, 0])).toBeNull()
+  expect(reopened.getState().nodes[block.id]).toEqual(source)
+})
+
+/* 按下后相邻构件、工作层或拓扑 ID 改变时不能直接写入旧预览 */
+test('释放复核最新场景，过期、冲突、无效与等值输入均零发布', () => {
+  const { store, operations, level, upper, selection } = session()
+  const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+  const face = { nodeId: block.id, mode: 'face' as const, selected: 'side-1' }
+  expect(store.addNode(block).success).toBe(true)
+  const source = store.getState().nodes[block.id] as BlockNode
+  const publish = vi.fn()
+  store.subscribe(publish)
+  expect(operations.commitBlockTranslation(baseReference, source, face, [0, 0, 0])).toBeNull()
+  expect(operations.commitBlockTranslation(baseReference, source, face, [-2, 0, 0])).toBeTruthy()
+  expect(operations.commitBlockTranslation(baseReference, source, face, [-2.1, 0, 0])).toBeTruthy()
+  expect(
+    operations.commitBlockTranslation(
+      baseReference,
+      source,
+      { ...face, mode: 'vertex', selected: 't2' },
+      [0.25, 0, 0],
+    ),
+  ).toContain('不共面')
+  selection.level = upper
+  expect(operations.commitBlockTranslation(baseReference, source, face, [1, 0, 0])).toContain(
+    '楼层',
+  )
+  selection.level = level
+  expect(publish).not.toHaveBeenCalled()
+  const step = translateBlockComponents(source, face, [1, 0, 0])
+  expect(operations.previewMeshTranslation(source, step).reason).toBeNull()
+  const neighbor = createBlockNode({ parentId: level, position: [2, 0, 0] })
+  expect(store.addNode(neighbor).success).toBe(true)
+  publish.mockClear()
+  expect(operations.commitBlockTranslation(baseReference, source, face, [1, 0, 0])).toContain(
+    '重叠',
+  )
+  expect(publish).not.toHaveBeenCalled()
+  const topology = structuredClone(source.topology)
+  topology.faces[0]!.id = 'new-face-id'
+  expect(store.updateNode(block.id, { topology })).toBe(true)
+  const changed = store.getState()
+  publish.mockClear()
+  expect(operations.commitBlockTranslation(baseReference, source, face, [-0.5, 0, 0])).toContain(
+    '已变化',
+  )
+  expect(store.getState()).toBe(changed)
+  expect(publish).not.toHaveBeenCalled()
+})
+
+/* 四个顶面分片共享中心点，逐次提交点和边并核对有效选择 */
+test('顶面内部点和竖边平移逐次发布，越过相邻边时保留上次结果', () => {
+  const { store, operations, level } = session()
+  const node = createBlockNode({ parentId: level, size: [2, 2, 2] })
+  const { vertices, edges, faces } = node.topology
+  const ring = faces.pop()!.vertexIds
+  vertices.push({ id: 'center', position: [0, 2, 0] })
+  for (const [i, id] of ring.entries()) {
+    edges.push({ id: `radial-${i}`, vertexIds: [id, 'center'] })
+    faces.push({ id: `panel-${i}`, vertexIds: [id, ring[(i + 1) % ring.length]!, 'center'] })
+  }
+  expect(store.addNode(node).success).toBe(true)
+  const publish = vi.fn()
+  store.subscribe(publish)
+  const point = { nodeId: node.id, mode: 'vertex' as const, selected: 'center' }
+  const edge = { nodeId: node.id, mode: 'edge' as const, selected: 'vertical-2' }
+  expect(
+    operations.commitBlockTranslation(
+      baseReference,
+      store.getState().nodes[node.id]!,
+      point,
+      [0.25, 0, 0.25],
+    ),
+  ).toBeNull()
+  const afterPoint = store.getState().nodes[node.id] as BlockNode
+  expect(resolveBlockSelection(afterPoint, point)?.anchor).toEqual([0.25, 2, 0.25])
+  expect(
+    operations.commitBlockTranslation(baseReference, afterPoint, edge, [0.25, 0, 0.25]),
+  ).toBeNull()
+  const afterEdge = store.getState().nodes[node.id] as BlockNode
+  expect(resolveBlockSelection(afterEdge, edge)?.anchor).toEqual([1.25, 1, 1.25])
+  expect(
+    operations.commitBlockTranslation(baseReference, afterEdge, edge, [-2.25, 0, -0.25]),
+  ).toContain('重合')
+  expect(store.getState().nodes[node.id]).toBe(afterEdge)
+  expect(publish).toHaveBeenCalledTimes(2)
+})
+
+/* 相同节点引用在楼层或楼栋改变世界变换后也不能复用旧射线 */
+test('按下后楼层标高或楼栋旋转改变，原手势不发布', () => {
+  const { store, level, operations } = session()
+  const block = createBlockNode({ parentId: level })
+  expect(store.addNode(block).success).toBe(true)
+  const source = store.getState().nodes[block.id]!
+  const face = { nodeId: block.id, mode: 'face' as const, selected: 'top' }
+  const building = store.getState().nodes[level]!.parentId!
+  const publish = vi.fn()
+  store.subscribe(publish)
+  expect(store.updateNode(level, { elevation: 1 })).toBe(true)
+  publish.mockClear()
+  expect(operations.commitBlockTranslation(baseReference, source, face, [0, 1, 0])).toContain(
+    '参考面',
+  )
+  expect(store.updateNode(level, { elevation: 0 })).toBe(true)
+  expect(store.updateNode(building, { rotation: Math.PI / 2 })).toBe(true)
+  publish.mockClear()
+  expect(operations.commitBlockTranslation(baseReference, source, face, [0, 1, 0])).toContain(
+    '参考面',
+  )
+  expect(publish).not.toHaveBeenCalled()
+})
+
+/* 正式场景已移除目标，模拟从删除后的文档重建 Store */
+test('目标删除后旧手势不恢复原件', () => {
+  const { registry, store, level } = session()
+  const block = createBlockNode({ parentId: level })
+  expect(store.addNode(block).success).toBe(true)
+  const source = store.getState().nodes[block.id]!
+  const doc = JSON.parse(JSON.stringify(store.getState()))
+  delete doc.nodes[block.id]
+  const next = createSceneStore(doc, registry)
+  const operations = createEditorOperations(next, registry, /* 删除后活动层不变 */ () => level)
+  const snapshot = next.getState()
+  expect(
+    operations.commitBlockTranslation(
+      baseReference,
+      source,
+      { nodeId: block.id, mode: 'face', selected: 'top' },
+      [0, 1, 0],
+    ),
+  ).toContain('已变化')
+  expect(next.getState()).toBe(snapshot)
+})
+
 /* 其他构件变化保留轮廓，邻墙变化重算当前层的接角 */
 test('同层墙批次只在依赖变化时失效', () => {
   const { store, registry, level } = session()

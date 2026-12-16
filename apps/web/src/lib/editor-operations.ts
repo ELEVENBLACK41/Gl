@@ -11,8 +11,13 @@ import {
   type SceneSnapshot,
 } from '@gl/core'
 import { type FloorMoveTarget, type PlacementNode, resolveFloorMove } from '@gl/editor-web'
-import { blockDefinition, SiteNodeSchema, type translateBlockComponents } from '@gl/nodes'
-import type { PlanPoint } from '@gl/viewer-web'
+import {
+  type BlockNode,
+  blockDefinition,
+  SiteNodeSchema,
+  translateBlockComponents,
+} from '@gl/nodes'
+import type { PlanPoint, PlanReference } from '@gl/viewer-web'
 import { type DrawTool, polygonTool } from './drawing-tools'
 import { getSceneLevels } from './scene-levels'
 
@@ -57,6 +62,40 @@ export function createEditorOperations(
       candidate: result.status === 'clear' || result.status === 'conflict' ? candidate : undefined,
       reason: placementIssue(result),
     }
+  }
+
+  /* reference 和 source 固定按下时的参考面与节点，selection 和 delta 为锁定组件与释放位移 */
+  function commitBlockTranslation(
+    reference: PlanReference,
+    source: SceneSnapshot['nodes'][string],
+    selection: Parameters<typeof translateBlockComponents>[1],
+    delta: readonly [number, number, number],
+  ) {
+    /* 插件只允许正式 Block 进入平移命令，快照身份由预览和确认共用的入口复核 */
+    if (source.type !== blockDefinition.type) return '构件已变化，请重新拖动'
+    if (source.parentId !== getActiveLevelId()) return '构件所属楼层已切换'
+    /* 楼栋和楼层可独立于构件更新，世界坐标系变化后旧射线失效 */
+    const { activeLevel, building, x, y, z } = getSceneLevels(
+      sceneStore.getState(),
+      registry,
+      source.parentId,
+    )
+    const [startX, startY, startZ] = reference.origin
+    if (
+      activeLevel?.id !== source.parentId ||
+      !building ||
+      x !== startX ||
+      y + activeLevel.elevation !== startY ||
+      z !== startZ ||
+      building.rotation !== reference.rotation
+    )
+      return '楼层参考面已变化，请重新拖动'
+    const translation = translateBlockComponents(source as BlockNode, selection, delta)
+    const { candidate, reason } = previewMeshTranslation(source, translation)
+    if (reason || !candidate) return reason
+    return sceneStore.updateNode(source.id, { topology: candidate.topology })
+      ? null
+      : '未能完成组件移动'
   }
 
   /* 对比 previousBoundary 和当前场地，防止把过时手势的 points 写入新轮廓 */
@@ -181,6 +220,7 @@ export function createEditorOperations(
 
   return {
     commitBlockRotation,
+    commitBlockTranslation,
     previewMeshTranslation,
     validatePlacement,
     commitSiteBoundary,

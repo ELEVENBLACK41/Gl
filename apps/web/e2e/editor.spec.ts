@@ -612,6 +612,98 @@ test('网格预览只替换当前构件，冲突标红，无效与取消恢复�
   await page.mouse.up()
   await expect(path).toHaveAttribute('d', original)
   await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+
+  /* dy 指定终点高度，沿局部 Z 轴再次从同一源位置抓取 */
+  async function dragSide(dy: number) {
+    await page.mouse.move(cx, cy + 11)
+    await page.mouse.down()
+    await expect(menu).toHaveAttribute('data-mesh-constraint', 'z')
+    await page.mouse.move(cx, cy + dy)
+  }
+  /* 改变选择方式先取消捕获，旧指针松开不能写入预览 */
+  await dragSide(41)
+  await expect(path).not.toHaveAttribute('d', original)
+  await menu.getByRole('button', { name: '边', exact: true }).focus()
+  await page.keyboard.press('Enter')
+  await page.mouse.up()
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  await expect(path).toHaveAttribute('d', original)
+  await menu.getByRole('button', { name: '面', exact: true }).click()
+  await page.mouse.click(cx, cy + 5)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+  /* 让最后一次移动仍然合法，只在原生释放事件进入冲突区，不能提交旧预览 */
+  const input = await page.context().newCDPSession(page)
+  await input.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed', x: cx, y: cy + 11, button: 'left', buttons: 1, clickCount: 1,
+  })
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'z')
+  await input.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved', x: cx, y: cy + 41, button: 'left', buttons: 1,
+  })
+  await expect(status).toContainText('+1.000 m')
+  await input.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased', x: cx, y: cy + 56, button: 'left', clickCount: 1,
+  })
+  await input.detach()
+  await expect(path).toHaveAttribute('d', original)
+  await expect(page.getByRole('status').filter({ hasText: '与同层构件重叠' })).toBeVisible()
+  /* 再次拖动到贴合位置，松手后保留选择与形状。退出编辑后验证正式投影 */
+  await dragSide(41)
+  await page.mouse.up()
+  await expect(menu).not.toHaveAttribute('data-mesh-constraint')
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+  await page.keyboard.press('Escape')
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(path).toHaveAttribute('d', 'M-0.5 -0.5 L0.5 -0.5 L0.5 1.5 L-0.5 1.5 Z')
+  await expect(boxes.first().locator('path')).toHaveAttribute('d', neighbor)
+})
+
+/* page 在单 3D 提交侧面，再用键盘完成按钮取消顶面草稿，切回 2D 读取正式轮廓 */
+test('单三维松手保留侧面，完成按钮不提交尚未释放的手势', async ({ page }) => {
+  await page.goto('/editor')
+  const scene = page.getByLabel('3D 视图')
+  const canvas = scene.locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await canvas.click()
+  await canvas.click()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const bounds = (await canvas.boundingBox())!
+  const x = bounds.x + bounds.width / 2
+  const y = bounds.y + bounds.height / 2
+  await page.mouse.click(x, y + 9)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+  await page.keyboard.press('Shift')
+  await page.mouse.move(x, y + 21)
+  await page.mouse.down()
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'z')
+  await page.mouse.move(x, y + 76)
+  await expect(page.getByRole('status').filter({ hasText: '平移 Z' })).toContainText('+1.000 m')
+  await page.mouse.up()
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+  await page.mouse.click(x, y - 37)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await page.mouse.move(x, y - 26)
+  await page.mouse.down()
+  await page.mouse.move(x, y - 55)
+  await expect(page.getByRole('status').filter({ hasText: '平移 Y' })).toContainText('+0.500 m')
+  await menu.getByRole('button', { name: '完成网格编辑' }).focus()
+  await page.keyboard.press('Enter')
+  await page.mouse.up()
+  await expect(menu).toHaveCount(0)
+  /* 高度 1.5 m 的顶面覆盖该点，取消后应位于 1 m 实体之外 */
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  await page.mouse.click(x, y - 76)
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  await scene.getByRole('button', { name: '2D', exact: true }).click()
+  const path = page.locator('[data-plan-node-id^="box_"] path')
+  await expect(path).toHaveAttribute('d', 'M-0.5 -0.5 L0.5 -0.5 L0.5 1.5 L-0.5 1.5 Z')
 })
 
 /* page 使用正对楼层的默认分屏相机，验证网格拾取独占三维输入 */

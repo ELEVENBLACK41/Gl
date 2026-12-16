@@ -14,6 +14,8 @@ import type {
   SceneNodeRenderer,
 } from '@gl/viewer-web'
 import { useEffectEvent, useLayoutEffect, useState } from 'react'
+import { useStore } from 'zustand'
+import { createStore } from 'zustand/vanilla'
 import { useNodeSelection } from '../selection/use-node-selection'
 import type { DrawingBody, DrawingEndpoint } from './drawing/draw-tool-cursor'
 import {
@@ -30,7 +32,7 @@ import {
 } from './placement/use-node-placement'
 import { createPlanToolPointers } from './plan-tool'
 import { useSiteBoundaryDrag } from './site/use-site-boundary-drag'
-import { resolveMeshMove } from './snapping/mesh-move'
+import { isMeshTranslation, resolveMeshMove } from './snapping/mesh-move'
 import {
   type GridStep,
   getNextGridStep,
@@ -51,7 +53,15 @@ interface MeshSession {
   free?: boolean
   rawDelta?: MeshMoveDelta | null
   delta?: MeshMoveDelta | null
+  releaseError?: string | null
 }
+
+type MeshMoveCommit = (
+  reference: PlanReference,
+  source: SceneSnapshot['nodes'][string],
+  selection: Pick<MeshSession, 'nodeId' | 'mode' | 'selected'>,
+  delta: MeshMoveDelta['local'],
+) => string | null
 
 interface ToolViewports<DrawTool> {
   site: {
@@ -105,8 +115,18 @@ export function useToolSession<DrawTool extends DrawingTool>(
     wallBodies,
   )
   const { drawTool, cursor, firstCorner, vertices } = drawing
-  /* 记录进入时的节点 ID，模式只决定可选组件种类，进入时没有选中组件 */
-  const [mesh, setMesh] = useState<MeshSession | null>(null)
+  /* 原生指针释放和切档可能在同一帧发生，沿用摆放工具的会话级 Store 同步读取 */
+  const [meshStore] = useState(
+    /* 每个编辑器独立持有网格会话，正式文档不会收到预览变更 */
+    () => createStore<MeshSession | null>(() => null),
+  )
+  const mesh = useStore(meshStore)
+  /* next 是完整会话或更新函数，切换模式时不合并上一轮的捕获和草稿 */
+  function setMesh(
+    next: MeshSession | null | ((current: MeshSession | null) => MeshSession | null),
+  ) {
+    meshStore.setState(next, true)
+  }
   const meshMode = mesh?.mode
   const placingOrDrawing = placement.active || drawTool !== null
   const active = placingOrDrawing || mesh !== null
@@ -150,7 +170,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
   /* current 中的原始位移不随步进和 Alt 改变，派生值仅用于当前约束 */
   function withMeshDelta(current: MeshSession): MeshSession {
     const { drag, rawDelta, free, snapping } = current
-    /* 松手后的切档仅影响下次手势，不覆盖已按释放位置求出的位移 */
+    /* 手柄未捕获时切档只更新偏好 */
     if (!drag) return current
     const step = !free && snapping.mode === 'grid' ? snapping.step : undefined
     const delta = rawDelta ? resolveMeshMove(drag.constraint, rawDelta, step) : rawDelta
@@ -164,8 +184,25 @@ export function useToolSession<DrawTool extends DrawingTool>(
     initial: MeshMoveDelta | null | undefined,
     altKey: boolean,
   ) {
-    if (!mesh?.selected || mesh.drag || mesh.nodeId !== source.id) return false
-    setMesh(withMeshDelta({ ...mesh, hover: null, drag, source, rawDelta: initial, free: altKey }))
+    const latest = meshStore.getState()
+    if (
+      !latest?.selected ||
+      latest.drag ||
+      latest.nodeId !== source.id ||
+      latest.mode !== mesh?.mode ||
+      latest.selected !== mesh.selected
+    )
+      return false
+    const current = withMeshDelta({
+      ...latest,
+      hover: null,
+      drag,
+      source,
+      rawDelta: initial,
+      free: altKey,
+      releaseError: null,
+    })
+    setMesh(current)
     return true
   }
 
@@ -203,17 +240,44 @@ export function useToolSession<DrawTool extends DrawingTool>(
     return `${label} ${distance} m · Esc 取消拖动`
   }
 
-  /* drag 的释放仅影响自身，final 按松手时的 altKey 独立复算，取消和无效释放不保留旧值 */
-  function endMeshMove(drag: MeshMoveDrag, final: MeshMoveDelta | null, altKey: boolean) {
-    setMesh(
-      /* current 可能已因切换模式或卸载而失效 */
-      (current) => {
-        if (current?.drag !== drag) return current
-        const result = withMeshDelta({ ...current, rawDelta: final, free: altKey })
-        /* 有效释放保留源快照供宿主校验最终位移，取消或无效取点时一并清空 */
-        return { ...result, drag: undefined, source: final ? current.source : undefined, free: false }
-      },
+  /*
+   * commit 由当前插件提供，drag 和按下时的选择必须仍属于当前会话
+   * final 来自松手射线，按释放时 altKey 和最新步长重算，取消或无效时不复用旧帧
+   */
+  function endMeshMove(
+    commit: MeshMoveCommit | undefined,
+    drag: MeshMoveDrag,
+    final: MeshMoveDelta | null,
+    altKey: boolean,
+  ) {
+    const current = meshStore.getState()
+    if (current?.drag !== drag) return
+    /* 先消费手势，正式发布不能放在可能重复执行的 React 状态更新函数中 */
+    const released = {
+      ...current,
+      drag: undefined,
+      source: undefined,
+      free: false,
+      rawDelta: undefined,
+      delta: undefined,
+      releaseError: null,
+    }
+    setMesh(released)
+    if (
+      !final ||
+      !commit ||
+      !current.source ||
+      !current.selected ||
+      current.nodeId !== mesh?.nodeId ||
+      current.mode !== mesh.mode ||
+      current.selected !== mesh.selected ||
+      !isMeshTranslation(drag.constraint)
     )
+      return
+    const { delta } = withMeshDelta({ ...current, rawDelta: final, free: altKey })
+    if (!delta) return
+    const releaseError = commit(reference, current.source, current, delta.local)
+    if (releaseError && meshStore.getState() === released) setMesh({ ...released, releaseError })
   }
 
   /* Shift 切换相对位移吸附，Ctrl 只在网格模式下切档 */
@@ -266,7 +330,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
 
   /* 退出时保留整件选择，恢复对象操作 */
   function finishMeshEdit() {
-    mesh?.drag?.cancel()
+    meshStore.getState()?.drag?.cancel()
     setMesh(null)
   }
 
@@ -290,7 +354,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
 
   /* id 为空时仅清除组件选择，整件仍留在网格会话 */
   function selectComponent(id: string | null) {
-    mesh?.drag?.cancel()
+    meshStore.getState()?.drag?.cancel()
     setMesh(
       /* current 与点击时的节点和种类一致才接收结果 */
       (current) =>
@@ -300,6 +364,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
               selected: id,
               hover: null,
               source: undefined,
+              releaseError: null,
               rawDelta: undefined,
               delta: undefined,
             }
@@ -315,8 +380,9 @@ export function useToolSession<DrawTool extends DrawingTool>(
       function exitOnEscape(event: KeyboardEvent) {
         if (event.key !== 'Escape' || event.repeat) return
         event.preventDefault()
-        if (mesh?.drag) mesh.drag.cancel()
-        else if (mesh?.selected) selectComponent(null)
+        const current = meshStore.getState()
+        if (current?.drag) current.drag.cancel()
+        else if (current?.selected) selectComponent(null)
         else finishMeshEdit()
       }
       window.addEventListener('keydown', exitOnEscape)
@@ -376,7 +442,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
 
   /* 布局切换只丢弃旧落点，活动工具继续等待下一次输入 */
   function clearPoint() {
-    mesh?.drag?.cancel()
+    meshStore.getState()?.drag?.cancel()
     selection.clearHoveredNodeId()
     if (mesh?.hover) hoverComponent(null)
     cursor?.onMove(null)
@@ -429,9 +495,10 @@ export function useToolSession<DrawTool extends DrawingTool>(
     finishMeshEdit,
     /* mode 只在网格会话内切换，外部不能借此启动编辑 */
     changeMeshMode(mode: MeshMode) {
-      if (!mesh || mesh.mode === mode) return
-      mesh.drag?.cancel()
-      setMesh({ nodeId: mesh.nodeId, mode, selected: null, hover: null, snapping: mesh.snapping })
+      const current = meshStore.getState()
+      if (!current || current.mode === mode) return
+      current.drag?.cancel()
+      setMesh({ nodeId: current.nodeId, mode, selected: null, hover: null, snapping: current.snapping })
     },
     selection,
     selectLevelNode,
