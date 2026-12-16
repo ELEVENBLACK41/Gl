@@ -1035,3 +1035,96 @@ test('组件缩放按倍率吸附，取消和无效松手不发布，连续两�
   await menu.getByRole('button', { name: '完成网格编辑' }).click()
   await expect(path).toHaveAttribute('d', 'M-0.75 -0.75 L0.75 -0.75 L0.75 0.75 L-0.75 0.75 Z')
 })
+
+/* page 从正面选中竖直侧面，绕局部 Y 抓取旋转弧，分屏核对候选与松手结果 */
+test('组件旋转拒绝顶面扭转，侧面吸附、反拖、取消与提交保持同步', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  /* 右前方放置贴面邻居，负向转动才会穿入 */
+  for (const position of [{ x: 266, y: 485 }, { x: 248, y: 450 }]) {
+    await tool.click()
+    await plan.click({ position })
+  }
+  const box = plan.locator('[data-plan-node-id^="box_"]').last()
+  const path = box.locator('path')
+  const original = (await path.getAttribute('d'))!
+  await box.click()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const bounds = (await canvas.boundingBox())!
+  const cx = bounds.x + bounds.width / 2
+  const cy = bounds.y + bounds.height / 2
+  const status = page.getByRole('status').filter({ hasText: '旋转 Y' })
+  /* y 是面中心相对于画布中心的垂直像素偏移 */
+  async function grab(y: number) {
+    await page.mouse.move(cx + 6, cy + y + 5)
+    await page.mouse.down()
+    await expect(menu).toHaveAttribute('data-mesh-constraint', 'rotate-y', { timeout: 2000 })
+    await expect(status).toContainText('旋转 Y 0°')
+  }
+  await page.mouse.click(cx, cy - 21)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await grab(-21)
+  await page.mouse.move(cx + 13, cy - 15)
+  await expect(status).toContainText('不共面', { timeout: 2500 })
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', original)
+  await page.keyboard.press('Escape')
+  await page.mouse.click(cx - 9, cy + 5)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+  await grab(4)
+  await page.mouse.move(cx + 6, cy + 15)
+  await expect(status).toContainText('与同层构件重叠', { timeout: 2500 })
+  const invalid = await page.evaluate(
+    /* 与平移、缩放使用相同的冲突主题色 */
+    () =>
+      getComputedStyle(document.documentElement).getPropertyValue('--editor-site-invalid').trim(),
+  )
+  await expect(box).toHaveAttribute('stroke', invalid)
+  await page.mouse.move(cx + 13, cy + 10)
+  await expect(status).toContainText('旋转 Y 15°', { timeout: 2500 })
+  await expect(status).not.toContainText('重叠')
+  await expect(path).not.toHaveAttribute('d', original)
+  const rotated = (await path.getAttribute('d'))!
+  await page.keyboard.down('Alt')
+  await expect(status).toContainText('自由旋转')
+  await expect(path).not.toHaveAttribute('d', rotated)
+  await page.keyboard.up('Alt')
+  await expect(path).toHaveAttribute('d', rotated)
+  await page.mouse.move(cx + 6, cy + 9)
+  await expect(path).toHaveAttribute('d', original)
+  await page.mouse.move(cx + 13, cy + 10)
+  await expect(path).toHaveAttribute('d', rotated)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', original)
+  /* 按下后不发送中间移动事件，仅在松手时改变角度，验证最后一帧独立求解 */
+  const input = await page.context().newCDPSession(page)
+  await input.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: cx + 6,
+    y: cy + 9,
+    button: 'left',
+    buttons: 1,
+    clickCount: 1,
+  })
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'rotate-y')
+  await input.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: cx + 13,
+    y: cy + 10,
+    button: 'left',
+    clickCount: 1,
+  })
+  await input.detach()
+  await expect(menu).not.toHaveAttribute('data-mesh-constraint')
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+  await menu.getByRole('button', { name: '完成网格编辑' }).click()
+  await expect(path).toHaveAttribute('d', rotated)
+})

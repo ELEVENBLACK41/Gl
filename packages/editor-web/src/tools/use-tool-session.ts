@@ -8,6 +8,7 @@ import type { NodeRegistry, SceneSnapshot } from '@gl/core'
 import type {
   MeshMoveDelta,
   MeshMoveDrag,
+  MeshRotationDelta,
   PlanNodeRenderer,
   PlanPoint,
   PlanReference,
@@ -37,9 +38,11 @@ import {
   type GridStep,
   getNextGridStep,
   listenForSnappingShortcuts,
+  snapRotationAngle,
 } from './snapping/snapping-shortcuts'
 
 type MeshMode = 'vertex' | 'edge' | 'face'
+type MeshMeasurement = MeshMoveDelta | MeshRotationDelta
 
 interface MeshSession {
   nodeId: string
@@ -51,16 +54,16 @@ interface MeshSession {
   source?: SceneSnapshot['nodes'][string]
   snapping: { mode: 'off' | 'grid'; step: GridStep }
   free?: boolean
-  rawDelta?: MeshMoveDelta | null
-  delta?: MeshMoveDelta | ReturnType<typeof resolveMeshScale>
+  rawDelta?: MeshMeasurement | null
+  delta?: MeshMeasurement | ReturnType<typeof resolveMeshScale>
   releaseError?: string | null
 }
 
-type MeshMoveCommit = (
+type MeshMoveCommit<T = MeshMoveDelta['local']> = (
   reference: PlanReference,
   source: SceneSnapshot['nodes'][string],
   selection: Pick<MeshSession, 'nodeId' | 'mode' | 'selected'>,
-  delta: MeshMoveDelta['local'],
+  delta: T,
 ) => string | null
 
 interface ToolViewports<DrawTool> {
@@ -167,11 +170,17 @@ export function useToolSession<DrawTool extends DrawingTool>(
     return `平移 ${constraint.toUpperCase()}`
   }
 
-  /* current 中的原始位移不随步进和 Alt 改变，派生值仅用于当前约束 */
+  /* current 中的原始测量不随步进和 Alt 改变，派生值仅用于当前约束 */
   function withMeshDelta(current: MeshSession): MeshSession {
     const { drag, rawDelta, free, snapping } = current
     /* 手柄未捕获时切档只更新偏好 */
     if (!drag) return current
+    if (rawDelta && 'angle' in rawDelta) {
+      return {
+        ...current,
+        delta: { ...rawDelta, angle: snapRotationAngle(rawDelta.angle, !!free) },
+      }
+    }
     const step = !free && snapping.mode === 'grid' ? snapping.step : undefined
     const delta = !rawDelta
       ? rawDelta
@@ -185,7 +194,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
   function startMeshMove(
     source: SceneSnapshot['nodes'][string],
     drag: MeshMoveDrag,
-    initial: MeshMoveDelta | null | undefined,
+    initial: MeshMeasurement | null | undefined,
     altKey: boolean,
   ) {
     const latest = meshStore.getState()
@@ -210,8 +219,8 @@ export function useToolSession<DrawTool extends DrawingTool>(
     return true
   }
 
-  /* drag 匹配当前手势，delta 为累计原始位移，altKey 决定是否临时释放吸附 */
-  function updateMeshMove(drag: MeshMoveDrag, delta: MeshMoveDelta | null, altKey: boolean) {
+  /* drag 匹配当前手势，delta 为累计位移或转角，altKey 决定是否临时释放吸附 */
+  function updateMeshMove(drag: MeshMoveDrag, delta: MeshMeasurement | null, altKey: boolean) {
     setMesh(
       /* current 只接收仍持有该指针的事件 */
       (current) =>
@@ -221,11 +230,15 @@ export function useToolSession<DrawTool extends DrawingTool>(
     )
   }
 
-  /* drag 指定活动方向，delta 按操作显示倍率百分比或米制位移 */
-  function meshMoveFeedback(drag: MeshMoveDrag, delta: MeshSession['delta']) {
+  /* drag 指定活动方向，delta 按操作显示角度、倍率或位移，free 标识临时自由旋转 */
+  function meshMoveFeedback(drag: MeshMoveDrag, delta: MeshSession['delta'], free?: boolean) {
     const label = describeConstraint(drag.constraint)
     if (delta === undefined) return `已锁定 ${label} · Esc 取消拖动`
     if (delta === null) return `${label} · 无法测量，请调整视角后重试 · Esc 取消拖动`
+    if ('angle' in delta) {
+      const degrees = Number(((delta.angle * 180) / Math.PI).toFixed(2))
+      return `${label} ${degrees}° · ${free ? '自由旋转' : '15° 吸附 · 按住 Alt 自由旋转'} · Esc 取消拖动`
+    }
     if ('factors' in delta)
       return `${label} ${Number((delta.factor * 100).toFixed(2))}% · Esc 取消拖动`
     /* value 只在展示时舍入并归零负零 */
@@ -251,9 +264,13 @@ export function useToolSession<DrawTool extends DrawingTool>(
    * final 来自松手射线，按释放时 altKey 和最新步长重算，取消或无效时不复用旧帧
    */
   function endMeshMove(
-    commit: { translate?: MeshMoveCommit; scale?: MeshMoveCommit },
+    commit: {
+      translate?: MeshMoveCommit
+      scale?: MeshMoveCommit
+      rotate?: MeshMoveCommit<MeshRotationDelta>
+    },
     drag: MeshMoveDrag,
-    final: MeshMoveDelta | null,
+    final: MeshMeasurement | null,
     altKey: boolean,
   ) {
     const current = meshStore.getState()
@@ -281,11 +298,13 @@ export function useToolSession<DrawTool extends DrawingTool>(
     const { delta } = withMeshDelta({ ...current, rawDelta: final, free: altKey })
     if (!delta) return
     const releaseError =
-      'factors' in delta
-        ? commit.scale?.(reference, current.source, current, delta.factors)
-        : isMeshTranslation(drag.constraint)
-          ? commit.translate?.(reference, current.source, current, delta.local)
-          : null
+      'angle' in delta
+        ? commit.rotate?.(reference, current.source, current, delta)
+        : 'factors' in delta
+          ? commit.scale?.(reference, current.source, current, delta.factors)
+          : isMeshTranslation(drag.constraint)
+            ? commit.translate?.(reference, current.source, current, delta.local)
+            : null
     if (releaseError && meshStore.getState() === released) setMesh({ ...released, releaseError })
   }
 
@@ -294,7 +313,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     setMesh(
       /* current 的原始位移在静止切档时也参与复算 */
       (current) => {
-        if (!current) return current
+        if (!current || current.drag?.constraint.startsWith('rotate-')) return current
         const { mode, step } = current.snapping
         if (key === 'Control' && mode !== 'grid') return current
         return withMeshDelta({
@@ -320,7 +339,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
         event.preventDefault()
         const free = event.altKey
         setMesh(
-          /* current 保留原始投影，切换 Alt 后重新计算位移或倍率 */
+          /* current 保留原始投影，切换 Alt 后重新计算当前约束的参数 */
           (current) =>
             current?.drag && current.free !== free ? withMeshDelta({ ...current, free }) : current,
         )
@@ -487,15 +506,18 @@ export function useToolSession<DrawTool extends DrawingTool>(
     selectionEnabled,
     meshMode,
     mesh,
-    meshSnapping: mesh && {
-      label: mesh.drag?.constraint.startsWith('scale-') ? '组件缩放吸附' : '组件位移吸附',
-      percentage: mesh.drag?.constraint.startsWith('scale-'),
-      ...mesh.snapping,
-      /* 与键盘共用模式切换 */
-      cycleSnappingMode: () => changeMeshSnapping('Shift'),
-      /* 与键盘共用档位切换 */
-      cycleGridStep: () => changeMeshSnapping('Control'),
-    },
+    meshSnapping:
+      mesh && !mesh.drag?.constraint.startsWith('rotate-')
+        ? {
+            label: mesh.drag?.constraint.startsWith('scale-') ? '组件缩放吸附' : '组件位移吸附',
+            percentage: mesh.drag?.constraint.startsWith('scale-'),
+            ...mesh.snapping,
+            /* 与键盘共用模式切换 */
+            cycleSnappingMode: () => changeMeshSnapping('Shift'),
+            /* 与键盘共用档位切换 */
+            cycleGridStep: () => changeMeshSnapping('Control'),
+          }
+        : null,
     selectComponent,
     hoverComponent,
     startMeshMove,
@@ -520,7 +542,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     selectLevelNode,
     activeToolId: drawTool?.id ?? (placement.intent === 'create' ? placement.activeType : null),
     feedback: mesh?.drag
-      ? meshMoveFeedback(mesh.drag, mesh.delta)
+      ? meshMoveFeedback(mesh.drag, mesh.delta, mesh.free)
       : mesh
         ? mesh.selected
           ? `已选中 1 个${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]} · Esc 清除选择`

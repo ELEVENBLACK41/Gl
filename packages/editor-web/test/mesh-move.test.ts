@@ -3,6 +3,19 @@
 
 import { expect, test } from 'vitest'
 import { resolveMeshMove, resolveMeshScale } from '../src/tools/snapping/mesh-move'
+import { snapRotationAngle } from '../src/tools/snapping/snapping-shortcuts'
+
+/* 跨过半圈后仍按累计角吸附，Alt 释放时直接使用当前测量 */
+test('旋转步进为 15°，自由模式保留原始弧度', () => {
+  for (const degrees of [11, -11, 191, -191, 371]) {
+    const raw = (degrees * Math.PI) / 180
+    expect(snapRotationAngle(raw, true)).toBe(raw)
+    expect((snapRotationAngle(raw, false) * 180) / Math.PI).toBeCloseTo(
+      Math.round(degrees / 15) * 15,
+      10,
+    )
+  }
+})
 
 /* 位移相对抓取点计算，倍率切档与临时自由缩放不能沿用上一档取整结果 */
 test('局部缩放倍率保留未选轴，回零恢复 100%，零和负倍率交给命令拒绝', () => {

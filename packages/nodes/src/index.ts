@@ -10,6 +10,7 @@ export {
   getBlockRotation,
   migrateBoxNodes,
   resolveBlockSelection,
+  rotateBlockComponents,
   scaleBlockComponents,
   translateBlockComponents,
 } from './block/index.js'

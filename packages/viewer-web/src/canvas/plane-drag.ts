@@ -71,5 +71,13 @@ export function createPlaneDrag(
     return Number.isFinite(distance) ? { local: current.toArray(), distance } : null
   }
 
-  return { measure }
+  /* 旋转沿用相同的平面命中和精度限制，pointer 对应相对锚点的局部方向 */
+  function directionAt(pointer: DragPointer) {
+    if (!valid || !stableHit(pointer, current)) return null
+    current.sub(origin).applyMatrix3(inverse).setComponent(locked, 0)
+    /* 距轴心不足一毫米时，微小指针噪声就会反转方向 */
+    if (current.lengthSq() < 1e-6) return null
+    return current.clone().normalize()
+  }
+  return { measure, directionAt }
 }

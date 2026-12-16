@@ -4,6 +4,7 @@
 export { type CreateBlockNodeInput, createBlockNode } from './create.js'
 export { blockDefinition } from './definition.js'
 export { migrateBoxNodes } from './migrate-box-node.js'
+export { rotateBlockComponents } from './rotate-components.js'
 export { getBlockRotation } from './rotation.js'
 export { scaleBlockComponents } from './scale-components.js'
 export { type BlockNode, BlockNodeSchema } from './schema.js'

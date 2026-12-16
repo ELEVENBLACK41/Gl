@@ -16,6 +16,7 @@ import {
   blockDefinition,
   getBlockRotation,
   resolveBlockSelection,
+  rotateBlockComponents,
   scaleBlockComponents,
   translateBlockComponents,
 } from '@gl/nodes'
@@ -77,6 +78,14 @@ interface SelectionPolicy extends NodeActionPolicy {
   commitScale?: (
     operations: ActionContext['operations'],
   ) => ActionContext['operations']['commitBlockScale']
+  rotateComponents?: (
+    source: SceneNode,
+    mesh: NonNullable<Tools['mesh']>,
+    rotation: Parameters<typeof rotateBlockComponents>[2],
+  ) => ReturnType<typeof rotateBlockComponents>
+  commitComponentRotation?: (
+    operations: ActionContext['operations'],
+  ) => ActionContext['operations']['commitComponentRotation']
   topology?: (node: SceneNode) => BlockNode['topology']
   rotation?: (
     context: ActionContext,
@@ -144,6 +153,11 @@ const blockActions: EditorNodeActionPlugin = {
     scale: (source, mesh, factors) => scaleBlockComponents(source as BlockNode, mesh, factors),
     /* operations 在松手时复算倍率对应的实体和最新占用 */
     commitScale: (operations) => operations.commitBlockScale,
+    /* rotation 只变换 source 中由 mesh 选中的共享顶点 */
+    rotateComponents: (source, mesh, rotation) =>
+      rotateBlockComponents(source as BlockNode, mesh, rotation),
+    /* operations 负责松手时重新校验并一次发布拓扑 */
+    commitComponentRotation: (operations) => operations.commitComponentRotation,
     topology: (node) => (node as BlockNode).topology,
     /* moveTarget 是整件旋转的起始快照，toolSession 管理捕获与候选 */
     rotation({ toolSession, operations }, moveTarget) {
@@ -272,14 +286,17 @@ export function useEditorNodeActions(
   /* 仅拖动中显示临时拓扑，松手由插件复核后切回正式节点 */
   const translation =
     topology && mesh?.drag && mesh.source === node && mesh.delta
-      ? 'factors' in mesh.delta
-        ? policy?.scale?.(mesh.source, mesh, mesh.delta.factors)
-        : policy?.translate?.(mesh.source, mesh, mesh.delta.local)
+      ? 'angle' in mesh.delta
+        ? policy?.rotateComponents?.(mesh.source, mesh, mesh.delta)
+        : 'factors' in mesh.delta
+          ? policy?.scale?.(mesh.source, mesh, mesh.delta.factors)
+          : policy?.translate?.(mesh.source, mesh, mesh.delta.local)
       : undefined
   const preview = translation && context.operations.previewMeshTranslation(node, translation)
   const candidate = preview?.candidate
   const commitTranslation = policy?.commitTranslation?.(context.operations)
   const commitScale = policy?.commitScale?.(context.operations)
+  const commitComponentRotation = policy?.commitComponentRotation?.(context.operations)
   const component =
     topology && mesh ? policy?.resolveSelection?.(candidate ?? node, mesh) : undefined
   return {
@@ -290,6 +307,7 @@ export function useEditorNodeActions(
     candidate,
     commitTranslation,
     commitScale,
+    commitComponentRotation,
     reason: preview?.reason ?? mesh?.releaseError,
   }
 }

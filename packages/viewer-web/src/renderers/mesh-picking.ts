@@ -21,6 +21,14 @@ export interface MeshMoveDelta {
   distance: number
 }
 
+/* 局部旋转弧返回带圈数的累计弧度，不混入米制位移 */
+export interface MeshRotationDelta {
+  axis: Axis
+  angle: number
+}
+
+type Measurement = MeshMoveDelta | MeshRotationDelta
+
 export interface MeshMoveDrag {
   /* 缩放柄按下时的局部轴杆长度，供会话将累计距离换算为倍率 */
   scaleLength?: number
@@ -35,13 +43,9 @@ export interface MeshSelection {
   gizmo?: {
     anchor: Point
     active?: MeshMoveDrag['constraint']
-    start: (
-      drag: MeshMoveDrag,
-      initial: MeshMoveDelta | null | undefined,
-      altKey: boolean,
-    ) => boolean
-    update: (drag: MeshMoveDrag, delta: MeshMoveDelta | null, altKey: boolean) => void
-    end: (drag: MeshMoveDrag, final: MeshMoveDelta | null, altKey: boolean) => void
+    start: (drag: MeshMoveDrag, initial: Measurement | null | undefined, altKey: boolean) => boolean
+    update: (drag: MeshMoveDrag, delta: Measurement | null, altKey: boolean) => void
+    end: (drag: MeshMoveDrag, final: Measurement | null, altKey: boolean) => void
     colors: { x: string; y: string; z: string; hover: string; active: string }
   }
   mode: 'vertex' | 'edge' | 'face'

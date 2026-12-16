@@ -20,6 +20,7 @@ import {
   levelDefinition,
   migrateBoxNodes,
   resolveBlockSelection,
+  rotateBlockComponents,
   scaleBlockComponents,
   siteDefinition,
   translateBlockComponents,
@@ -325,6 +326,63 @@ test('旋转后的墙和倒棱台双向精判，异层和低墙放行', () => {
       ).toBe(expected)
     }
   }
+})
+
+/* 侧面正向旋转碰到新邻居，反向保持合法，整圈和过期操作均不发布 */
+test('组件旋转按释放时占用复核，重开保留原组件和整体朝向', () => {
+  const { store, registry, operations, level, selection, upper } = session()
+  const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+  expect(store.addNode(block).success).toBe(true)
+  const source = store.getState().nodes[block.id] as BlockNode
+  const face = { nodeId: source.id, mode: 'face' as const, selected: 'side-2' }
+  const forward = { axis: 'y' as const, angle: Math.PI / 12 }
+  const reverse = { ...forward, angle: -forward.angle }
+  const preview = rotateBlockComponents(source, face, forward)
+  expect(operations.previewMeshTranslation(source, preview).reason).toBeNull()
+  const neighbor = createBlockNode({
+    parentId: level,
+    position: [-0.8, 0, 1.15],
+    size: [0.1, 1, 0.1],
+  })
+  expect(store.addNode(neighbor).success).toBe(true)
+  const snapshot = store.getState()
+  const publish = vi.fn()
+  store.subscribe(publish)
+  expect(operations.previewMeshTranslation(source, preview)).toMatchObject({
+    candidate: { id: block.id },
+    reason: expect.stringContaining('重叠'),
+  })
+  expect(operations.commitComponentRotation(baseReference, source, face, forward)).toContain('重叠')
+  expect(
+    operations.commitComponentRotation(baseReference, source, face, {
+      ...forward,
+      angle: 120 * (Math.PI / 12),
+    }),
+  ).toBeNull()
+  expect(
+    operations.commitComponentRotation(
+      baseReference,
+      source,
+      { ...face, selected: 'top' },
+      forward,
+    ),
+  ).toContain('不共面')
+  selection.level = upper
+  expect(operations.commitComponentRotation(baseReference, source, face, reverse)).toContain('楼层')
+  selection.level = level
+  expect(store.getState()).toBe(snapshot)
+  expect(publish).not.toHaveBeenCalled()
+  expect(operations.commitComponentRotation(baseReference, source, face, reverse)).toBeNull()
+  expect(operations.commitComponentRotation(baseReference, source, face, reverse)).toContain(
+    '已变化',
+  )
+  expect(publish).toHaveBeenCalledTimes(1)
+  const reopened = createSceneStore(JSON.parse(JSON.stringify(store.getState())), registry)
+  const restored = reopened.getState().nodes[block.id] as BlockNode
+  expect(restored.rotation).toBe(source.rotation)
+  expect(restored.topology.faces).toEqual(source.topology.faces)
+  expect(restored.topology.vertices[4]!.position[2]).toBeCloseTo(1 - Math.sin(reverse.angle))
+  expect(resolveBlockSelection(restored, face)?.anchor[2]).toBeCloseTo(1)
 })
 
 /* 顶面向外放大时只与高处探针碰撞，松手须重新校验源、楼层与最新占用 */

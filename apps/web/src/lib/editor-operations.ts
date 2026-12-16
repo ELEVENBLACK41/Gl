@@ -14,6 +14,7 @@ import { type FloorMoveTarget, type PlacementNode, resolveFloorMove } from '@gl/
 import {
   type BlockNode,
   blockDefinition,
+  rotateBlockComponents,
   SiteNodeSchema,
   scaleBlockComponents,
   translateBlockComponents,
@@ -48,7 +49,7 @@ export function createEditorOperations(
     }
   }
 
-  /* source 是按下时的正式节点，translation 为平移或缩放产生的拓扑候选，冲突实体只供显示 */
+  /* source 是按下时的正式节点，translation 为组件变换产生的拓扑候选，冲突实体只供显示 */
   function previewMeshTranslation(
     source: SceneSnapshot['nodes'][string],
     translation: ReturnType<typeof translateBlockComponents>,
@@ -85,13 +86,27 @@ export function createEditorOperations(
     return commitBlockTransform(reference, source, selection, factors, scaleBlockComponents)
   }
 
+  /* reference、source 和 selection 固定按下时的上下文，rotation 为释放时的局部轴和弧度 */
+  function commitComponentRotation(
+    reference: PlanReference,
+    source: SceneSnapshot['nodes'][string],
+    selection: Parameters<typeof rotateBlockComponents>[1],
+    rotation: Parameters<typeof rotateBlockComponents>[2],
+  ) {
+    return commitBlockTransform(reference, source, selection, rotation, rotateBlockComponents)
+  }
+
   /* 复核 reference 和 source 后，用 transform 对原选择 selection 应用最终参数 values */
-  function commitBlockTransform(
+  function commitBlockTransform<T>(
     reference: PlanReference,
     source: SceneSnapshot['nodes'][string],
     selection: Parameters<typeof translateBlockComponents>[1],
-    values: readonly [number, number, number],
-    transform: typeof translateBlockComponents,
+    values: T,
+    transform: (
+      node: BlockNode,
+      selection: Parameters<typeof translateBlockComponents>[1],
+      values: T,
+    ) => ReturnType<typeof translateBlockComponents>,
   ) {
     /* 插件只允许正式 Block 进入组件变换，快照身份由预览和确认共用的入口复核 */
     if (source.type !== blockDefinition.type) return '构件已变化，请重新拖动'
@@ -246,6 +261,7 @@ export function createEditorOperations(
     commitBlockRotation,
     commitBlockTranslation,
     commitBlockScale,
+    commitComponentRotation,
     previewMeshTranslation,
     validatePlacement,
     commitSiteBoundary,

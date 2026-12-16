@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 /** 摆放协调器，管理构件新建与移动的草稿、吸附和确认
  *  主要负责构件得hover和选中状态，鼠标当前悬停在哪个构件，当前选中了哪个构件，2D，3D同步hoverh和选中状态
  *
@@ -20,6 +20,7 @@ import {
   type GridStep,
   getNextGridStep,
   listenForSnappingShortcuts,
+  snapRotationAngle,
 } from '../snapping/snapping-shortcuts'
 
 export type PlacementNode = SceneDocument['nodes'][string] & {
@@ -257,8 +258,7 @@ export function useNodePlacement(
       /* 指针与原点重合时没有方位，保持上一有效方向 */
       const [x, , z] = draft.node.position
       const rawAngle = point[0] === x && point[1] === z ? previous : angleAt(point)
-      const step = Math.PI / 12
-      const delta = free ? rawAngle : Math.round(rawAngle / step) * step
+      const delta = snapRotationAngle(rawAngle, free)
       const total = initial + delta
       /* 提交等价的主值角，零位移不改写原始朝向 */
       const rotation =

@@ -202,8 +202,17 @@ function EditableSite({
         )
       : undefined
   const moveTarget = getFloorMoveTarget(selectedNode, registry)
-  const { menu, handles, topology, component, candidate, commitTranslation, commitScale, reason } =
-    useEditorNodeActions(nodeActions, selectedNode, { moveTarget, toolSession, operations })
+  const {
+    menu,
+    handles,
+    topology,
+    component,
+    candidate,
+    commitTranslation,
+    commitScale,
+    commitComponentRotation,
+    reason,
+  } = useEditorNodeActions(nodeActions, selectedNode, { moveTarget, toolSession, operations })
   /* 预览只覆盖显示数据，工具选择、命令和空间查询继续使用正式节点 */
   const display = getPreviewLevels(levels, candidate)
   const invalidColor = mesh?.drag && reason ? palette?.invalidColor : undefined
@@ -282,6 +291,7 @@ function EditableSite({
                   end: toolSession.endMeshMove.bind(null, {
                     translate: commitTranslation,
                     scale: commitScale,
+                    rotate: commitComponentRotation,
                   }),
                 }
               : undefined,
@@ -323,7 +333,7 @@ function EditableSite({
       <EditorViewports
         isEditing={dragging}
         feedback={reason ? `${toolSession.feedback} · ${reason}` : toolSession.feedback}
-        snapping={toolSession.meshSnapping ?? placement.snapping}
+        snapping={mesh ? toolSession.meshSnapping : placement.snapping}
         selectionActions={menu}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
         onLayoutChange={clearViewportInput}

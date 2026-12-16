@@ -1,10 +1,17 @@
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 /** 为工作面工具提供网格档位轮换和吸附快捷键识别 */
 
 /* 两种工具沿用相同的米制网格档位 */
 const gridSteps = [0.5, 0.25, 0.1, 0.05] as const
 
 export type GridStep = (typeof gridSteps)[number]
+
+/* 整件和组件相对旋转共用 15° 档，angle 是未经取整的累计弧度，free 表示按住 Alt */
+export function snapRotationAngle(angle: number, free: boolean) {
+  if (free) return angle
+  const step = Math.PI / 12
+  return Math.round(angle / step) * step
+}
 
 /* step 是当前米制间距，最后一档回到首档 */
 export function getNextGridStep(step: number) {

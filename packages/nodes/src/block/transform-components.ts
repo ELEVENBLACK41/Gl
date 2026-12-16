@@ -1,4 +1,4 @@
-/** 平移和缩放共用的顶点替换、等值判断与实体校验 */
+/** 平移、缩放与旋转共用的顶点替换、等值判断与实体校验 */
 /* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { getBlockDisplayBounds } from './display-bounds.js'

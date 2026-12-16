@@ -6,6 +6,7 @@ import { useRef, useState } from 'react'
 import { DoubleSide, type Group, Vector3 } from 'three'
 import { createAxisDrag } from '../canvas/axis-drag'
 import { createPlaneDrag } from '../canvas/plane-drag'
+import { createRotationDrag } from '../canvas/rotation-drag'
 import { usePointerDrag } from '../interaction/use-pointer-drag'
 import type { MeshMoveDrag, MeshSelection } from './mesh-picking'
 
@@ -84,13 +85,18 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
       canvas.getBoundingClientRect(),
       event.nativeEvent,
     ] as const
-    const axis = constraint.startsWith('scale-') ? constraint.slice(-1) : constraint
+    const rotating = constraint.startsWith('rotate-')
+    const axis = rotating || constraint.startsWith('scale-') ? constraint.slice(-1) : constraint
     const axisDrag =
-      axis === 'x' || axis === 'y' || axis === 'z' ? createAxisDrag(axis, ...input) : undefined
+      !rotating && (axis === 'x' || axis === 'y' || axis === 'z')
+        ? createAxisDrag(axis, ...input)
+        : undefined
     const projection =
       constraint === 'xy' || constraint === 'xz' || constraint === 'yz'
         ? createPlaneDrag(constraint, ...input)
-        : axisDrag
+        : rotating && (axis === 'x' || axis === 'y' || axis === 'z')
+          ? createRotationDrag(axis, ...input)
+          : axisDrag
     let drag: MeshMoveDrag
     const accepted = startPointerDrag(event.nativeEvent, canvas, {
       sessionHandlesEscape: true,
@@ -98,7 +104,7 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
       onStart(cancel) {
         drag = {
           constraint,
-          scaleLength: axis === constraint ? undefined : gizmoLength,
+          scaleLength: constraint.startsWith('scale-') ? gizmoLength : undefined,
           pointerId: event.nativeEvent.pointerId,
           initialParameter: axisDrag?.initialParameter,
           cancel,
