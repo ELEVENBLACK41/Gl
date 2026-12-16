@@ -315,7 +315,7 @@ function EditableSite({
       <EditorViewports
         isEditing={dragging}
         feedback={toolSession.feedback}
-        snapping={placement.snapping}
+        snapping={toolSession.meshSnapping ?? placement.snapping}
         selectionActions={menu}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
         onLayoutChange={clearViewportInput}

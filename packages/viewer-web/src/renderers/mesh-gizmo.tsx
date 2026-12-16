@@ -5,6 +5,7 @@ import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/
 import { useRef, useState } from 'react'
 import { DoubleSide, type Group, Vector3 } from 'three'
 import { createAxisDrag } from '../canvas/axis-drag'
+import { createPlaneDrag } from '../canvas/plane-drag'
 import { usePointerDrag } from '../interaction/use-pointer-drag'
 import type { MeshMoveDrag, MeshSelection } from './mesh-picking'
 
@@ -77,16 +78,20 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
     /* 与绘制共用已补偿的局部锚点，固定楼层和节点的组合变换 */
     const anchor = pivot.current
     anchor.updateWorldMatrix(true, false)
+    const input = [
+      anchor.matrixWorld,
+      event.camera,
+      canvas.getBoundingClientRect(),
+      event.nativeEvent,
+    ] as const
     const axisDrag =
       constraint === 'x' || constraint === 'y' || constraint === 'z'
-        ? createAxisDrag(
-            constraint,
-            anchor.matrixWorld,
-            event.camera,
-            canvas.getBoundingClientRect(),
-            event.nativeEvent,
-          )
+        ? createAxisDrag(constraint, ...input)
         : undefined
+    const projection =
+      constraint === 'xy' || constraint === 'xz' || constraint === 'yz'
+        ? createPlaneDrag(constraint, ...input)
+        : axisDrag
     let drag: MeshMoveDrag
     const accepted = startPointerDrag(event.nativeEvent, canvas, {
       sessionHandlesEscape: true,
@@ -98,15 +103,19 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
           initialParameter: axisDrag?.initialParameter,
           cancel,
         }
-        return gizmo.start(drag)
+        return gizmo.start(drag, projection?.measure(event.nativeEvent), event.nativeEvent.altKey)
       },
       /* pointer 为捕获到的原生指针，无效投影也要覆盖上一帧反馈 */
       onMove(pointer) {
-        if (axisDrag) gizmo.update(drag, axisDrag.measure(pointer))
+        if (projection) gizmo.update(drag, projection.measure(pointer), pointer.altKey)
       },
       /* pointer 为空表示取消，松手位置独立复算，不复用最后一帧 */
       onEnd(pointer) {
-        gizmo.end(drag, pointer && axisDrag ? axisDrag.measure(pointer) : null)
+        gizmo.end(
+          drag,
+          pointer && projection ? projection.measure(pointer) : null,
+          !!pointer?.altKey,
+        )
       },
     })
     if (!accepted) return

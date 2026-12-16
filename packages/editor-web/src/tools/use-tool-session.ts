@@ -30,6 +30,12 @@ import {
 } from './placement/use-node-placement'
 import { createPlanToolPointers } from './plan-tool'
 import { useSiteBoundaryDrag } from './site/use-site-boundary-drag'
+import { resolveMeshMove } from './snapping/mesh-move'
+import {
+  type GridStep,
+  getNextGridStep,
+  listenForSnappingShortcuts,
+} from './snapping/snapping-shortcuts'
 
 type MeshMode = 'vertex' | 'edge' | 'face'
 
@@ -40,6 +46,9 @@ interface MeshSession {
   hover: string | null
   /* 捕获期间同一会话的 nodeId、mode、selected 固定为源选择 */
   drag?: MeshMoveDrag
+  snapping: { mode: 'off' | 'grid'; step: GridStep }
+  free?: boolean
+  rawDelta?: MeshMoveDelta | null
   delta?: MeshMoveDelta | null
 }
 
@@ -120,7 +129,14 @@ export function useToolSession<DrawTool extends DrawingTool>(
   function startMeshEdit() {
     if (!selectionEnabled || !selection.selectedNodeId) return
     cancel()
-    setMesh({ nodeId: selection.selectedNodeId, mode: 'face', selected: null, hover: null })
+    setMesh({
+      nodeId: selection.selectedNodeId,
+      mode: 'face',
+      selected: null,
+      hover: null,
+      /* 进入时沿用整件步长，组件默认自由移动，后续切档互不影响 */
+      snapping: { mode: 'off', step: placement.preview.getState().snapping.step },
+    })
   }
 
   /* constraint 标识本次操作和作用轴，平面平移保留两个轴名 */
@@ -130,38 +146,120 @@ export function useToolSession<DrawTool extends DrawingTool>(
     return `平移 ${constraint.toUpperCase()}`
   }
 
-  /* drag 由三维视口持有原生指针，只有当前有效选择可接管 */
-  function startMeshMove(drag: MeshMoveDrag) {
+  /* current 中的原始位移不随步进和 Alt 改变，派生值仅用于当前约束 */
+  function withMeshDelta(current: MeshSession): MeshSession {
+    const { drag, rawDelta, free, snapping } = current
+    /* 松手后的切档仅影响下次手势，不覆盖已按释放位置求出的位移 */
+    if (!drag) return current
+    const step = !free && snapping.mode === 'grid' ? snapping.step : undefined
+    const delta = rawDelta ? resolveMeshMove(drag.constraint, rawDelta, step) : rawDelta
+    return { ...current, delta }
+  }
+
+  /* drag 锁定源选择，initial 为空值表示投影无效，altKey 兼容按下前已持有 Alt */
+  function startMeshMove(
+    drag: MeshMoveDrag,
+    initial: MeshMoveDelta | null | undefined,
+    altKey: boolean,
+  ) {
     if (!mesh?.selected || mesh.drag) return false
-    setMesh({ ...mesh, hover: null, drag })
+    setMesh(withMeshDelta({ ...mesh, hover: null, drag, rawDelta: initial, free: altKey }))
     return true
   }
 
-  /* delta 是从按下点累计的局部位移，null 表示当前射线无法求解 */
-  function updateMeshMove(drag: MeshMoveDrag, delta: MeshMoveDelta | null) {
+  /* drag 匹配当前手势，delta 为累计原始位移，altKey 决定是否临时释放吸附 */
+  function updateMeshMove(drag: MeshMoveDrag, delta: MeshMoveDelta | null, altKey: boolean) {
     setMesh(
-      /* 仅更新仍持有该指针的会话，取消后不接收迟到的事件 */
-      (current) => current?.drag === drag ? { ...current, delta } : current,
+      /* current 只接收仍持有该指针的事件 */
+      (current) =>
+        current?.drag === drag
+          ? withMeshDelta({ ...current, rawDelta: delta, free: altKey })
+          : current,
     )
   }
 
-  /* drag 提供活动约束，delta 按米显示，未移动时为零，舍入只影响文案 */
+  /* drag 指定活动方向，delta 在步进后以米显示，平面附带两个带符号的分量 */
   function meshMoveFeedback(drag: MeshMoveDrag, delta?: MeshMoveDelta | null) {
     const label = describeConstraint(drag.constraint)
-    if (drag.initialParameter === undefined) return `已锁定 ${label} · Esc 取消拖动`
-    if (drag.initialParameter === null || delta === null)
-      return `${label} · 无法测量，请调整视角后重试 · Esc 取消拖动`
-    const distance = Number((delta?.distance ?? 0).toFixed(3))
-    return `${label} ${distance > 0 ? '+' : ''}${distance.toFixed(3)} m · Esc 取消拖动`
+    if (delta === undefined) return `已锁定 ${label} · Esc 取消拖动`
+    if (delta === null) return `${label} · 无法测量，请调整视角后重试 · Esc 取消拖动`
+    /* value 只在展示时舍入并归零负零 */
+    function signed(value: number) {
+      const distance = Number(value.toFixed(3))
+      return `${distance > 0 ? '+' : ''}${distance.toFixed(3)}`
+    }
+    const { constraint } = drag
+    const parts = (['x', 'y', 'z'] as const).flatMap(
+      /* axis 仅展示活动分量，i 对应局部坐标 */
+      (axis, i) =>
+        constraint.includes(axis) ? [`${axis.toUpperCase()} ${signed(delta.local[i]!)} m`] : [],
+    )
+    const distance =
+      parts.length === 1
+        ? signed(delta.distance)
+        : `${parts.join(' · ')} · 距离 ${delta.distance.toFixed(3)}`
+    return `${label} ${distance} m · Esc 取消拖动`
   }
 
-  /* drag 的释放或取消只结束自身，不覆盖后来切换的选择 */
-  function endMeshMove(drag: MeshMoveDrag) {
+  /* drag 的释放仅影响自身，final 按松手时的 altKey 独立复算，取消和无效释放不保留旧值 */
+  function endMeshMove(drag: MeshMoveDrag, final: MeshMoveDelta | null, altKey: boolean) {
     setMesh(
       /* current 可能已因切换模式或卸载而失效 */
-      (current) => current?.drag === drag ? { ...current, drag: undefined, delta: undefined } : current,
+      (current) => {
+        if (current?.drag !== drag) return current
+        const result = withMeshDelta({ ...current, rawDelta: final, free: altKey })
+        return { ...result, drag: undefined, free: false }
+      },
     )
   }
+
+  /* Shift 切换相对位移吸附，Ctrl 只在网格模式下切档 */
+  function changeMeshSnapping(key: 'Shift' | 'Control') {
+    setMesh(
+      /* current 的原始位移在静止切档时也参与复算 */
+      (current) => {
+        if (!current) return current
+        const { mode, step } = current.snapping
+        if (key === 'Control' && mode !== 'grid') return current
+        return withMeshDelta({
+          ...current,
+          snapping:
+            key === 'Shift'
+              ? { mode: mode === 'grid' ? 'off' : 'grid', step }
+              : { mode, step: getNextGridStep(step) },
+        })
+      },
+    )
+  }
+
+  const translating = !!mesh?.drag && mesh.rawDelta !== undefined
+  useLayoutEffect(
+    /* 网格编辑独占吸附快捷键，切换点边面保留同一份步长 */
+    () => {
+      if (!meshMode) return
+      const stop = listenForSnappingShortcuts(changeMeshSnapping)
+      /* event 在指针静止时也能改变当前平移的步进 */
+      function changeFree(event: KeyboardEvent) {
+        if (!translating || event.key !== 'Alt' || event.repeat) return
+        event.preventDefault()
+        const free = event.altKey
+        setMesh(
+          /* current 的旋转和缩放仍只捕获，不应用移动步进 */
+          (current) =>
+            current?.drag && current.free !== free ? withMeshDelta({ ...current, free }) : current,
+        )
+      }
+      window.addEventListener('keydown', changeFree)
+      window.addEventListener('keyup', changeFree)
+      /* 离开网格后归还修饰键 */
+      return () => {
+        stop()
+        window.removeEventListener('keydown', changeFree)
+        window.removeEventListener('keyup', changeFree)
+      }
+    },
+    [meshMode, translating],
+  )
 
   /* 退出时保留整件选择，恢复对象操作 */
   function finishMeshEdit() {
@@ -174,7 +272,12 @@ export function useToolSession<DrawTool extends DrawingTool>(
     setMesh(
       /* current 过滤旧节点和旧选择方式 */
       (current) => {
-        if (!current || current.drag || current.nodeId !== mesh?.nodeId || current.mode !== mesh.mode)
+        if (
+          !current ||
+          current.drag ||
+          current.nodeId !== mesh?.nodeId ||
+          current.mode !== mesh.mode
+        )
           return current
         if (current.hover === id) return current
         return { ...current, hover: id }
@@ -189,7 +292,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
       /* current 与点击时的节点和种类一致才接收结果 */
       (current) =>
         current && current.nodeId === mesh?.nodeId && current.mode === mesh.mode
-          ? { ...current, selected: id, hover: null }
+          ? { ...current, selected: id, hover: null, rawDelta: undefined, delta: undefined }
           : current,
     )
   }
@@ -299,6 +402,14 @@ export function useToolSession<DrawTool extends DrawingTool>(
     selectionEnabled,
     meshMode,
     mesh,
+    meshSnapping: mesh && {
+      label: '组件位移吸附',
+      ...mesh.snapping,
+      /* 与键盘共用模式切换 */
+      cycleSnappingMode: () => changeMeshSnapping('Shift'),
+      /* 与键盘共用档位切换 */
+      cycleGridStep: () => changeMeshSnapping('Control'),
+    },
     selectComponent,
     hoverComponent,
     startMeshMove,
@@ -310,7 +421,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     changeMeshMode(mode: MeshMode) {
       if (!mesh || mesh.mode === mode) return
       mesh.drag?.cancel()
-      setMesh({ nodeId: mesh.nodeId, mode, selected: null, hover: null })
+      setMesh({ nodeId: mesh.nodeId, mode, selected: null, hover: null, snapping: mesh.snapping })
     },
     selection,
     selectLevelNode,

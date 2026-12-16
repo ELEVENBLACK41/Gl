@@ -33,9 +33,13 @@ export interface MeshSelection {
   gizmo?: {
     anchor: Point
     active?: MeshMoveDrag['constraint']
-    start: (drag: MeshMoveDrag) => boolean
-    update: (drag: MeshMoveDrag, delta: MeshMoveDelta | null) => void
-    end: (drag: MeshMoveDrag, final: MeshMoveDelta | null) => void
+    start: (
+      drag: MeshMoveDrag,
+      initial: MeshMoveDelta | null | undefined,
+      altKey: boolean,
+    ) => boolean
+    update: (drag: MeshMoveDrag, delta: MeshMoveDelta | null, altKey: boolean) => void
+    end: (drag: MeshMoveDrag, final: MeshMoveDelta | null, altKey: boolean) => void
     colors: { x: string; y: string; z: string; hover: string; active: string }
   }
   mode: 'vertex' | 'edge' | 'face'

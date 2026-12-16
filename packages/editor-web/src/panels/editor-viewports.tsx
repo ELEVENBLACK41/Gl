@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 /** 双视口编辑器，支持 2D 平面和 3D 场景的组合布局 */
 
 'use client'
@@ -145,6 +145,7 @@ export function EditorViewports({
     views: readonly ViewMode[]
   }
   snapping?: {
+    label?: string
     mode: PlacementSnappingMode
     step: number
     cycleSnappingMode: () => void
@@ -278,7 +279,7 @@ export function EditorViewports({
             {mode === (split ? '3d' : singleView) && snapping && (
               <div
                 role="group"
-                aria-label="摆放吸附"
+                aria-label={snapping.label ?? "摆放吸附"}
                 className={`absolute left-2 z-10 flex items-center gap-1 ${
                   floorSelection && mode === primaryView ? 'top-[5.5rem]' : 'top-12'
                 }`}
