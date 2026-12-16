@@ -42,6 +42,8 @@ export interface MeshMoveDrag {
 export interface MeshSelection {
   gizmo?: {
     anchor: Point
+    /* 宿主指定仅允许平移时，轴杆和对应平面共同使用这组方向 */
+    translationOnly?: Readonly<Record<Axis, boolean>>
     active?: MeshMoveDrag['constraint']
     start: (drag: MeshMoveDrag, initial: Measurement | null | undefined, altKey: boolean) => boolean
     update: (drag: MeshMoveDrag, delta: Measurement | null, altKey: boolean) => void

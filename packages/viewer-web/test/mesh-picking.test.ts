@@ -52,8 +52,8 @@ test('凸体反馈保留十二条有限棱线，不从首角累计整个宽度',
   }
 })
 
-/* 实体是否允许提交不影响操作入口，三轴各有四个独立热区 */
-test('点边面选择都使用完整的十二种手柄标识', () => {
+/* 边和面仍能尝试变换，最终由实体与碰撞校验判定 */
+test('边和面保留完整的十二种手柄标识', () => {
   const ids = (['x', 'y', 'z'] as const).flatMap(
     /* axis 与对应法向平面共用颜色 */ (axis) => Object.values(meshMoveConstraints(axis)),
   )
@@ -71,6 +71,21 @@ test('点边面选择都使用完整的十二种手柄标识', () => {
     'rotate-z',
     'scale-z',
   ])
+})
+
+/* 单点只允许平移，平面柄要求两个切向分量均可用，与法向是否可用无关 */
+test('单点按共面方向生成轴和平面，不生成旋转弧或缩放球', () => {
+  /* axes 由宿主从当前选择的领域结果传入 */
+  function available(axes: { x: boolean; y: boolean; z: boolean }) {
+    return (['x', 'y', 'z'] as const).flatMap(
+      /* 每个颜色组分别提供轴与垂直于该轴的平面 */
+      (axis) => Object.values(meshMoveConstraints(axis, axes)).filter(Boolean),
+    )
+  }
+  expect(available({ x: false, y: false, z: false })).toEqual([])
+  expect(available({ x: false, y: true, z: false })).toEqual(['y'])
+  expect(available({ x: true, y: false, z: true })).toEqual(['x', 'xz', 'z'])
+  expect(available({ x: true, y: true, z: true })).toEqual(['x', 'yz', 'y', 'xz', 'z', 'xy'])
 })
 
 /* 楼层与节点只叠加一次，手柄与构件共享世界尺度 */

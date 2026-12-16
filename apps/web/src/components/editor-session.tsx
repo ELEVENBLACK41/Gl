@@ -213,6 +213,14 @@ function EditableSite({
     commitComponentRotation,
     reason,
   } = useEditorNodeActions(nodeActions, selectedNode, { moveTarget, toolSession, operations })
+  /* 单点围绕自身旋转或缩放没有位移，只把领域判断可保持共面的局部轴交给视口 */
+  const vertexAxes = mesh?.mode === 'vertex' ? component?.axes : undefined
+  const lockedVertex = vertexAxes && !vertexAxes.x && !vertexAxes.y && !vertexAxes.z
+  const hint = lockedVertex
+    ? '顶点受相邻面约束，无法沿局部轴移动，请改选相邻边或面'
+    : vertexAxes && reason
+      ? `${reason} · 请缩短位移或改选相邻边或面`
+      : reason
   /* 预览只覆盖显示数据，工具选择、命令和空间查询继续使用正式节点 */
   const display = getPreviewLevels(levels, candidate)
   const invalidColor = mesh?.drag && reason ? palette?.invalidColor : undefined
@@ -278,23 +286,25 @@ function EditableSite({
     mesh:
       mesh && topology && palette && selectedNode
         ? {
-            /* 点边面共用完整手柄，变形后的实体合法性在命令阶段判定 */
-            gizmo: component
-              ? {
-                  anchor: component.anchor,
-                  colors: palette.gizmo,
-                  active: mesh.drag?.constraint,
-                  /* 将三维输入绑定到本次按下看到的正式节点 */
-                  start: toolSession.startMeshMove.bind(null, selectedNode),
-                  update: toolSession.updateMeshMove,
-                  /* 手势释放时按当前约束选用插件提供的提交入口 */
-                  end: toolSession.endMeshMove.bind(null, {
-                    translate: commitTranslation,
-                    scale: commitScale,
-                    rotate: commitComponentRotation,
-                  }),
-                }
-              : undefined,
+            /* 无可用方向时保留顶点高亮和清选操作，不创建空手柄 */
+            gizmo:
+              component && !lockedVertex
+                ? {
+                    anchor: component.anchor,
+                    translationOnly: vertexAxes,
+                    colors: palette.gizmo,
+                    active: mesh.drag?.constraint,
+                    /* 将三维输入绑定到本次按下看到的正式节点 */
+                    start: toolSession.startMeshMove.bind(null, selectedNode),
+                    update: toolSession.updateMeshMove,
+                    /* 手势释放时按当前约束选用插件提供的提交入口 */
+                    end: toolSession.endMeshMove.bind(null, {
+                      translate: commitTranslation,
+                      scale: commitScale,
+                      rotate: commitComponentRotation,
+                    }),
+                  }
+                : undefined,
             mode: mesh.mode,
             topology: candidate?.topology ?? topology,
             selected: mesh.selected,
@@ -332,7 +342,7 @@ function EditableSite({
       {/* 编辑器主视口，负责排布二维和三维内容 */}
       <EditorViewports
         isEditing={dragging}
-        feedback={reason ? `${toolSession.feedback} · ${reason}` : toolSession.feedback}
+        feedback={hint ? `${toolSession.feedback} · ${hint}` : toolSession.feedback}
         snapping={mesh ? toolSession.meshSnapping : placement.snapping}
         selectionActions={menu}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}

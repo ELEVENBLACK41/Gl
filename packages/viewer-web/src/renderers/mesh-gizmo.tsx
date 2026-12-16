@@ -32,17 +32,28 @@ const handles = [
 ] as const
 const material = { depthTest: false, depthWrite: false, transparent: true, toneMapped: false }
 
-/* axis 决定同色轴杆、法向平面、旋转弧和缩放点，拾取不依赖实体校验结果 */
-export function meshMoveConstraints(axis: 'x' | 'y' | 'z') {
+/* axis 为当前颜色组，translationOnly 指定仅平移时可用的局部方向，绘制和拾取共用结果 */
+export function meshMoveConstraints(
+  axis: 'x' | 'y' | 'z',
+  translationOnly?: Gizmo['translationOnly'],
+) {
+  const plane = axis === 'x' ? 'yz' : axis === 'y' ? 'xz' : 'xy'
+  const available =
+    !translationOnly ||
+    (axis === 'x'
+      ? translationOnly.y && translationOnly.z
+      : axis === 'y'
+        ? translationOnly.x && translationOnly.z
+        : translationOnly.x && translationOnly.y)
   return {
-    move: axis,
-    plane: axis === 'x' ? 'yz' : axis === 'y' ? 'xz' : 'xy',
-    rotate: `rotate-${axis}`,
-    scale: `scale-${axis}`,
+    move: !translationOnly || translationOnly[axis] ? axis : undefined,
+    plane: available ? plane : undefined,
+    rotate: translationOnly ? undefined : (`rotate-${axis}` as const),
+    scale: translationOnly ? undefined : (`scale-${axis}` as const),
   } as const
 }
 
-/* 十二个手柄同层，悬停和按下都取射线最先碰到的热区 */
+/* 手柄同层，悬停和按下都取射线最先碰到的热区 */
 function firstHandle(event: ThreeEvent<PointerEvent>) {
   return event.intersections[0]?.object
 }
@@ -153,7 +164,11 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
           {handles.map(
             /* axis 为轴向和颜色索引，rotation 定向箭头，tilt 定向平面和圆弧 */
             ({ axis, rotation, center, tilt }) => {
-              const { move, plane, rotate, scale } = meshMoveConstraints(axis)
+              const { move, plane, rotate, scale } = meshMoveConstraints(
+                axis,
+                gizmo.translationOnly,
+              )
+              if (!move && !plane) return null
               /* handle 区分同一轴上的不同操作，只有当前命中的部件高亮 */
               function color(handle: MeshMoveDrag['constraint']) {
                 if (active === handle) return colors.active
@@ -162,52 +177,64 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
               return (
                 <group key={axis} renderOrder={1000}>
                   {/* 轴杆、箭头和独立缩放点 */}
-                  <group rotation={rotation} renderOrder={1000}>
-                    <mesh position={[0, gizmoLength * 0.4, 0]} raycast={ignorePick}>
-                      <cylinderGeometry
-                        args={[radius * 0.35, radius * 0.35, gizmoLength * 0.8, 12]}
-                      />
-                      <meshBasicMaterial {...material} color={color(move)} />
-                    </mesh>
-                    <mesh position={[0, gizmoLength * 0.9, 0]} raycast={ignorePick}>
-                      <coneGeometry args={[radius * 1.6, gizmoLength * 0.2, 24]} />
-                      <meshBasicMaterial {...material} color={color(move)} />
-                    </mesh>
-                    {/* 轴向悬停热区 */}
-                    <mesh position={[0, gizmoLength / 2, 0]} userData={{ handle: move }}>
-                      <cylinderGeometry args={[radius * 3, radius * 3, gizmoLength, 12]} />
-                      <meshBasicMaterial visible={false} />
-                    </mesh>
-                    {/* 缩放点与独立热区 */}
-                    <mesh position={[0, scalePosition, 0]} raycast={ignorePick}>
-                      <sphereGeometry args={[scaleRadius, 20, 16]} />
-                      <meshBasicMaterial {...material} color={color(scale)} />
-                    </mesh>
-                    <mesh position={[0, scalePosition, 0]} userData={{ handle: scale }}>
-                      <sphereGeometry args={[radius * 3.2, 12, 8]} />
-                      <meshBasicMaterial visible={false} />
-                    </mesh>
-                  </group>
+                  {move && (
+                    <group rotation={rotation} renderOrder={1000}>
+                      <mesh position={[0, gizmoLength * 0.4, 0]} raycast={ignorePick}>
+                        <cylinderGeometry
+                          args={[radius * 0.35, radius * 0.35, gizmoLength * 0.8, 12]}
+                        />
+                        <meshBasicMaterial {...material} color={color(move)} />
+                      </mesh>
+                      <mesh position={[0, gizmoLength * 0.9, 0]} raycast={ignorePick}>
+                        <coneGeometry args={[radius * 1.6, gizmoLength * 0.2, 24]} />
+                        <meshBasicMaterial {...material} color={color(move)} />
+                      </mesh>
+                      {/* 轴向悬停热区 */}
+                      <mesh position={[0, gizmoLength / 2, 0]} userData={{ handle: move }}>
+                        <cylinderGeometry args={[radius * 3, radius * 3, gizmoLength, 12]} />
+                        <meshBasicMaterial visible={false} />
+                      </mesh>
+                      {/* 缩放点与独立热区 */}
+                      {scale && (
+                        <>
+                          <mesh position={[0, scalePosition, 0]} raycast={ignorePick}>
+                            <sphereGeometry args={[scaleRadius, 20, 16]} />
+                            <meshBasicMaterial {...material} color={color(scale)} />
+                          </mesh>
+                          <mesh position={[0, scalePosition, 0]} userData={{ handle: scale }}>
+                            <sphereGeometry args={[radius * 3.2, 12, 8]} />
+                            <meshBasicMaterial visible={false} />
+                          </mesh>
+                        </>
+                      )}
+                    </group>
+                  )}
                   {/* 正象限内的平面柄及热区 */}
-                  <mesh position={center} rotation={tilt} raycast={ignorePick}>
-                    <planeGeometry args={[planeSize, planeSize]} />
-                    <meshBasicMaterial {...material} side={DoubleSide} color={color(plane)} />
-                  </mesh>
-                  <mesh position={center} rotation={tilt} userData={{ handle: plane }}>
-                    <planeGeometry args={[planeSize * 1.1, planeSize * 1.1]} />
-                    <meshBasicMaterial visible={false} side={DoubleSide} />
-                  </mesh>
+                  {plane && (
+                    <>
+                      <mesh position={center} rotation={tilt} raycast={ignorePick}>
+                        <planeGeometry args={[planeSize, planeSize]} />
+                        <meshBasicMaterial {...material} side={DoubleSide} color={color(plane)} />
+                      </mesh>
+                      <mesh position={center} rotation={tilt} userData={{ handle: plane }}>
+                        <planeGeometry args={[planeSize * 1.1, planeSize * 1.1]} />
+                        <meshBasicMaterial visible={false} side={DoubleSide} />
+                      </mesh>
+                    </>
+                  )}
                   {/* 旋转弧的两端各与相邻轴留出 12 度 */}
-                  <group rotation={tilt} renderOrder={1000}>
-                    <mesh rotation={[0, 0, arcStart]} raycast={ignorePick}>
-                      <torusGeometry args={[arcRadius, radius * 0.35, 8, 40, arcLength]} />
-                      <meshBasicMaterial {...material} color={color(rotate)} />
-                    </mesh>
-                    <mesh rotation={[0, 0, arcStart]} userData={{ handle: rotate }}>
-                      <torusGeometry args={[arcRadius, radius * 1.5, 8, 40, arcLength]} />
-                      <meshBasicMaterial visible={false} />
-                    </mesh>
-                  </group>
+                  {rotate && (
+                    <group rotation={tilt} renderOrder={1000}>
+                      <mesh rotation={[0, 0, arcStart]} raycast={ignorePick}>
+                        <torusGeometry args={[arcRadius, radius * 0.35, 8, 40, arcLength]} />
+                        <meshBasicMaterial {...material} color={color(rotate)} />
+                      </mesh>
+                      <mesh rotation={[0, 0, arcStart]} userData={{ handle: rotate }}>
+                        <torusGeometry args={[arcRadius, radius * 1.5, 8, 40, arcLength]} />
+                        <meshBasicMaterial visible={false} />
+                      </mesh>
+                    </group>
+                  )}
                 </group>
               )
             },
