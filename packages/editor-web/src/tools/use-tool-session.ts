@@ -1,11 +1,17 @@
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 /** 管理同一编辑会话中工作面工具的切换、取消和双视口输入归属
  *  统一激活，取消，输入分发以及反馈
  *  工具管理中心
  */
 
 import type { NodeRegistry } from '@gl/core'
-import type { PlanNodeRenderer, PlanPoint, PlanReference, SceneNodeRenderer } from '@gl/viewer-web'
+import type {
+  MeshMoveDrag,
+  PlanNodeRenderer,
+  PlanPoint,
+  PlanReference,
+  SceneNodeRenderer,
+} from '@gl/viewer-web'
 import { useEffectEvent, useLayoutEffect, useState } from 'react'
 import { useNodeSelection } from '../selection/use-node-selection'
 import type { DrawingBody, DrawingEndpoint } from './drawing/draw-tool-cursor'
@@ -31,6 +37,8 @@ interface MeshSession {
   mode: MeshMode
   selected: string | null
   hover: string | null
+  /* 捕获期间同一会话的 nodeId、mode、selected 固定为源选择 */
+  drag?: MeshMoveDrag
 }
 
 interface ToolViewports<DrawTool> {
@@ -113,8 +121,31 @@ export function useToolSession<DrawTool extends DrawingTool>(
     setMesh({ nodeId: selection.selectedNodeId, mode: 'face', selected: null, hover: null })
   }
 
+  /* constraint 标识本次操作和作用轴，平面平移保留两个轴名 */
+  function describeConstraint(constraint: MeshMoveDrag['constraint']) {
+    if (constraint.startsWith('rotate-')) return `旋转 ${constraint.slice(-1).toUpperCase()}`
+    if (constraint.startsWith('scale-')) return `缩放 ${constraint.slice(-1).toUpperCase()}`
+    return `平移 ${constraint.toUpperCase()}`
+  }
+
+  /* drag 由三维视口持有原生指针，只有当前有效选择可接管 */
+  function startMeshMove(drag: MeshMoveDrag) {
+    if (!mesh?.selected || mesh.drag) return false
+    setMesh({ ...mesh, hover: null, drag })
+    return true
+  }
+
+  /* drag 的释放或取消只结束自身，不覆盖后来切换的选择 */
+  function endMeshMove(drag: MeshMoveDrag) {
+    setMesh(
+      /* current 可能已因切换模式或卸载而失效 */
+      (current) => current?.drag === drag ? { ...current, drag: undefined } : current,
+    )
+  }
+
   /* 退出时保留整件选择，恢复对象操作 */
   function finishMeshEdit() {
+    mesh?.drag?.cancel()
     setMesh(null)
   }
 
@@ -123,7 +154,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     setMesh(
       /* current 过滤旧节点和旧选择方式 */
       (current) => {
-        if (!current || current.nodeId !== mesh?.nodeId || current.mode !== mesh.mode)
+        if (!current || current.drag || current.nodeId !== mesh?.nodeId || current.mode !== mesh.mode)
           return current
         if (current.hover === id) return current
         return { ...current, hover: id }
@@ -133,6 +164,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
 
   /* id 为空时仅清除组件选择，整件仍留在网格会话 */
   function selectComponent(id: string | null) {
+    mesh?.drag?.cancel()
     setMesh(
       /* current 与点击时的节点和种类一致才接收结果 */
       (current) =>
@@ -146,18 +178,19 @@ export function useToolSession<DrawTool extends DrawingTool>(
     /* 网格会话接管 Esc，布局变化不重置当前模式 */
     () => {
       if (!meshMode) return
-      /* event 已由其他交互消费时不重复处理 */
+      /* 面板自行阻止冒泡，提示层只阻止默认行为，按住 Esc 不连续退层 */
       function exitOnEscape(event: KeyboardEvent) {
-        if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) return
+        if (event.key !== 'Escape' || event.repeat) return
         event.preventDefault()
-        if (mesh?.selected) selectComponent(null)
+        if (mesh?.drag) mesh.drag.cancel()
+        else if (mesh?.selected) selectComponent(null)
         else finishMeshEdit()
       }
       window.addEventListener('keydown', exitOnEscape)
       /* 离开网格会话后交还快捷键 */
       return () => window.removeEventListener('keydown', exitOnEscape)
     },
-    [meshMode, mesh?.selected, mesh?.nodeId],
+    [meshMode, mesh?.selected, mesh?.nodeId, mesh?.drag],
   )
 
   /* 选中 nodeId 对应的构件，清除场地选边 */
@@ -210,6 +243,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
 
   /* 布局切换只丢弃旧落点，活动工具继续等待下一次输入 */
   function clearPoint() {
+    mesh?.drag?.cancel()
     selection.clearHoveredNodeId()
     if (mesh?.hover) hoverComponent(null)
     cursor?.onMove(null)
@@ -247,22 +281,28 @@ export function useToolSession<DrawTool extends DrawingTool>(
     mesh,
     selectComponent,
     hoverComponent,
+    startMeshMove,
+    endMeshMove,
     startMeshEdit,
     finishMeshEdit,
     /* mode 只在网格会话内切换，外部不能借此启动编辑 */
     changeMeshMode(mode: MeshMode) {
-      if (mesh && mesh.mode !== mode) setMesh({ ...mesh, mode, selected: null, hover: null })
+      if (!mesh || mesh.mode === mode) return
+      mesh.drag?.cancel()
+      setMesh({ nodeId: mesh.nodeId, mode, selected: null, hover: null })
     },
     selection,
     selectLevelNode,
     activeToolId: drawTool?.id ?? (placement.intent === 'create' ? placement.activeType : null),
-    feedback: mesh
-      ? mesh.selected
-        ? `已选中 1 个${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]} · Esc 清除选择`
-        : `在 3D 中选择${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]}`
-      : drawTool
-        ? drawing.feedback
-        : placement.feedback,
+    feedback: mesh?.drag
+      ? `已锁定 ${describeConstraint(mesh.drag.constraint)} · Esc 取消拖动`
+      : mesh
+        ? mesh.selected
+          ? `已选中 1 个${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]} · Esc 清除选择`
+          : `在 3D 中选择${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]}`
+        : drawTool
+          ? drawing.feedback
+          : placement.feedback,
     startDrawing,
     startPlacement,
     capturedNode: placement.capturedNode,

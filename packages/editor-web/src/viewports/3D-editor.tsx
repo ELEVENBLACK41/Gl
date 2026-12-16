@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 /** 组装 3D 编辑层，按楼层分派构件命中、场地手柄和工具预览 */
 
 'use client'
@@ -64,7 +64,10 @@ export function Editor3D({
 
   return (
     /* 场地手柄拖动时锁定相机，避免投影随取景改变 */
-    <Viewer {...viewer} navigationBlocked={drag.draft !== null || !!handles?.captured}>
+    <Viewer
+      {...viewer}
+      navigationBlocked={drag.draft !== null || !!handles?.captured || !!selection?.mesh?.gizmo?.active}
+    >
       {site && palette && (
         <>
           {site.content}

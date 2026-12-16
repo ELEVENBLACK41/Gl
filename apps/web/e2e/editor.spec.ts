@@ -1,5 +1,5 @@
 /** 验证双视口共用草稿、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { expect, test } from '@playwright/test'
 
@@ -582,9 +582,42 @@ test('网格拾取只选可见组件，面内对角线不可选，平面不接�
   await expect(menu).not.toHaveAttribute('data-mesh-selected')
   await page.mouse.click(cx, cy - 21)
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  /* 楼层列表独占 Esc，不得同时清掉顶面 */
+  await page.getByRole('button', { name: /^楼层/ }).click()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+
+  /* 默认相机下顶面正上方是 Y 杆，捕获后移出并取消仍保留原选择 */
+  await page.mouse.move(cx, cy - 26)
+  await page.mouse.down()
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'y')
+  await page.mouse.move(bounds.x - 10, cy + 50, { steps: 5 })
+  await page.keyboard.press('Escape')
+  await expect(menu).not.toHaveAttribute('data-mesh-constraint')
+  await page.mouse.up()
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
   await page.mouse.move(cx, cy + 5)
   await expect(menu).toHaveAttribute('data-mesh-hovered', 'side-2')
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  /* dx、dy 为相对画布中心的像素偏移，constraint 对应手柄，selected 在释放后应保持不变 */
+  async function checkHandle(dx: number, dy: number, constraint: string, selected: string) {
+    await page.mouse.move(cx + dx, cy + dy)
+    await page.mouse.down()
+    await expect(menu).toHaveAttribute('data-mesh-constraint', constraint)
+    await page.mouse.up()
+    await expect(menu).not.toHaveAttribute('data-mesh-constraint')
+    await expect(menu).toHaveAttribute('data-mesh-selected', selected)
+  }
+  /* 顶面同样能接管横向移动和缩放 */
+  await checkHandle(7, -21, 'x', 'top')
+  await checkHandle(15, -21, 'scale-x', 'top')
+  /* 侧面 X 旋转弧与 Z 杆投影重叠，分别命中前方弧线和外侧轴杆 */
+  await page.mouse.click(cx, cy + 5)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+  await checkHandle(0, 10, 'rotate-x', 'side-2')
+  await checkHandle(0, 11, 'z', 'side-2')
+  await checkHandle(7, 5, 'x', 'side-2')
+  await checkHandle(3, 7, 'xz', 'side-2')
   await menu.getByRole('button', { name: '边', exact: true }).click()
   await expect(menu).not.toHaveAttribute('data-mesh-selected')
   await page.mouse.click(cx, cy - 21)
@@ -592,6 +625,7 @@ test('网格拾取只选可见组件，面内对角线不可选，平面不接�
   await expect(plan.locator('[data-mesh-edge]')).toHaveCount(0)
   await page.mouse.click(cx, cy - 6)
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2')
+  await checkHandle(7, -6, 'x', 'top-2')
   await box.click()
   await plan.click({ position: { x: 125, y: 300 } })
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2')
@@ -604,6 +638,7 @@ test('网格拾取只选可见组件，面内对角线不可选，平面不接�
   await page.mouse.click(cx + 18, cy - 6)
   await expect(menu).toHaveAttribute('data-mesh-selected', 't2', { timeout: 3000 })
   await expect(page.getByText(/已选中 1 个顶点/)).toBeVisible()
+  await checkHandle(25, -6, 'x', 't2')
   await menu.getByRole('button', { name: '完成网格编辑' }).click()
   await expect(menu).toHaveCount(0)
   await expect(box).toHaveAttribute('stroke', 'var(--editor-node-selection)')

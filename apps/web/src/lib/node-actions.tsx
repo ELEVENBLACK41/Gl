@@ -1,5 +1,5 @@
 /** Web 宿主安装通用移动与 Block 专属操作，按编辑器会话隔离注册表 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import type { SceneSnapshot } from '@gl/core'
 import {
@@ -105,6 +105,7 @@ const blockActions: EditorNodeActionPlugin = {
         attributes: {
           'data-mesh-target': mesh?.nodeId,
           'data-mesh-selected': mesh?.selected,
+          'data-mesh-constraint': mesh?.drag?.constraint,
           'data-mesh-hovered': mesh?.hover,
         },
       }

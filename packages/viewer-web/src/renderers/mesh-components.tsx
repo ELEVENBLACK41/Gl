@@ -1,5 +1,5 @@
 /** 在构件局部空间绘制拓扑组件，通过可见表面和屏幕距离分派命中 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { Line } from '@react-three/drei/core/Line'
 import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
@@ -61,7 +61,7 @@ export function MeshComponents(props: MeshProps) {
   /* ray 对应视口指针，hits 接收最多一个已经过遮挡过滤的组件 */
   function pick(ray: Raycaster, hits: Intersection[]) {
     const group = root.current
-    if (!group || !ray.camera) return
+    if (!group || !ray.camera || selection.gizmo?.active) return
     pickComponent(ray, hits, group, scene, size, props, vertices, edges)
   }
 

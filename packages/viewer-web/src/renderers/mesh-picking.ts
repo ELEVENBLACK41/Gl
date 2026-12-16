@@ -1,5 +1,5 @@
 /** 将真实拓扑组件与三维可见表面匹配，输出当前模式的命中索引 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import {
   type BufferGeometry,
@@ -14,9 +14,20 @@ import {
 import { measureScreenSegment } from '../canvas/screen-segment'
 
 type Point = readonly [number, number, number]
+type Axis = 'x' | 'y' | 'z'
+
+export interface MeshMoveDrag {
+  constraint: Axis | 'xy' | 'xz' | 'yz' | `rotate-${Axis}` | `scale-${Axis}`
+  pointerId: number
+  cancel: () => void
+}
+
 export interface MeshSelection {
   gizmo?: {
     anchor: Point
+    active?: MeshMoveDrag['constraint']
+    start: (drag: MeshMoveDrag) => boolean
+    end: (drag: MeshMoveDrag) => void
     colors: { x: string; y: string; z: string; hover: string; active: string }
   }
   mode: 'vertex' | 'edge' | 'face'

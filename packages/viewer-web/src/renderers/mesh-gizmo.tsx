@@ -1,10 +1,11 @@
 /** 在当前组件的局部锚点绘制世界尺寸固定的三轴、平面、旋转弧和缩放点 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import { useRef, useState } from 'react'
 import { DoubleSide, type Group, Vector3 } from 'three'
-import type { MeshSelection } from './mesh-picking'
+import { usePointerDrag } from '../interaction/use-pointer-drag'
+import type { MeshMoveDrag, MeshSelection } from './mesh-picking'
 
 type Gizmo = NonNullable<MeshSelection['gizmo']>
 /* 采用 Pascal Block 的一半世界尺寸，绘制、悬停和菜单留白共用比例 */
@@ -28,6 +29,21 @@ const handles = [
 ] as const
 const material = { depthTest: false, depthWrite: false, transparent: true, toneMapped: false }
 
+/* axis 决定同色轴杆、法向平面、旋转弧和缩放点，拾取不依赖实体校验结果 */
+export function meshMoveConstraints(axis: 'x' | 'y' | 'z') {
+  return {
+    move: axis,
+    plane: axis === 'x' ? 'yz' : axis === 'y' ? 'xz' : 'xy',
+    rotate: `rotate-${axis}`,
+    scale: `scale-${axis}`,
+  } as const
+}
+
+/* 十二个手柄同层，悬停和按下都取射线最先碰到的热区 */
+function firstHandle(event: ThreeEvent<PointerEvent>) {
+  return event.intersections[0]?.object
+}
+
 /* 可见几何不参与命中，单独放宽细杆和弧线的悬停范围 */
 function ignorePick() {}
 
@@ -43,7 +59,9 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
   const pivot = useRef<Group>(null)
   const root = useRef<Group>(null)
   const [hovered, setHovered] = useState<string | null>(null)
-  const { anchor, colors } = gizmo
+  const { anchor, colors, active } = gizmo
+  const canvas = useThree(/* 原生画布负责跨视口边界的捕获 */ (state) => state.gl.domElement)
+  const startPointerDrag = usePointerDrag()
   useFrame(
     /* 锚点随节点和楼层变换更新，尺寸由相机自然投影 */
     () => {
@@ -51,10 +69,34 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
     },
   )
 
+  /* event 由独立热区命中，三类变换共用主指针捕获和取消入口 */
+  function press(event: ThreeEvent<PointerEvent>) {
+    const constraint: MeshMoveDrag['constraint'] = event.object.userData.handle
+    if (!constraint || active || firstHandle(event) !== event.object) return
+    let drag: MeshMoveDrag
+    const accepted = startPointerDrag(event.nativeEvent, canvas, {
+      sessionHandlesEscape: true,
+      /* cancel 交由编辑会话统一处理 Esc、清选和切换工具 */
+      onStart(cancel) {
+        drag = { constraint, pointerId: event.nativeEvent.pointerId, cancel }
+        return gizmo.start(drag)
+      },
+      /* 当前阶段正常释放与取消都只结束手势，不修改正式拓扑 */
+      onEnd() {
+        gizmo.end(drag)
+      },
+    })
+    if (!accepted) return
+    setHovered(null)
+    event.stopPropagation()
+    event.nativeEvent.stopImmediatePropagation()
+  }
+
   /* event 只标识最近的手柄热区，拖动相机时清除反馈 */
   function hover(event: ThreeEvent<PointerEvent>) {
-    /* 只读取最前面的热区，继续让组件接收移动事件 */
-    if (event.intersections[0]?.object === event.object)
+    if (active) return
+    /* 与按下共用优先级，继续让组件接收移动事件 */
+    if (firstHandle(event) === event.object)
       setHovered(event.buttons ? null : event.object.userData.handle)
   }
 
@@ -69,17 +111,15 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
       <group ref={pivot} position={new Vector3(...anchor).sub(origin)} />
       {/* 与正式实体隔离，悬停不改变点边面选择 */}
       {createPortal(
-        <group ref={root} onPointerMove={hover} onPointerOut={leave}>
+        <group ref={root} onPointerDown={press} onPointerMove={hover} onPointerOut={leave}>
           {handles.map(
             /* axis 为轴向和颜色索引，rotation 定向箭头，tilt 定向平面和圆弧 */
             ({ axis, rotation, center, tilt }) => {
-              const move = 'move-' + axis
-              const scale = 'scale-' + axis
-              const rotate = 'rotate-' + axis
-              const plane = 'plane-' + axis
+              const { move, plane, rotate, scale } = meshMoveConstraints(axis)
               /* handle 区分同一轴上的不同操作，只有当前命中的部件高亮 */
-              function color(handle: string) {
-                return hovered === handle ? colors.hover : colors[axis]
+              function color(handle: MeshMoveDrag['constraint']) {
+                if (active === handle) return colors.active
+                return !active && hovered === handle ? colors.hover : colors[axis]
               }
               return (
                 <group key={axis} renderOrder={1000}>

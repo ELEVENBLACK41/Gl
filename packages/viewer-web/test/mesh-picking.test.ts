@@ -1,5 +1,5 @@
 /** 回归透视下的像素距离、表面遮挡及大偏移几何精度 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import {
   BoxGeometry,
@@ -14,8 +14,29 @@ import {
   Vector3,
 } from 'three'
 import { expect, test } from 'vitest'
-import { gizmoLength, updateGizmoTransform } from '../src/renderers/mesh-gizmo'
+import { gizmoLength, meshMoveConstraints, updateGizmoTransform } from '../src/renderers/mesh-gizmo'
 import { buildMeshMarkers, type MeshProps, pickComponent } from '../src/renderers/mesh-picking'
+
+/* 实体是否允许提交不影响操作入口，三轴各有四个独立热区 */
+test('点边面选择都使用完整的十二种手柄标识', () => {
+  const ids = (['x', 'y', 'z'] as const).flatMap(
+    /* axis 与对应法向平面共用颜色 */ (axis) => Object.values(meshMoveConstraints(axis)),
+  )
+  expect(ids).toEqual([
+    'x',
+    'yz',
+    'rotate-x',
+    'scale-x',
+    'y',
+    'xz',
+    'rotate-y',
+    'scale-y',
+    'z',
+    'xy',
+    'rotate-z',
+    'scale-z',
+  ])
+})
 
 /* 楼层与节点只叠加一次，手柄与构件共享世界尺度 */
 test('顶面手柄继承标高和旋转，近远及分屏缩放保持手柄与构件比例', () => {

@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -262,13 +262,20 @@ function EditableSite({
     setLayoutRevision((revision) => revision + 1)
   }
 
-  const movable = component && (component.axes.x || component.axes.y || component.axes.z)
   const levelSelection = {
     mesh:
       mesh && topology && palette
         ? {
-            /* 所有有效组件都显示完整手柄，实体约束只决定操作许可与提示 */
-            gizmo: component ? { anchor: component.anchor, colors: palette.gizmo } : undefined,
+            /* 点边面共用完整手柄，变形后的实体合法性在命令阶段判定 */
+            gizmo: component
+              ? {
+                  anchor: component.anchor,
+                  colors: palette.gizmo,
+                  active: mesh.drag?.constraint,
+                  start: toolSession.startMeshMove,
+                  end: toolSession.endMeshMove,
+                }
+              : undefined,
             mode: mesh.mode,
             topology,
             selected: mesh.selected,
@@ -306,9 +313,7 @@ function EditableSite({
       {/* 编辑器主视口，负责排布二维和三维内容 */}
       <EditorViewports
         isEditing={dragging}
-        feedback={component && !movable
-          ? `${toolSession.feedback} · 单独移动会破坏端面等高或侧面竖直`
-          : toolSession.feedback}
+        feedback={toolSession.feedback}
         snapping={placement.snapping}
         selectionActions={menu}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}

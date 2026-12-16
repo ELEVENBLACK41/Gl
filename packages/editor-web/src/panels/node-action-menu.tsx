@@ -1,5 +1,5 @@
 /** 在视口锚点展示插件动作，菜单切换时保留键盘入口 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { Button } from '@gl/ui-web/components/button'
 import {
@@ -97,7 +97,12 @@ export function NodeActionMenu({
                   </Button>
                 </TooltipTrigger>
                 {/* 缺少专用提示的第三方动作沿用自身名称 */}
-                <TooltipContent side="top" sideOffset={6} className="pointer-events-none">
+                {/* 快速切回同一按钮时立即卸载旧提示，避免退场中的监听关闭新提示 */}
+                <TooltipContent
+                  side="top"
+                  sideOffset={6}
+                  className="pointer-events-none data-[state=closed]:animate-none!"
+                >
                   {action.disabledReason ?? action.tooltip ?? action.label}
                 </TooltipContent>
               </Tooltip>
