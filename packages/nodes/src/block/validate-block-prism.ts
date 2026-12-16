@@ -1,5 +1,5 @@
 /** 提取并校验单个无孔竖直拉伸体的底面外环和高度，允许端面与侧面由多个共面分片组成 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { cornerTurn, getSimpleRingWinding } from '@gl/core'
 import { z } from 'zod'
@@ -18,6 +18,27 @@ function rejectPrism(message: string, index?: number) {
 /* 将三维 point 投影到局部 XZ 平面 */
 function project([x, , z]: Point): PlanPoint {
   return [x, z]
+}
+
+/* faces 已验证共面，非水平面在 XZ 上投影成线时为竖直面，positions 由校验和占用派生共用 */
+export function hasSlopedFace(faces: BlockTopology['faces'], positions: Map<string, Point>) {
+  for (const { vertexIds } of faces) {
+    const first = positions.get(vertexIds[0]!)!
+    const a = project(first)
+    let b: PlanPoint | undefined
+    let horizontal = true
+    let hasArea = false
+    for (const id of vertexIds) {
+      const point = positions.get(id)!
+      if (point[1] !== first[1]) horizontal = false
+      const p = project(point)
+      if (!b) {
+        if (p[0] !== a[0] || p[1] !== a[1]) b = p
+      } else if (cornerTurn(a, b, p) !== 0) hasArea = true
+      if (!horizontal && hasArea) return true
+    }
+  }
+  return false
 }
 
 /* next 记录侧面与底面的交线，沿顶点 ID 走完唯一外环，内部端面分片的接缝不会参与 */
@@ -119,8 +140,12 @@ export function getBlockPrismProfile(topology: BlockTopology) {
 export function validateBlockPrism(input: unknown) {
   const result = validateBlockOrientation(input)
   if (!result.success) return result
-  const { vertices, faces } = result.data
-  const prism = collectPrism(faces, scaledPositions(vertices))
+  return checkPrismFaces(result.data, scaledPositions(result.data.vertices))
+}
+
+/* topology 已通过连接与朝向检查，positions 按各轴缩放后用于检查拉伸体边界 */
+export function checkPrismFaces(topology: BlockTopology, positions: Map<string, Point>) {
+  const prism = collectPrism(topology.faces, positions)
   if (!prism.success) return prism
   const { minY, maxY, ring, corners, caps, sides } = prism
   for (const [index, points] of caps) {
@@ -138,5 +163,5 @@ export function validateBlockPrism(input: unknown) {
     )
     if (!supported) return rejectPrism('侧面自交、朝向错误或未沿底面外环竖直展开', index)
   }
-  return result
+  return { success: true as const, data: topology }
 }

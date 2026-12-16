@@ -1,7 +1,8 @@
-/** 从 Block 底面外环派生楼层局部二维轮廓，保留节点原点和凹口 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/** 从 Block 拓扑派生楼层占用和俯视投影，保留斜面悬挑及竖直拉伸体凹口 */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 import {
   CONTACT_TOLERANCE,
+  cornerTurn,
   type FloorPlacementVolume,
   type FloorPlanPoint,
   type FloorPlanRing,
@@ -9,7 +10,24 @@ import {
   getVolumeCorners,
 } from '@gl/core'
 import type { BlockNode } from './schema.js'
-import { getBlockPrismProfile } from './validate-block-prism.js'
+import { scaledPositions } from './validate-block-orientation.js'
+import { getBlockPrismProfile, hasSlopedFace } from './validate-block-prism.js'
+
+/* points 为凸体局部 XZ 投影，单调链去除重复点和共线中间点，避免把斜面内部点作为吸附角 */
+function convexProjection(points: FloorPlanPoint[]) {
+  points.sort(/* a、b 按 X 再按 Z 排序 */ (a, b) => a[0] - b[0] || a[1] - b[1])
+  /* ordered 分别按正向和反向建立半边，末点由另一半提供 */
+  function chain(ordered: FloorPlanPoint[]) {
+    const hull: FloorPlanPoint[] = []
+    for (const point of ordered) {
+      while (hull.length >= 2 && cornerTurn(hull.at(-2)!, hull.at(-1)!, point) <= 0) hull.pop()
+      hull.push(point)
+    }
+    hull.pop()
+    return hull
+  }
+  return [...chain(points), ...chain(points.reverse())]
+}
 
 /* outer 从最小 X、最小 Z 起步，只有局部轴对齐的矩形才能直接复用节点朝向 */
 function isLocalRectangle(outer: FloorPlanRing) {
@@ -24,21 +42,44 @@ function sameCoordinate(actual: number, expected: number) {
   return Math.abs(actual - expected) <= Math.min(rounding, CONTACT_TOLERANCE)
 }
 
-/* node 已按对应版本解析。拓扑按底面实际位置与高度派生占用 */
+/* node 已通过实体校验，倾斜凸体保留完整三维占用，竖直实体复用原轮廓与矩形快速路径 */
 export function getBlockPlacementVolume(node: BlockNode): FloorPlacementVolume {
   const { parentId: levelId, position, rotation } = node
 
-  const { outer, minY, maxY } = getBlockPrismProfile(node.topology)
   const cos = Math.cos(rotation)
   const sin = Math.sin(rotation)
-  const bottom = position[1] + minY
-  const top = position[1] + maxY
 
   /* dx、dz 是相对节点原点的局部偏移，绕 Y 旋转后平移到楼层 */
   function toFloorPoint([dx, dz]: FloorPlanPoint): FloorPlanPoint {
     return [position[0] + dx * cos + dz * sin, position[2] - dx * sin + dz * cos]
   }
 
+  const { vertices, faces } = node.topology
+  if (hasSlopedFace(faces, scaledPositions(vertices))) {
+    const indices = new Map<string, number>()
+    const projected: FloorPlanPoint[] = []
+    const corners = vertices.map(
+      /* 每个共享顶点只转换一次，面环保留正式拓扑顺序 */
+      ({ id, position: [x, y, z] }, index) => {
+        indices.set(id, index)
+        projected.push([x, z])
+        const [px, pz] = toFloorPoint([x, z])
+        return [px, position[1] + y, pz] as const
+      },
+    )
+    const rings = faces.map(
+      /* 顶点引用已在领域校验中确认 */
+      ({ vertexIds }) => vertexIds.map(/* id 对应共享顶点 */ (id) => indices.get(id)!),
+    )
+    return {
+      levelId,
+      footprint: { outer: convexProjection(projected).map(toFloorPoint) },
+      convex: { vertices: corners, faces: rings },
+    }
+  }
+  const { outer, minY, maxY } = getBlockPrismProfile(node.topology)
+  const bottom = position[1] + minY
+  const top = position[1] + maxY
   const points = outer.map(toFloorPoint)
   if (isLocalRectangle(outer)) {
     const [left, back] = outer[0]!

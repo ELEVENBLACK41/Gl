@@ -4,6 +4,7 @@
 import { createWallNode, wallDefinition } from '@gl/architecture'
 import {
   CONTACT_TOLERANCE,
+  checkFloorPlacement,
   createSceneStore,
   getFloorContext,
   validateSceneDocument,
@@ -255,6 +256,98 @@ test('侧面预览与正式接角墙共用碰撞容差', () => {
 
 /* 默认场景首层的按下参考面 */
 const baseReference = { origin: [0, 0, 0], rotation: 0 } as const
+
+/* 在 level 构造高 2 m 的棱台，bottom、top 为端面半宽，rotation 为楼层内朝向 */
+function frustum(level: string, bottom: number, top: number, rotation = 0) {
+  const block = createBlockNode({ parentId: level, size: [2, 2, 2], rotation })
+  for (const { position } of block.topology.vertices) {
+    const factor = position[1] === 0 ? bottom : top
+    position[0] *= factor
+    position[2] *= factor
+  }
+  return block
+}
+
+/* 正式发布、完整文档复验与重开均以原面环为准，坏顶点不会替换快照 */
+test('棱台重开后可按原面 ID 提交，非共面候选在加载和写入时均拒绝', () => {
+  const { store, registry, operations, level } = session()
+  const block = frustum(level, 1, 0.5, Math.PI / 5)
+  expect(operations.commitNewNode(block)).toBeNull()
+  const saved = JSON.parse(JSON.stringify(store.getState()))
+  const reopened = createSceneStore(migrateBoxNodes(saved), registry)
+  const source = reopened.getState().nodes[block.id] as BlockNode
+  expect(source).toEqual(block)
+  const face = { nodeId: block.id, mode: 'face' as const, selected: 'top' }
+  expect(resolveBlockSelection(source, face)?.anchor).toEqual([0, 2, 0])
+  const editor = createEditorOperations(reopened, registry, /* 继续使用原楼层 */ () => level)
+  expect(editor.commitBlockTranslation(baseReference, source, face, [0, 0.5, 0])).toBeNull()
+  const snapshot = reopened.getState()
+  const result = snapshot.nodes[block.id] as BlockNode
+  expect(resolveBlockSelection(result, face)?.anchor).toEqual([0, 2.5, 0])
+  expect(result.topology.faces).toEqual(block.topology.faces)
+  saved.nodes[block.id].topology.vertices[1].position[1] += 0.2
+  expect(validateSceneDocument(saved, registry).success).toBe(false)
+  expect(() => createSceneStore(saved, registry)).toThrow()
+  expect(reopened.updateNode(block.id, { topology: saved.nodes[block.id].topology })).toBe(false)
+  expect(reopened.getState()).toBe(snapshot)
+})
+
+/* 倒棱台上宽下窄，墙沿局部 Z 穿过悬挑，双向查询必须以墙高决定冲突 */
+test('旋转后的墙和倒棱台双向精判，异层和低墙放行', () => {
+  for (const [height, otherLevel, expected] of [
+    [0.2, false, 'clear'],
+    [1.9, false, 'conflict'],
+    [1.9, true, 'clear'],
+  ] as const) {
+    const { registry, store, level, upper } = session()
+    const angle = Math.PI / 5
+    const block = frustum(level, 0.5, 1, angle)
+    block.position = [3, 0, 5]
+    /* z 为墙端点相对构件局部原点的纵向距离 */
+    function endpoint(z: number): [number, number] {
+      return [
+        3 + 0.85 * Math.cos(angle) + z * Math.sin(angle),
+        5 - 0.85 * Math.sin(angle) + z * Math.cos(angle),
+      ]
+    }
+    const wall = createWallNode({
+      parentId: otherLevel ? upper : level,
+      start: endpoint(-2),
+      end: endpoint(2),
+      height,
+      thickness: 0.1,
+    })
+    expect(store.addNodes([block, wall]).success).toBe(true)
+    for (const node of [block, wall]) {
+      expect(
+        checkFloorPlacement(node, store.getState(), registry, { movingNodeId: node.id }).status,
+      ).toBe(expected)
+    }
+  }
+})
+
+/* 上方参照物提供两个吸附坐标，侧方小构件只在棱台完成对齐以后发生冲突 */
+test('吸附平移全部凸体顶点和投影，排除原件并复核最终占用', () => {
+  const { operations, store, level } = session()
+  const block = frustum(level, 1, 0.5)
+  const reference = createBlockNode({ parentId: level, position: [1.55, 4, 1.54] })
+  const obstacle = createBlockNode({
+    parentId: level,
+    position: [0.82, 1, 0],
+    size: [0.1, 0.2, 0.1],
+  })
+  expect(store.addNodes([block, reference, obstacle]).success).toBe(true)
+  expect(operations.validatePlacement(block, block.id).status).toBe('clear')
+  const result = operations.validatePlacement(block, block.id, 'snap')
+  expect(result).toMatchObject({ status: 'conflict', nodeId: obstacle.id, approximate: false })
+  if (!('volume' in result && 'convex' in result.volume)) throw new Error('缺少凸体占用')
+  const [dx, dz] = result.alignment!.offset
+  expect(dx).toBeCloseTo(0.05)
+  expect(dz).toBeCloseTo(0.04)
+  const moved = blockDefinition.getFloorPlacementVolume({ ...block, position: [dx, 0, dz] })
+  expect(result.volume).toEqual(moved)
+  expect(block.topology.vertices[0]!.position).toEqual([-1, 0, -1])
+})
 
 /* 装入带扩展字段的正式 Block，核对每次发布、重复释放及重载后的继续编辑 */
 test('侧面提交一次，JSON 往返后同一面可再次移动且保留扩展字段', () => {

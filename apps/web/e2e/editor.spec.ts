@@ -854,3 +854,43 @@ test('网格拾取只选可见组件，面内对角线不可选，平面不接�
   await expect(flat.getByRole('button', { name: '移动', exact: true })).toBeVisible()
   await expect(box).toHaveAttribute('stroke', 'var(--editor-node-selection)')
 })
+
+/* page 通过原有 X 杆错移顶面，核对分屏悬挑、释放后的选择以及斜面拾取 */
+test('斜柱体提交后保留俯视投影和斜面标识', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await plan.click({ position: { x: 248, y: 450 } })
+  const box = plan.locator('[data-plan-node-id^="box_"]')
+  await box.click()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const bounds = (await canvas.boundingBox())!
+  const cx = bounds.x + bounds.width / 2
+  const cy = bounds.y + bounds.height / 2
+  await page.mouse.click(cx, cy - 21)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await page.keyboard.press('Shift')
+  await page.mouse.move(cx + 7, cy - 21)
+  await page.mouse.down()
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'x')
+  await page.mouse.move(cx + 25, cy - 21)
+  const path = box.locator('path')
+  const outline = 'M-0.5 -0.5 L1 -0.5 L1 0.5 L-0.5 0.5 Z'
+  await expect(path).toHaveAttribute('d', outline, { timeout: 3000 })
+  await page.mouse.up()
+  await expect(menu).not.toHaveAttribute('data-mesh-constraint')
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await page.keyboard.press('Escape')
+  await page.mouse.move(cx - 10, cy - 11)
+  await expect(menu).toHaveAttribute('data-mesh-hovered', 'side-3', { timeout: 3000 })
+  await page.mouse.click(cx - 10, cy - 11)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-3')
+  await expect(path).toHaveAttribute('d', outline)
+})

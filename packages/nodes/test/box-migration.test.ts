@@ -1,5 +1,5 @@
 /** 验证旧 Box 单节点迁移、拓扑往返、输入隔离与拒绝路径 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { SceneDocumentSchema } from '@gl/core/schema'
 import { expect, test } from 'vitest'
@@ -151,8 +151,8 @@ test('拒绝未知版本、无版本拓扑、双份形状与缺失拓扑', () =>
   expectFailure({ ...identity, blockVersion: 1, topology: null }, ['topology'])
 })
 
-/* 连接错误和首版尚不支持的斜侧面从同一入口返回完整的节点内路径 */
-test('坏拓扑或不支持的实体不会回退成长方体', () => {
+/* 版本 1 保留斜柱体的原始面环，损坏的引用和非共面变形仍然拒绝 */
+test('斜柱体原样往返，坏拓扑不会回退成长方体', () => {
   const bad = migrate(identity)
   bad.topology.faces[0]!.vertexIds[0] = 'missing'
   expectFailure(bad, ['topology', 'faces', 0, 'vertexIds', 0])
@@ -160,5 +160,7 @@ test('坏拓扑或不支持的实体不会回退成长方体', () => {
   for (const { position } of slanted.topology.vertices) {
     if (position[1] > 0) position[0] += 1
   }
+  expect(migrate(JSON.parse(JSON.stringify(slanted)))).toEqual(slanted)
+  slanted.topology.vertices[1]!.position[2] += 0.25
   expectFailure(slanted, ['topology', 'faces', 0, 'vertexIds'])
 })

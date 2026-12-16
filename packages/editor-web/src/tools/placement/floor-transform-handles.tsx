@@ -1,5 +1,5 @@
 /** 为平面角点和三维侧面显示旋转手柄，共用捕获和草稿 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { getAxisAlignedBounds, getVolumeCorners, overlapsFloorVolumes } from '@gl/core'
 import { Button } from '@gl/ui-web/components/button'
@@ -255,8 +255,7 @@ export function FloorTransformHandles({
   const [x, , z] = target.node.position
   const point: PlanPoint = [x, z]
   const { volume } = target
-  const bottom = 'footprint' in volume ? volume.minY : volume.position[1]
-  const top = 'footprint' in volume ? volume.maxY : bottom + volume.size[1]
+  const [bottom, top] = getAxisAlignedBounds(volume).y
   const centerHeight = (bottom + top) / 2
   const rotation = draft?.rotation
   const delta = draft?.placement?.rotationDelta ?? 0

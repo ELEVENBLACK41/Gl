@@ -178,6 +178,30 @@ test('分片顶面允许单点平移，越过外环则拒绝', () => {
   ).toBe(false)
 })
 
+/* 斜柱顶面超出底部，俯视投影与三维正面射线都要覆盖悬挑 */
+test('顶面错移后保留六个面 ID 和完整投影', () => {
+  const source = createBlockNode({ parentId: 'level', size: [2, 2, 2] })
+  const shifted = move(source, 'face', 'top', [0.25, 0, 0.5])
+  expect(verifyGeometry(shifted)).toEqual([0.125, 1, 0.25])
+  expect(shifted.topology.faces).toEqual(source.topology.faces)
+  expect(blockDefinition.floorplan(shifted)[0]!.outer).toEqual([
+    [-1, -1],
+    [1, -1],
+    [1.25, -0.5],
+    [1.25, 1.5],
+    [-0.75, 1.5],
+    [-1, 1],
+  ])
+  const frustum = structuredClone(source)
+  for (const { position } of frustum.topology.vertices) {
+    if (!position[1]) continue
+    position[0] *= 0.5
+    position[2] *= 0.5
+  }
+  expect(verifyGeometry(frustum)).toEqual([0, 1, 0])
+  expect(blockDefinition.floorplan(frustum)).toEqual(blockDefinition.floorplan(source))
+})
+
 /* 错误指向正式节点内的具体组件或整个面集，不能保留无效候选 */
 test('拒绝非共面、重合、零宽和反向体积，失败不污染下次平移', () => {
   const source = createBlockNode({ parentId: 'level', size: [2, 2, 2] })
@@ -187,7 +211,6 @@ test('拒绝非共面、重合、零宽和反向体积，失败不污染下次�
     ['edge', 'vertical-2', -2, 'edges', '重合'],
     ['face', 'side-1', -2, 'edges', '重合'],
     ['face', 'side-1', -2.1, 'faces', '整体朝内'],
-    ['face', 'top', 0.25, 'faces', '竖直'],
   ] as const) {
     const result = translateBlockComponents(source, { nodeId: source.id, mode, selected }, [
       dx,

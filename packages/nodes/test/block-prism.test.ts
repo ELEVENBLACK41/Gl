@@ -1,5 +1,5 @@
 /** 验证单个竖直拉伸体的外环、共面分片和不支持的几何边界 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import {
   checkFloorPlacement,
@@ -405,7 +405,9 @@ test('旋转 L 形凹口可放入小 Box，贴合允许、穿入拦截，异层�
     }
     const store = createSceneStore(document, registry)
     expect(store.addNode(block).success).toBe(true)
-    const snapshot = store.getState()
+    const reopened = createSceneStore(JSON.parse(JSON.stringify(store.getState())), registry)
+    const snapshot = reopened.getState()
+    expect(snapshot.nodes[block.id]).toEqual(block)
     expect(checkFloorPlacement(candidate(2.5), snapshot, registry).status).toBe('clear')
     expect(checkFloorPlacement(candidate(2.25), snapshot, registry).status).toBe('clear')
     expect(checkFloorPlacement(candidate(2.24), snapshot, registry)).toMatchObject({

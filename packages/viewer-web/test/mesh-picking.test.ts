@@ -16,6 +16,41 @@ import {
 import { expect, test } from 'vitest'
 import { gizmoLength, meshMoveConstraints, updateGizmoTransform } from '../src/renderers/mesh-gizmo'
 import { buildMeshMarkers, type MeshProps, pickComponent } from '../src/renderers/mesh-picking'
+import { buildConvexFeedback } from '../src/renderers/placement-volume-feedback'
+
+/* 棱台全宽超过单精度范围，但居中后每条真实棱线都可表示 */
+test('凸体反馈保留十二条有限棱线，不从首角累计整个宽度', () => {
+  const r = 2e38
+  const outer = [
+    [-r, -r],
+    [r, -r],
+    [r, r],
+    [-r, r],
+  ] as const
+  /* 大标高会让双精度中点舍入到一端，线框仍须检查另一端的 Y 偏移 */
+  for (const floor of [0, 2 ** 181]) {
+    const { edges } = buildConvexFeedback({
+      levelId: 'level',
+      footprint: { outer },
+      convex: {
+        vertices: [
+          ...outer.map(/* 底面四角 */ ([x, z]) => [x, floor, z] as const),
+          ...outer.map(/* 顶面缩小一半 */ ([x, z]) => [x / 2, floor + 4e38, z / 2] as const),
+        ],
+        faces: [
+          [0, 1, 2, 3],
+          [4, 7, 6, 5],
+          [0, 4, 5, 1],
+          [1, 5, 6, 2],
+          [2, 6, 7, 3],
+          [3, 7, 4, 0],
+        ],
+      },
+    })
+    expect(edges).toHaveLength(12 * 2 * 3)
+    expect(edges.every(Number.isFinite)).toBe(true)
+  }
+})
 
 /* 实体是否允许提交不影响操作入口，三轴各有四个独立热区 */
 test('点边面选择都使用完整的十二种手柄标识', () => {

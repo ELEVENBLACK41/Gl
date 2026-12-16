@@ -1,5 +1,5 @@
 /** 检查 Block 面环的面积、共面性和闭合网格的整体朝向 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import { z } from 'zod'
 import type { BlockTopology } from './topology.js'
@@ -98,6 +98,28 @@ function faceAreaVector(ring: Point[]) {
   return { normal, scale }
 }
 
+/* ids 为已连接的面环，positions 为缩放后的顶点表，共面与凸性判断共用同一参考点和误差尺度 */
+export function blockFacePlane(ids: string[], positions: Map<string, Point>) {
+  const points = ids.map(/* id 已通过连接校验 */ (id) => positions.get(id)!)
+  const start = faceOrigin(points, ids)
+  const first = points[start]!
+  const ring: Point[] = []
+  for (let i = 0; i < ids.length; i++) {
+    ring.push(offset(points[(start + i) % ids.length]!, first))
+  }
+  const { normal, scale } = faceAreaVector(ring)
+
+  /* point 与面使用同一缩放坐标，外侧为正，误差范围内视为共面 */
+  function side(point: Point) {
+    const delta = offset(point, first)
+    const distance = dot(normal, delta)
+    return Math.abs(distance) <= relativeTolerance * dotScale(scale, delta)
+      ? 0
+      : Math.sign(distance)
+  }
+  return { points, first, normal, scale, side }
+}
+
 /* path 指向有问题的边、面或整个面集，message 说明几何失败原因 */
 function reject(path: (string | number)[], message: string) {
   return { success: false as const, error: new z.ZodError([{ code: 'custom', path, message }]) }
@@ -125,23 +147,16 @@ export function validateBlockOrientation(input: unknown) {
   for (const [index, face] of faces.entries()) {
     const path = ['faces', index, 'vertexIds']
     const ids = face.vertexIds
-    const points = ids.map(/* id 已通过连接校验 */ (id) => positions.get(id)!)
-    const start = faceOrigin(points, ids)
-    const first = points[start]!
-    const ring: Point[] = []
-    for (let i = 0; i < ids.length; i++) {
-      ring.push(offset(points[(start + i) % ids.length]!, first))
-    }
-    const { normal, scale } = faceAreaVector(ring)
+    const { points, first, normal, scale, side } = blockFacePlane(ids, positions)
     const twiceArea = Math.hypot(...normal)
     if (!Number.isFinite(twiceArea) || twiceArea <= relativeTolerance * Math.hypot(...scale)) {
       return reject(path, '面环的有向面积为零或超出数值范围')
     }
 
     /* 非退化三角形天然共面，多边形按叉积与点积的计算尺度判断共面性 */
-    if (ring.length > 3) {
-      for (const point of ring) {
-        if (Math.abs(dot(normal, point)) > relativeTolerance * dotScale(scale, point)) {
+    if (points.length > 3) {
+      for (const point of points) {
+        if (side(point) !== 0) {
           return reject(path, '面环的顶点不共面')
         }
       }

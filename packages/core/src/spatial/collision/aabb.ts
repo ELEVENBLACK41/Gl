@@ -1,11 +1,34 @@
 /** 计算楼层占用体的轴对齐包围盒，并按米制接触容差判断区间重叠 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, FloorPlanPolygon } from './polygon.js'
 
 export const CONTACT_TOLERANCE = 1e-6
 
 type Interval = readonly [min: number, max: number]
+
+/* 已通过领域校验的闭合凸体，面环按顶点下标排列，相邻下标含末首对定义边 */
+export interface ConvexPolyhedron {
+  readonly vertices: readonly (readonly [x: number, y: number, z: number])[]
+  readonly faces: readonly (readonly number[])[]
+}
+
+/* 从 convex 的全部楼层局部顶点计算范围，包含超出底面的斜面与悬挑 */
+export function getConvexBounds(convex: ConvexPolyhedron) {
+  /* axis 指定米制坐标分量 */
+  function range(axis: number): Interval {
+    let min = Infinity
+    let max = -Infinity
+    for (const point of convex.vertices) {
+      min = Math.min(min, point[axis]!)
+      max = Math.max(max, point[axis]!)
+    }
+    return [min, max]
+  }
+  return { convex, x: range(0), y: range(1), z: range(2) }
+}
+
+export type ConvexBounds = ReturnType<typeof getConvexBounds>
 
 /* position 为底面中心，size 按 X、Y、Z 排列，rotation 为绕 Y 轴的弧度 */
 export interface FloorBox {
@@ -21,8 +44,15 @@ export interface FloorPrism {
   readonly maxY: number
 }
 
-/* 从 volume 的实际外环或长方体尺寸计算楼层局部轴对齐包围盒 */
-export function getAxisAlignedBounds(volume: FloorBox | FloorPrism) {
+/* footprint 是凸体的俯视投影，仅供平面显示、对齐和轮廓查询 */
+export interface FloorConvex {
+  readonly convex: ConvexPolyhedron
+  readonly footprint: FloorPlanPolygon
+}
+
+/* 从 volume 的实际顶点、外环或长方体尺寸计算楼层局部轴对齐包围盒 */
+export function getAxisAlignedBounds(volume: FloorBox | FloorPrism | FloorConvex) {
+  if ('convex' in volume) return { ...getConvexBounds(volume.convex), footprint: volume.footprint }
   if ('footprint' in volume) {
     let minX = Infinity
     let minZ = Infinity

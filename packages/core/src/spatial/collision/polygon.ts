@@ -1,7 +1,8 @@
 /** 用凸多边形分离轴判定楼层占地相交，支持凹形和内孔 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import earcut, { flatten } from 'earcut'
+import { cornerTurn } from '../geometry/simple-ring.js'
 import { CONTACT_TOLERANCE, overlaps } from './aabb.js'
 
 /* 楼层局部 XZ 米制顶点，轮廓以点序闭合，首点只记录一次 */
@@ -56,7 +57,7 @@ function splitTouchingRings(outer: FloorPlanRing) {
 }
 
 /* 仅分解带孔或凹形占地，outer 和 holes 共享同一套顶点索引 */
-function convexParts({ outer, holes }: FloorPlanPolygon): ConvexPart[] {
+export function convexParts({ outer, holes }: FloorPlanPolygon): ConvexPart[] {
   if (!holes?.length) {
     if (isConvex(outer)) return [{ ring: outer }]
     const regions = splitTouchingRings(outer)
@@ -73,10 +74,20 @@ function convexParts({ outer, holes }: FloorPlanPolygon): ConvexPart[] {
   const indices = earcut(data.vertices, data.holes)
   const points = rings.flat()
   const parts: ConvexPart[] = []
+  const unmatched = new Set<number>()
   for (let i = 0; i < indices.length; i += 3) {
     const ring = [points[indices[i]!]!, points[indices[i + 1]!]!, points[indices[i + 2]!]!]
-    parts.push({ ring, boundary })
+    const part = { ring, boundary }
+    parts.push(part)
+    /* 反向成对的剖分边是完整接缝，只有未配对的长边可能跨过被略去的原环顶点 */
+    for (let j = 0; j < 3; j++) {
+      const a = indices[i + j]!
+      const b = indices[i + ((j + 1) % 3)]!
+      if (isBoundary(part, points[a]!, points[b]!)) continue
+      if (!unmatched.delete(b * points.length + a)) unmatched.add(a * points.length + b)
+    }
   }
+  if (unmatched.size) restoreBoundaryVertices(parts)
   return parts
 }
 
@@ -104,8 +115,37 @@ function project(ring: FloorPlanRing, origin: FloorPlanPoint, nx: number, nz: nu
 }
 
 /* 只对原始轮廓边 a、b 应用接触容差，boundary 没有记录的对角线属于剖分内部 */
-function isBoundary({ boundary }: ConvexPart, a: FloorPlanPoint, b: FloorPlanPoint) {
+export function isBoundary({ boundary }: ConvexPart, a: FloorPlanPoint, b: FloorPlanPoint) {
   return !boundary || boundary.get(a) === b || boundary.get(b) === a
+}
+
+/* 恢复 parts 剖分时被略去的共线顶点，避免一条边同时跨过孔壁和内部接缝 */
+function restoreBoundaryVertices(parts: ConvexPart[]) {
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index]!
+    const { ring, boundary } = part
+    if (!boundary) continue
+    /* 只有剖分三角形携带边界表，沿边内的原环顶点劈开后继续检查两个子片 */
+    for (let i = 0; i < 3; i++) {
+      const a = ring[i]!
+      const b = ring[(i + 1) % 3]!
+      if (isBoundary(part, a, b)) continue
+      const axis = a[0] === b[0] ? 1 : 0
+      const low = Math.min(a[axis], b[axis])
+      const high = Math.max(a[axis], b[axis])
+      for (const point of boundary.keys()) {
+        if (point[axis] <= low || point[axis] >= high || cornerTurn(a, b, point) !== 0) continue
+        const c = ring[(i + 2) % 3]!
+        parts[index] = { ring: [a, point, c], boundary }
+        parts.push({ ring: [point, b, c], boundary })
+        break
+      }
+      if (parts[index] !== part) {
+        index--
+        break
+      }
+    }
+  }
 }
 
 /* 以 origin 为边上原点，沿法线 (nx, nz) 检查 other 的内部剖分边是否也在接触容差内 */

@@ -41,7 +41,7 @@ export function translateBlockComponents(
   if (!changed) return { success: true as const, data: source }
 
   const candidate = { ...source, topology: { ...source.topology, vertices } }
-  /* 正式 Schema 已调用竖直拉伸体校验，保留源节点及组件上的扩展字段 */
+  /* 正式 Schema 按面方向选择实体规则，保留源节点及组件上的扩展字段 */
   const result = BlockNodeSchema.safeParse(candidate)
   if (!result.success) return { success: false as const, issue: result.error.issues[0]! }
   if (!getBlockDisplayBounds(vertices))

@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 /** 根据构件注册能力确定楼层移动目标，提交前核对源节点并保留原高度 */
 
 import type { FloorPlacementVolume, FloorPlanRing, NodeRegistry, SceneSnapshot } from '@gl/core'
@@ -54,6 +54,19 @@ function sameRing(first: FloorPlanRing, second: FloorPlanRing) {
 
 /* 核对手势开始时的 source 和提交时的 current，轮廓、孔洞或高度变化均需重新取点 */
 function sameVolume(source: FloorPlacementVolume, current: FloorPlacementVolume) {
+  if ('convex' in source || 'convex' in current) {
+    if (!('convex' in source && 'convex' in current)) return false
+    /* 相同投影下斜面仍可改变，凸体的空间范围由全部顶点确定 */
+    const before = source.convex.vertices
+    const after = current.convex.vertices
+    return (
+      before.length === after.length &&
+      before.every(
+        /* point 按源拓扑顺序与当前楼层坐标比较 */
+        (point, i) => sameVector(point, after[i]!),
+      )
+    )
+  }
   if ('footprint' in source || 'footprint' in current) {
     if (!('footprint' in source && 'footprint' in current)) return false
     const before = source.footprint.holes ?? []
