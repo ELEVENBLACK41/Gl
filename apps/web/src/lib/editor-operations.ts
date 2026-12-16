@@ -14,6 +14,7 @@ import { type FloorMoveTarget, type PlacementNode, resolveFloorMove } from '@gl/
 import {
   type BlockNode,
   blockDefinition,
+  extrudeBlockSelection,
   rotateBlockComponents,
   SiteNodeSchema,
   scaleBlockComponents,
@@ -64,6 +65,16 @@ export function createEditorOperations(
       candidate: result.status === 'clear' || result.status === 'conflict' ? candidate : undefined,
       reason: placementIssue(result),
     }
+  }
+
+  /* reference、source 和 selection 固定启动时的楼层与面，distance 来自确认点击的最终测量 */
+  function commitBlockExtrusion(
+    reference: PlanReference,
+    source: SceneSnapshot['nodes'][string],
+    selection: Parameters<typeof extrudeBlockSelection>[1],
+    distance: number,
+  ) {
+    return commitBlockTransform(reference, source, selection, distance, extrudeBlockSelection)
   }
 
   /* reference 和 source 固定按下时的参考面与节点，selection 和 delta 为锁定组件与释放位移 */
@@ -260,6 +271,7 @@ export function createEditorOperations(
   return {
     commitBlockRotation,
     commitBlockTranslation,
+    commitBlockExtrusion,
     commitBlockScale,
     commitComponentRotation,
     previewMeshTranslation,

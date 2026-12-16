@@ -7,6 +7,7 @@ export {
   blockDefinition,
   type CreateBlockNodeInput,
   createBlockNode,
+  extrudeBlockSelection,
   getBlockRotation,
   migrateBoxNodes,
   resolveBlockSelection,

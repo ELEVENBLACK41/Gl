@@ -223,7 +223,7 @@ function EditableSite({
       : reason
   /* 预览只覆盖显示数据，工具选择、命令和空间查询继续使用正式节点 */
   const display = getPreviewLevels(levels, candidate)
-  const invalidColor = mesh?.drag && reason ? palette?.invalidColor : undefined
+  const invalidColor = (mesh?.drag || mesh?.extrusion) && reason ? palette?.invalidColor : undefined
   /* 网格提示跟随构件操作栏，其余工具沿用视口底部的提示 */
   const feedback = hint ? `${toolSession.feedback} · ${hint}` : toolSession.feedback
   const meshMenu = mesh && menu ? { ...menu, feedback, invalid: !!hint } : undefined
@@ -250,14 +250,17 @@ function EditableSite({
     /* 目标消失、被替换或切换时，旧手柄不能继续驱动候选 */
     () => {
       if (capturedNode && capturedNode !== moveTarget?.node) cancel()
-      if (mesh?.source && mesh.source !== selectedNode) mesh.drag?.cancel()
+      if (mesh?.source && mesh.source !== selectedNode) {
+        mesh.drag?.cancel()
+        mesh.extrusion?.finish(null)
+      }
       if (meshMode && !topology) {
         cancel()
         selection.setSelectedNodeId(null)
       }
     },
     [
-      capturedNode, moveTarget?.node, cancel, meshMode, mesh?.source, mesh?.drag,
+      capturedNode, moveTarget?.node, cancel, meshMode, mesh?.source, mesh?.drag, mesh?.extrusion,
       selectedNode, topology, selection.setSelectedNodeId,
     ],
   )
@@ -309,6 +312,7 @@ function EditableSite({
                   }
                 : undefined,
             mode: mesh.mode,
+            extrusion: mesh.extrusion,
             topology: candidate?.topology ?? topology,
             selected: mesh.selected,
             hovered: mesh.hover,

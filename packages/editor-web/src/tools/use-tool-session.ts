@@ -6,6 +6,7 @@
 
 import type { NodeRegistry, SceneSnapshot } from '@gl/core'
 import type {
+  MeshExtrusion,
   MeshMoveDelta,
   MeshMoveDrag,
   MeshRotationDelta,
@@ -48,6 +49,8 @@ interface MeshSession {
   nodeId: string
   mode: MeshMode
   tool: 'transform' | 'extrude'
+  extrusion?: MeshExtrusion
+  distance?: number | null
   selected: string | null
   hover: string | null
   /* 捕获期间同一会话的 nodeId、mode、selected 固定为源选择 */
@@ -393,7 +396,9 @@ export function useToolSession<DrawTool extends DrawingTool>(
           ? {
               ...current,
               selected: id,
-              tool: id ? current.tool : 'transform',
+              tool: 'transform',
+              extrusion: undefined,
+              distance: undefined,
               hover: null,
               source: undefined,
               releaseError: null,
@@ -414,6 +419,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
         event.preventDefault()
         const current = meshStore.getState()
         if (current?.drag) current.drag.cancel()
+        else if (current?.extrusion) current.extrusion.finish(null)
         else if (current?.selected) selectComponent(null)
         else finishMeshEdit()
       }
@@ -474,7 +480,9 @@ export function useToolSession<DrawTool extends DrawingTool>(
 
   /* 布局切换只丢弃旧落点，活动工具继续等待下一次输入 */
   function clearPoint() {
-    meshStore.getState()?.drag?.cancel()
+    const current = meshStore.getState()
+    current?.drag?.cancel()
+    current?.extrusion?.finish(null)
     selection.clearHoveredNodeId()
     if (mesh?.hover) hoverComponent(null)
     cursor?.onMove(null)
@@ -529,15 +537,47 @@ export function useToolSession<DrawTool extends DrawingTool>(
     endMeshMove,
     startMeshEdit,
     finishMeshEdit,
-    /* 切换挤出时只保留当前面和吸附设置，丢弃上一次操作的草稿与错误 */
-    toggleMeshExtrusion() {
+    /* source 与 anchor 固定起始构件和局部面中心，commit 在确认时按原楼层参考复核 */
+    toggleMeshExtrusion(
+      source: SceneSnapshot['nodes'][string],
+      anchor: MeshExtrusion['anchor'],
+      commit: MeshMoveCommit<number>,
+    ) {
       const current = meshStore.getState()
-      if (current?.mode !== 'face' || !current.selected) return
-      current.drag?.cancel()
+      if (
+        current?.mode !== 'face' ||
+        !current.selected ||
+        current.nodeId !== source.id ||
+        current.selected !== mesh?.selected ||
+        current.drag ||
+        current.tool !== 'transform'
+      )
+        return
+      const extrusion: MeshExtrusion = {
+        anchor,
+        /* distance 为相对启动点的累计米数，过期视口不能改写新命令 */
+        update(distance) {
+          const latest = meshStore.getState()
+          if (latest?.extrusion === extrusion && distance !== latest.distance)
+            setMesh({ ...latest, distance })
+        },
+        /* distance 为空表示取消，先消费命令再提交，连续点击只发布一次 */
+        finish(distance) {
+          if (meshStore.getState()?.extrusion !== extrusion) return
+          const released = { ...current, hover: null, releaseError: null }
+          setMesh(released)
+          if (distance === null) return
+          const releaseError = commit(reference, source, current, distance)
+          if (releaseError && meshStore.getState() === released)
+            setMesh({ ...released, releaseError })
+        },
+      }
       setMesh({
         nodeId: current.nodeId,
         mode: current.mode,
-        tool: current.tool === 'extrude' ? 'transform' : 'extrude',
+        tool: 'extrude',
+        extrusion,
+        source,
         selected: current.selected,
         hover: null,
         snapping: current.snapping,
@@ -564,7 +604,11 @@ export function useToolSession<DrawTool extends DrawingTool>(
       ? meshMoveFeedback(mesh.drag, mesh.delta, mesh.free)
       : mesh
         ? mesh.tool === 'extrude'
-          ? '已选择单面挤出 · 再次点击挤出恢复变换'
+          ? mesh.distance === null
+            ? '单面挤出 · 无法测量，按 Esc 取消后调整视角'
+            : mesh.distance === undefined
+              ? '单面挤出 · 沿外法线移动鼠标 · 点击确认 · Esc 取消'
+              : `单面挤出 ${mesh.distance.toFixed(3)} m · ${mesh.distance > 0 ? '点击确认' : '请向外移动'} · Esc 取消`
           : mesh.selected
             ? `已选中 1 个${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]} · Esc 清除选择`
             : `在 3D 中选择${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]}`

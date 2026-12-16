@@ -14,6 +14,7 @@ import {
 } from 'three'
 import { MeshGizmo } from './mesh-gizmo'
 import { buildMeshMarkers, type MeshProps, pickComponent } from './mesh-picking'
+import { useFaceExtrusion } from './use-face-extrusion'
 
 const markerOrigin = new Float32Array(3)
 
@@ -52,6 +53,7 @@ export function MeshComponents(props: MeshProps) {
   const { origin, selection } = props
   const { topology, mode, selected, hovered, colors } = selection
   const root = useRef<Group>(null)
+  useFaceExtrusion(root, props)
   const scene = useThree(/* 使用当前画布的正式表面判断遮挡 */ (state) => state.scene)
   const size = useThree(/* 拾取半径按 CSS 像素计算 */ (state) => state.size)
   const previousView = useMemo(
@@ -85,7 +87,7 @@ export function MeshComponents(props: MeshProps) {
   /* ray 对应视口指针，hits 接收最多一个已经过遮挡过滤的组件 */
   function pick(ray: Raycaster, hits: Intersection[]) {
     const group = root.current
-    if (!group || !ray.camera || selection.gizmo?.active) return
+    if (!group || !ray.camera || selection.gizmo?.active || selection.extrusion) return
     pickComponent(ray, hits, group, scene, size, props, vertices, edges)
   }
 

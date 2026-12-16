@@ -20,7 +20,12 @@ export {
   type PlanNodeRenderer,
   PlanSceneRenderer,
 } from './renderers/2D-renderer'
-export type { MeshMoveDelta, MeshMoveDrag, MeshRotationDelta } from './renderers/mesh-picking'
+export type {
+  MeshExtrusion,
+  MeshMoveDelta,
+  MeshMoveDrag,
+  MeshRotationDelta,
+} from './renderers/mesh-picking'
 export { type SceneNodeRenderer, SceneRenderer } from './renderers/3D-renderer'
 export { AlignmentGuides2D } from './renderers/2D-alignment-guides'
 export { AlignmentGuides3D } from './renderers/3D-alignment-guides'

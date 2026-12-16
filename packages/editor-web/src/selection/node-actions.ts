@@ -1,5 +1,5 @@
 /** 每个编辑器独立注册操作插件，按构件类型组合通用动作和专属动作 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
 
 import type { ReactNode } from 'react'
 
@@ -9,6 +9,8 @@ export interface NodeAction {
   label: string
   /* 允许显示提示与无障碍名称使用不同的语言 */
   tooltip?: string
+  /* 声明后归入 Operations 菜单，快捷键与菜单项共用同一个动作 */
+  operation?: { shortcut: string }
   icon: ReactNode
   pressed?: boolean
   disabledReason?: string

@@ -3,14 +3,29 @@
 
 import { getBlockDisplayBounds } from './display-bounds.js'
 import { type BlockNode, BlockNodeSchema } from './schema.js'
+import type { Selection } from './selection.js'
 import { blockFacePlane } from './validate-block-orientation.js'
+
+/* source 为命令启动时的构件，selection 锁定同一构件上的面，distance 为累计外挤距离 */
+export function extrudeBlockSelection(source: BlockNode, selection: Selection, distance: number) {
+  if (selection.nodeId !== source.id || selection.mode !== 'face' || !selection.selected) {
+    return {
+      success: false as const,
+      issue: { path: ['selection'], message: '请选择当前构件的面' },
+    }
+  }
+  return extrudeBlockFace(source, selection.selected, distance)
+}
 
 /* source 为已验证的起始节点，faceId 指定端面，distance 是向外挤出的米数 */
 export function extrudeBlockFace(source: BlockNode, faceId: string, distance: number) {
   const topology = source.topology
   const face = topology.faces.find(/* item 为源节点中的逻辑面 */ (item) => item.id === faceId)
   if (!face || !Number.isFinite(distance) || distance <= 0) {
-    return { success: false as const, issue: { message: '请选择有效面并输入有限的正距离' } }
+    return {
+      success: false as const,
+      issue: { path: ['distance'], message: '请选择有效面并输入有限的正距离' },
+    }
   }
 
   /* 以面环首点为原点，按面跨度等比缩放，避免极小面积下溢或改变斜向法线 */
@@ -71,7 +86,10 @@ export function extrudeBlockFace(source: BlockNode, faceId: string, distance: nu
   const result = BlockNodeSchema.safeParse(candidate)
   if (!result.success) return { success: false as const, issue: result.error.issues[0]! }
   if (!getBlockDisplayBounds(vertices)) {
-    return { success: false as const, issue: { message: '挤出后的顶点超出三维显示范围' } }
+    return {
+      success: false as const,
+      issue: { path: ['topology', 'vertices'], message: '挤出后的顶点超出三维显示范围' },
+    }
   }
   return { success: true as const, data: candidate }
 }

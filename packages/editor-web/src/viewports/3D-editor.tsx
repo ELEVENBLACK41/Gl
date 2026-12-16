@@ -66,7 +66,12 @@ export function Editor3D({
     /* 场地手柄拖动时锁定相机，避免投影随取景改变 */
     <Viewer
       {...viewer}
-      navigationBlocked={drag.draft !== null || !!handles?.captured || !!selection?.mesh?.gizmo?.active}
+      navigationBlocked={
+        drag.draft !== null ||
+        !!handles?.captured ||
+        !!selection?.mesh?.gizmo?.active ||
+        !!selection?.mesh?.extrusion
+      }
     >
       {site && palette && (
         <>

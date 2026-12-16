@@ -39,7 +39,14 @@ export interface MeshMoveDrag {
   cancel: () => void
 }
 
+export interface MeshExtrusion {
+  anchor: Point
+  update: (distance: number | null) => void
+  finish: (distance: number | null) => void
+}
+
 export interface MeshSelection {
+  extrusion?: MeshExtrusion
   gizmo?: {
     anchor: Point
     /* 宿主指定仅允许平移时，轴杆和对应平面共同使用这组方向 */

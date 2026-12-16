@@ -3,6 +3,7 @@
 
 export { type CreateBlockNodeInput, createBlockNode } from './create.js'
 export { blockDefinition } from './definition.js'
+export { extrudeBlockSelection } from './extrude-face.js'
 export { migrateBoxNodes } from './migrate-box-node.js'
 export { rotateBlockComponents } from './rotate-components.js'
 export { getBlockRotation } from './rotation.js'

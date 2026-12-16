@@ -14,6 +14,7 @@ import {
 import {
   type BlockNode,
   blockDefinition,
+  extrudeBlockSelection,
   getBlockRotation,
   resolveBlockSelection,
   rotateBlockComponents,
@@ -64,6 +65,11 @@ interface SelectionPolicy extends NodeActionPolicy {
     node: SceneNode,
     mesh: NonNullable<Tools['mesh']>,
   ) => ReturnType<typeof resolveBlockSelection>
+  extrude?: (
+    source: SceneNode,
+    mesh: NonNullable<Tools['mesh']>,
+    distance: number,
+  ) => ReturnType<typeof extrudeBlockSelection>
   translate?: (
     source: SceneNode,
     mesh: NonNullable<Tools['mesh']>,
@@ -147,6 +153,8 @@ const blockActions: EditorNodeActionPlugin = {
     /* node 由节点类型匹配且已通过正式文档校验 */
     /* mesh 只提供组件身份，方向由正式节点的实体规则决定 */
     resolveSelection: (node, mesh) => resolveBlockSelection(node as BlockNode, mesh),
+    /* distance 始终相对于 source 的起始面，不从上一帧的候选继续挤出 */
+    extrude: (source, mesh, distance) => extrudeBlockSelection(source as BlockNode, mesh, distance),
     /* source 固定为按下时的 Block，mesh 保留选择，delta 已按当前步长处理 */
     translate: (source, mesh, delta) => translateBlockComponents(source as BlockNode, mesh, delta),
     /* operations 在释放时按同一领域命令与最新楼层重新校验 */
@@ -186,7 +194,7 @@ const blockActions: EditorNodeActionPlugin = {
     },
   },
   /* toolSession 只在用户选择编辑网格后切换到组件操作 */
-  actions({ toolSession }) {
+  actions({ toolSession, node, operations }) {
     const { mesh } = toolSession
     if (!mesh)
       return [
@@ -230,16 +238,25 @@ const blockActions: EditorNodeActionPlugin = {
       {
         id: 'extrude',
         label: '挤出',
-        tooltip: 'Extrude',
+        operation: { shortcut: 'E' },
         separator: true,
         views: ['3d'],
-        pressed: mesh.tool === 'extrude',
-        disabledReason: mesh.mode === 'face' && mesh.selected ? undefined : '请先选中一个面',
+        disabledReason:
+          mesh.mode !== 'face' || !mesh.selected
+            ? '请先选中一个面'
+            : mesh.drag || mesh.tool === 'extrude'
+              ? '请先结束当前操作'
+              : undefined,
         icon: (
           /* 单面挤出工具 */
           <BoxIcon aria-hidden="true" />
         ),
-        run: toolSession.toggleMeshExtrusion,
+        /* 入口锁定当前节点和选面中心，交由工具会话管理预览与确认 */
+        run: () => {
+          const face = resolveBlockSelection(node as BlockNode, mesh)
+          if (face)
+            toolSession.toggleMeshExtrusion(node, face.anchor, operations.commitBlockExtrusion)
+        },
       },
       {
         id: 'finish-mesh',
@@ -299,15 +316,18 @@ export function useEditorNodeActions(
           ...(policy?.menu?.(input) ?? { label: '构件操作' }),
         }
       : undefined
-  /* 仅拖动中显示临时拓扑，松手由插件复核后切回正式节点 */
+  /* 变换拖动和单面挤出都基于源节点生成候选，确认时由宿主复核 */
+  const distance = mesh?.distance ?? 0
   const translation =
-    topology && mesh?.drag && mesh.source === node && mesh.delta
-      ? 'angle' in mesh.delta
-        ? policy?.rotateComponents?.(mesh.source, mesh, mesh.delta)
-        : 'factors' in mesh.delta
-          ? policy?.scale?.(mesh.source, mesh, mesh.delta.factors)
-          : policy?.translate?.(mesh.source, mesh, mesh.delta.local)
-      : undefined
+    topology && mesh?.source === node && mesh.extrusion && distance > 0
+      ? policy?.extrude?.(node, mesh, distance)
+      : topology && mesh?.drag && mesh.source === node && mesh.delta
+        ? 'angle' in mesh.delta
+          ? policy?.rotateComponents?.(mesh.source, mesh, mesh.delta)
+          : 'factors' in mesh.delta
+            ? policy?.scale?.(mesh.source, mesh, mesh.delta.factors)
+            : policy?.translate?.(mesh.source, mesh, mesh.delta.local)
+        : undefined
   const preview = translation && context.operations.previewMeshTranslation(node, translation)
   const candidate = preview?.candidate
   const commitTranslation = policy?.commitTranslation?.(context.operations)

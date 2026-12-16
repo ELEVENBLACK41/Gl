@@ -16,6 +16,7 @@ import {
   buildingDefinition,
   createBlockNode,
   createDefaultScene,
+  extrudeBlockSelection,
   getBlockRotation,
   levelDefinition,
   migrateBoxNodes,
@@ -779,4 +780,33 @@ test('Block 整体变换只发布一次，穿透、无变化、换层与过期�
   expect(operations.commitBlockRotation(original, 0)).toBeTruthy()
   expect(operations.commitNodeMove(original, [4, 0, 0])).toBeTruthy()
   expect(published).toHaveBeenCalledTimes(1)
+})
+
+/* 启动后新增障碍或切换楼层时，挤出确认必须使用最新文档复核 */
+test('单面挤出预览隔离，拒绝过期选择和冲突，只发布一次并保留端面', () => {
+  const { store, operations, level, selection, upper } = session()
+  const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+  expect(store.addNode(block).success).toBe(true)
+  const source = store.getState().nodes[block.id] as BlockNode
+  const face = { nodeId: source.id, mode: 'face' as const, selected: 'side-1' }
+  const preview = extrudeBlockSelection(source, face, 1)
+  expect(operations.previewMeshTranslation(source, preview).reason).toBeNull()
+  expect(store.getState().nodes[source.id]).toBe(source)
+  const other = createBlockNode({ parentId: level, position: [2, 0, 0], size: [1, 1, 1] })
+  expect(store.addNode(other).success).toBe(true)
+  const publish = vi.fn()
+  store.subscribe(publish)
+  expect(operations.commitBlockExtrusion(baseReference, source, face, 1)).toContain('重叠')
+  expect(operations.commitBlockExtrusion(baseReference, source, face, -1)).toContain('正距离')
+  expect(operations.commitBlockExtrusion(baseReference, source, { ...face, nodeId: other.id }, 0.5)).toContain('当前构件')
+  selection.level = upper
+  expect(operations.commitBlockExtrusion(baseReference, source, face, 0.5)).toContain('楼层')
+  selection.level = level
+  expect(publish).not.toHaveBeenCalled()
+  expect(operations.commitBlockExtrusion(baseReference, source, face, 0.5)).toBeNull()
+  expect(operations.commitBlockExtrusion(baseReference, source, face, 0.5)).toContain('已变化')
+  expect(publish).toHaveBeenCalledTimes(1)
+  const saved = store.getState().nodes[source.id] as BlockNode
+  expect(saved.topology.faces).toHaveLength(10)
+  expect(resolveBlockSelection(saved, face)?.anchor).toEqual([1.5, 1, 0])
 })

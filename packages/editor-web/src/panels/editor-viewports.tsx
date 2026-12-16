@@ -53,9 +53,11 @@ function FloorPicker({ groups, activeLevelId, onSelect }: FloorSelection) {
 
   /* event 为列表内的 Esc 时收起选择器，阻止它同时操作画布工具 */
   function handlePickerKeyDown(event: KeyboardEvent) {
-    if (!open || event.key !== 'Escape') return
+    if (!open) return
+    /* 焦点在展开的楼层列表内时，字符键留给列表，不触发画布命令 */
+    if (event.key.length === 1 || event.key === 'Escape') event.stopPropagation()
+    if (event.key !== 'Escape') return
     event.preventDefault()
-    event.stopPropagation()
     closePicker()
   }
 
