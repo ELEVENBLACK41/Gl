@@ -96,8 +96,13 @@ function MeshEdges({
   )
 
   return (
-    /** 宽线按当前视口分辨率绘制，仍由组件根统一拾取 */
-    <primitive object={line} material-color={color} raycast={ignorePick} />
+    /** 本体先写入深度，再绘制可见的分段边和高亮边，避免共面边线被后绘制的实体覆盖 */
+    <primitive
+      object={line}
+      renderOrder={highlight ? 2 : 1}
+      material-color={color}
+      raycast={ignorePick}
+    />
   )
 }
 
@@ -182,8 +187,8 @@ export function MeshComponents(props: MeshProps) {
       )
     if (mode === 'vertex')
       return (
-        /* 用固定像素点标记角点 */
-        <points position={vertices[index]} raycast={ignorePick}>
+        /** 固定像素的角点高亮最后绘制，避免被相连的边和基础点覆盖 */
+        <points position={vertices[index]} raycast={ignorePick} renderOrder={3}>
           {/* 选中或悬停顶点共用局部零点 */}
           <MarkerGeometry positions={markerOrigin} />
           <pointsMaterial
@@ -228,8 +233,8 @@ export function MeshComponents(props: MeshProps) {
       {/* 仅绘制真实边，深度测试保留前景遮挡 */}
       <MeshEdges points={segments} color={colors.base} />
       {mode === 'vertex' && (
-        /* 角点标记按像素显示 */
-        <points raycast={ignorePick}>
+        /** 角点标记按像素显示，绘制在基础边线上方 */
+        <points raycast={ignorePick} renderOrder={2}>
           {/* 全部拓扑顶点 */}
           <MarkerGeometry positions={points} />
           <pointsMaterial

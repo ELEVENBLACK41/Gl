@@ -1448,6 +1448,71 @@ test('单面挤出跟随鼠标，Esc 恢复，冲突拒绝，确认后保留原�
   await expect(path).toHaveAttribute('d', preview)
 })
 
+/** page 从顶面挤出，验证实际画面中的共面分段线，背面边线仍由实体遮挡 */
+test('Block 顶面挤出后保留正面分段线，背面线不透出', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  await page.getByRole('button', { name: '放置 Box' }).click()
+  await plan.click({ position: { x: 248, y: 450 } })
+  await plan.locator('[data-plan-node-id^="box_"]').click()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const bounds = (await canvas.boundingBox())!
+  const cx = bounds.x + bounds.width / 2
+  const cy = bounds.y + bounds.height / 2
+  await page.mouse.click(cx, cy - 21)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await page.keyboard.press('e')
+  await expect(menu.getByRole('status')).toContainText('单面挤出')
+  /** 向右避开浮动菜单，沿顶面法线抬高，确认后移开鼠标 */
+  await page.mouse.move(cx + 98, cy - 52)
+  await page.mouse.click(cx + 98, cy - 52)
+  await page.mouse.move(cx + 120, cy + 80)
+  await expect(menu.getByRole('status')).toContainText('已选中 1 个面')
+
+  /** 截取正面内部，排除轮廓与手柄，比较线条和上下相邻面之间的颜色差 */
+  const shot = await canvas.screenshot({ scale: 'css' })
+  const coverage = await page.evaluate(
+    /** data 为真实画布截图，统计分段线横跨的像素列数 */
+    async (data) => {
+      const bitmap = await createImageBitmap(await (await fetch(data)).blob())
+      const context = new OffscreenCanvas(20, 50).getContext('2d')!
+      context.drawImage(bitmap, 10 - Math.floor(bitmap.width / 2), 45 - bitmap.height / 2)
+      bitmap.close()
+      const pixels = context.getImageData(0, 0, 20, 50).data
+      /** row 是默认相机下原顶边投影，容许上下两像素的取整误差 */
+      function lineWidth(row: number) {
+        let width = 0
+        for (let x = 0; x < 20; x++) {
+          for (let y = row - 2; y <= row + 2; y++) {
+            const i = (y * 20 + x) * 4
+            const above = i - 3 * 20 * 4
+            const below = i + 3 * 20 * 4
+            /** offset 是相邻面像素的起始位置，取 RGB 最大差值以兼容不同主题 */
+            const contrast = (offset: number) =>
+              Math.max(
+                Math.abs(pixels[i]! - pixels[offset]!),
+                Math.abs(pixels[i + 1]! - pixels[offset + 1]!),
+                Math.abs(pixels[i + 2]! - pixels[offset + 2]!),
+              )
+            if (contrast(above) < 30 || contrast(below) < 30) continue
+            width++
+            break
+          }
+        }
+        return width
+      }
+      return { front: lineWidth(45 - 6), back: lineWidth(45 - 36) }
+    },
+    'data:image/png;base64,' + shot.toString('base64'),
+  )
+  expect(coverage.front).toBeGreaterThanOrEqual(18)
+  expect(coverage.back).toBe(0)
+})
+
 /* page 在三维连续选面外挤，再从平面图验证正式凹口的占用 */
 test('新增侧壁可继续挤出 L 形，凹口穿入拒绝、贴边允许', async ({ page }) => {
   await page.goto('/editor')
