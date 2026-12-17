@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 /** 管理同一编辑会话中工作面工具的切换、取消和双视口输入归属
  *  统一激活，取消，输入分发以及反馈
  *  工具管理中心
@@ -70,7 +70,15 @@ type MeshMoveCommit<T = MeshMoveDelta['local']> = (
   delta: T,
 ) => string | null
 
+/** 宿主提供历史可用状态与跳转入口，工具会话负责结束当前操作 */
+export interface HistoryCommands {
+  canUndo: boolean
+  canRedo: boolean
+  run: (action: 'undo' | 'redo') => void
+}
+
 interface ToolViewports<DrawTool> {
+  history?: HistoryCommands
   site: {
     boundary: readonly PlanPoint[] | undefined
     isBoundaryValid: (points: readonly PlanPoint[]) => boolean
@@ -95,6 +103,7 @@ interface ToolViewports<DrawTool> {
  */
 export function useToolSession<DrawTool extends DrawingTool>(
   {
+    history,
     site,
     reference,
     planRenderers,
@@ -465,6 +474,49 @@ export function useToolSession<DrawTool extends DrawingTool>(
     selection.clearHoveredNodeId()
   }
 
+  /** action 由按钮或快捷键传入，先释放旧手势，网格模式保留仍有效的组件选择 */
+  function runHistory(action: 'undo' | 'redo') {
+    if (!history || !(action === 'undo' ? history.canUndo : history.canRedo)) return
+    const current = meshStore.getState()
+    if (current) selectComponent(current.selected)
+    else cancel()
+    history.run(action)
+  }
+
+  const historyShortcut = useEffectEvent(
+    /** event 来自当前窗口，文本编辑、输入法和已消费的按键由原控件处理 */
+    (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.ctrlKey === event.metaKey
+      )
+        return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"]'))
+      )
+        return
+      const key = event.key.toLowerCase()
+      if (key !== 'z' && !(key === 'y' && event.ctrlKey && !event.shiftKey)) return
+      event.preventDefault()
+      if (!event.repeat) runHistory(key === 'y' || event.shiftKey ? 'redo' : 'undo')
+    },
+  )
+  const hasHistory = !!history
+  useLayoutEffect(
+    /** 分屏共用一个键盘入口，按键继续冒泡以结束吸附工具对修饰键轻按的判断 */
+    () => {
+      if (!hasHistory) return
+      window.addEventListener('keydown', historyShortcut)
+      /** 会话卸载时释放监听 */
+      return () => window.removeEventListener('keydown', historyShortcut)
+    },
+    [hasHistory],
+  )
+
   const resetLevelInteraction = useEffectEvent(
     /* 切层时额外清除仅属于原楼层的构件选择 */
     () => {
@@ -513,6 +565,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
 
   return {
     active,
+    history: history && { ...history, run: runHistory },
     drag,
     dragging,
     selectionEnabled,

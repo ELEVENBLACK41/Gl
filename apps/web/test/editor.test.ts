@@ -7,6 +7,7 @@ import {
   checkFloorPlacement,
   createSceneStore,
   getFloorContext,
+  type SceneSnapshot,
   validateSceneDocument,
 } from '@gl/core'
 import { createDrawToolCursor, getFloorMoveTarget, resolveFloorMove } from '@gl/editor-web'
@@ -50,6 +51,30 @@ function session() {
     /* 模拟面板的实时选择 */ () => selection.level,
   )
   return { registry, store, level, selection, operations, upper: levels[1]!.id }
+}
+
+/** 按确认顺序传入 steps，检查 store 每次跳转只发布一次，并恢复对应的完整冻结快照 */
+function expectHistoryRoundTrip(
+  store: ReturnType<typeof createSceneStore>,
+  steps: readonly SceneSnapshot[],
+) {
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  const revision = store.getHistoryState().revision
+  expect(store.getState()).toBe(steps.at(-1))
+  for (let i = steps.length - 2; i >= 0; i--) {
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(steps[i])
+    expect(publish).toHaveBeenCalledTimes(steps.length - 1 - i)
+  }
+  for (let i = 1; i < steps.length; i++) {
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(steps[i])
+    expect(publish).toHaveBeenCalledTimes(steps.length - 1 + i)
+  }
+  stop()
+  const jumps = 2 * (steps.length - 1)
+  expect(store.getHistoryState().revision).toBe(revision + jumps)
 }
 
 /* 核对领域定义与显示入口，基础容器无需提供网格 */
@@ -136,8 +161,17 @@ test('Box 平面四角使用楼层坐标，忽略高度并保留旋转方向', (
 test('矩形交叉墙提交一次，四个半段独立拾取且重开后保留 ID', () => {
   const { store, registry, operations, level } = session()
   const draw = operations.commitTwoPointDrawing
+  const empty = store.getState()
   expect(draw(rectangleTool, level, [-3, -2], [3, 2])).toBeNull()
+  const room = store.getState()
+  expect(getFloorContext(room, registry).footprints.size).toBe(4)
   expect(draw(wallTool, level, [-3, -2], [3, 2])).toBeNull()
+  const diagonal = store.getState()
+  const plans = getFloorContext(diagonal, registry).footprints
+  expect(plans.size).toBe(5)
+  const ac = [...plans.keys()].find(/** id 为矩形之后新增的墙段 */ (id) => !room.nodes[id])!
+  expect(store.updateNode(ac, { custom: { label: 'AC' } })).toBe(true)
+  const tagged = store.getState()
   const publish = vi.fn()
   store.subscribe(publish)
   expect(draw(wallTool, level, [-3, 2], [3, -2])).toBeNull()
@@ -158,6 +192,84 @@ test('矩形交叉墙提交一次，四个半段独立拾取且重开后保留 I
   const reopened = createSceneStore(JSON.parse(JSON.stringify(snapshot)), registry)
   const { footprints } = getFloorContext(reopened.getState(), registry)
   for (const wall of diagonals) expect(footprints.has(wall.id)).toBe(true)
+  /** 扩展字段单独记一步，交叉分段只需一次撤销就能找回整条 AC */
+  expectHistoryRoundTrip(store, [empty, room, diagonal, tagged, snapshot])
+  expect(store.undo()).toBe(true)
+  expect(store.getState().nodes[ac]).toMatchObject({
+    id: ac,
+    start: [-3, -2],
+    end: [3, 2],
+    custom: { label: 'AC' },
+  })
+  expect(operations.commitTwoPointDrawing(wallTool, level, [-3, -2], [3, 2])).toBeTruthy()
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(snapshot)
+  expect(getFloorContext(store.getState(), registry).footprints).toEqual(footprints)
+})
+
+/** 整边共墙、局部借墙与多边形闭合都以一次确认划分历史 */
+test('相邻矩形复用或分割原墙，撤销恢复原接角与可用空间', () => {
+  const { store, registry, operations, level } = session()
+  const draw = operations.commitTwoPointDrawing
+  expect(draw(rectangleTool, level, [0, 0], [4, 4])).toBeNull()
+  const room = store.getState()
+  const original = getFloorContext(room, registry)
+  expect(draw(rectangleTool, level, [7, 4], [4, 0])).toBeNull()
+  expect(getFloorContext(store.getState(), registry).footprints.size).toBe(7)
+  expectHistoryRoundTrip(store, [room, store.getState()])
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(room)
+  expect(draw(rectangleTool, level, [4, 1], [7, 3])).toBeNull()
+  const shared = store.getState()
+  expect(store.redo()).toBe(false)
+  expect(getFloorContext(shared, registry).footprints.size).toBe(9)
+  const probe = createBlockNode({ parentId: level, position: [7, 0, 2] })
+  expect(operations.validatePlacement(probe).status).toBe('conflict')
+  const triangle = [
+    [-4, 0],
+    [-2, 0],
+    [-4, 2],
+  ] as const
+  expect(operations.commitPolygon(level, triangle, triangle[0])).toBeNull()
+  const closed = store.getState()
+  expect(getFloorContext(closed, registry).footprints.size).toBe(12)
+  expectHistoryRoundTrip(store, [room, shared, closed])
+  expect(store.undo()).toBe(true)
+  expect(store.undo()).toBe(true)
+  expect(getFloorContext(store.getState(), registry)).toBe(original)
+  expect(operations.validatePlacement(probe).status).toBe('clear')
+  expect(store.redo()).toBe(true)
+  expect(operations.validatePlacement(probe).status).toBe('conflict')
+})
+
+/** 移开 Block 后在原位绘墙，撤销和重做必须同步切换当前碰撞对象 */
+test('移动 Block 与绘墙交替提交，撤销后按当前占用拒绝冲突并保留重做', () => {
+  const { store, registry, level, operations } = session()
+  const block = createBlockNode({ parentId: level })
+  expect(operations.commitNewNode(block)).toBeNull()
+  const placed = store.getState()
+  const target = getFloorMoveTarget(placed.nodes[block.id], registry)!
+  expect(operations.commitNodeMove(target, [4, 0, 0])).toBeNull()
+  const moved = store.getState()
+  /** 在构件初始位置横穿一面直墙 */
+  function draw() {
+    return operations.commitTwoPointDrawing(wallTool, level, [-2, 0], [2, 0])
+  }
+  expect(draw()).toBeNull()
+  const built = store.getState()
+  const back = getFloorMoveTarget(built.nodes[block.id], registry)!
+  expect(operations.commitNodeMove(back, [0, 0, 0])).toContain('重叠')
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(moved)
+  expect(operations.validatePlacement(createBlockNode({ parentId: level })).status).toBe('clear')
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(placed)
+  expect(draw()).toBeTruthy()
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(moved)
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(built)
+  expect(operations.commitNodeMove(back, [0, 0, 0])).toContain('重叠')
 })
 
 /* 真实候选在活动楼层原位显示，复用正式数据而不修改快照 */
@@ -259,6 +371,66 @@ test('侧面预览与正式接角墙共用碰撞容差', () => {
 
 /* 默认场景首层的按下参考面 */
 const baseReference = { origin: [0, 0, 0], rotation: 0 } as const
+
+/** 整件旋转和后续局部变换必须分别撤销，预览和失败不截断重做分支 */
+test('旋转 Block 后分别平移、旋转和缩放面，恢复各步朝向、拓扑与占用', () => {
+  for (const action of ['平移', '旋转', '缩放']) {
+    const { operations, store, registry, level } = session()
+    const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+    const empty = store.getState()
+    expect(operations.commitNewNode(block)).toBeNull()
+    const placed = store.getState()
+    const target = getFloorMoveTarget(placed.nodes[block.id], registry)!
+    expect(operations.commitBlockRotation(target, Math.PI / 6)).toBeNull()
+    const rotated = store.getState()
+    const source = rotated.nodes[block.id] as BlockNode
+    expect(source.rotation).toBeCloseTo(Math.PI / 6)
+    const face = { nodeId: block.id, mode: 'face' as const, selected: 'side-2' }
+    const angle = { axis: 'y' as const, angle: Math.PI / 12 }
+    const top = { ...face, selected: 'top' }
+    if (action === '平移') {
+      expect(operations.commitBlockTranslation(baseReference, source, face, [0, 0, 1])).toBeNull()
+    } else if (action === '旋转') {
+      expect(operations.commitComponentRotation(baseReference, source, face, angle)).toBeNull()
+    } else {
+      expect(operations.commitBlockScale(baseReference, source, top, [0.5, 1, 1])).toBeNull()
+    }
+    const edited = store.getState()
+    const changed = edited.nodes[block.id] as BlockNode
+    expect(changed.rotation).toBe(source.rotation)
+    expect(changed.topology.vertices).not.toEqual(source.topology.vertices)
+    expect(changed.topology.faces).toEqual(source.topology.faces)
+    expectHistoryRoundTrip(store, [empty, placed, rotated, edited])
+    expect(store.undo()).toBe(true)
+    const status = store.getHistoryState()
+    const preview = translateBlockComponents(source, face, [0, 0, 0.5])
+    expect(operations.previewMeshTranslation(source, preview).candidate).toBeDefined()
+    expect(operations.commitBlockScale(baseReference, source, top, [1, 1, 1])).toBeNull()
+    expect(operations.commitBlockScale(baseReference, source, top, [0, 1, 1])).toBeTruthy()
+    expect(store.getHistoryState()).toBe(status)
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(edited)
+    expect(blockDefinition.getFloorPlacementVolume(changed)).not.toEqual(
+      blockDefinition.getFloorPlacementVolume(source),
+    )
+  }
+})
+
+/** 场地拖动确认与构件操作共享顺序，旧手势不能覆盖已提交的轮廓 */
+test('场地修改与 Block 放置可按相反顺序逐步撤销', () => {
+  const { store, registry, level, operations } = session()
+  const initial = store.getState()
+  const site = siteDefinition.schema.parse(initial.nodes[initial.rootNodeIds[0]!])
+  const editor = createEditorOperations(store, registry, /** 当前楼层 */ () => level, site.id)
+  const boundary = site.boundary!
+  const moved = boundary.map(/** 平移每个角点 */ ([x, z]) => [x + 1, z] as const)
+  expect(editor.commitSiteBoundary(moved, boundary)).toBe(true)
+  const shifted = store.getState()
+  expect(shifted.nodes[site.id]?.boundary).toEqual(moved)
+  expect(editor.commitSiteBoundary(boundary, boundary)).toBe(false)
+  expect(operations.commitNewNode(createBlockNode({ parentId: level }))).toBeNull()
+  expectHistoryRoundTrip(store, [initial, shifted, store.getState()])
+})
 
 /* 在 level 构造高 2 m 的棱台，bottom、top 为端面半宽，rotation 为楼层内朝向 */
 function frustum(level: string, bottom: number, top: number, rotation = 0) {
@@ -593,6 +765,7 @@ test('顶面内部点和竖边平移逐次发布，越过相邻边时保留上�
     faces.push({ id: `panel-${i}`, vertexIds: [id, ring[(i + 1) % ring.length]!, 'center'] })
   }
   expect(store.addNode(node).success).toBe(true)
+  const original = store.getState()
   const publish = vi.fn()
   store.subscribe(publish)
   const point = { nodeId: node.id, mode: 'vertex' as const, selected: 'center' }
@@ -605,7 +778,8 @@ test('顶面内部点和竖边平移逐次发布，越过相邻边时保留上�
       [0.25, 0, 0.25],
     ),
   ).toBeNull()
-  const afterPoint = store.getState().nodes[node.id] as BlockNode
+  const pointEdit = store.getState()
+  const afterPoint = pointEdit.nodes[node.id] as BlockNode
   expect(resolveBlockSelection(afterPoint, point)?.anchor).toEqual([0.25, 2, 0.25])
   expect(
     operations.commitBlockTranslation(baseReference, afterPoint, edge, [0.25, 0, 0.25]),
@@ -617,6 +791,7 @@ test('顶面内部点和竖边平移逐次发布，越过相邻边时保留上�
   ).toContain('重合')
   expect(store.getState().nodes[node.id]).toBe(afterEdge)
   expect(publish).toHaveBeenCalledTimes(2)
+  expectHistoryRoundTrip(store, [original, pointEdit, store.getState()])
 })
 
 /* 相同节点引用在楼层或楼栋改变世界变换后也不能复用旧射线 */
@@ -794,11 +969,14 @@ test('单面挤出预览隔离，拒绝过期选择和冲突，只发布一次�
   expect(store.getState().nodes[source.id]).toBe(source)
   const other = createBlockNode({ parentId: level, position: [2, 0, 0], size: [1, 1, 1] })
   expect(store.addNode(other).success).toBe(true)
+  const blocked = store.getState()
   const publish = vi.fn()
   store.subscribe(publish)
   expect(operations.commitBlockExtrusion(baseReference, source, face, 1)).toContain('重叠')
   expect(operations.commitBlockExtrusion(baseReference, source, face, -1)).toContain('正距离')
-  expect(operations.commitBlockExtrusion(baseReference, source, { ...face, nodeId: other.id }, 0.5)).toContain('当前构件')
+  expect(
+    operations.commitBlockExtrusion(baseReference, source, { ...face, nodeId: other.id }, 0.5),
+  ).toContain('当前构件')
   selection.level = upper
   expect(operations.commitBlockExtrusion(baseReference, source, face, 0.5)).toContain('楼层')
   selection.level = level
@@ -809,6 +987,7 @@ test('单面挤出预览隔离，拒绝过期选择和冲突，只发布一次�
   const saved = store.getState().nodes[source.id] as BlockNode
   expect(saved.topology.faces).toHaveLength(10)
   expect(resolveBlockSelection(saved, face)?.anchor).toEqual([1.5, 1, 0])
+  expectHistoryRoundTrip(store, [blocked, store.getState()])
 })
 
 /* 同一悬挑以底板贴合提交，重开后继续移动 */
@@ -941,6 +1120,7 @@ test('S2-11 整件变换、L 形凹口、JSON 重开和逐次发布', () => {
     const { store, registry, level, operations } = session()
     const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
     expect(operations.commitNewNode(block)).toBeNull()
+    const placed = store.getState()
     const publish = vi.fn()
     store.subscribe(publish)
     /* 每次确认都从正式快照重新定位源对象 */
@@ -963,10 +1143,12 @@ test('S2-11 整件变换、L 形凹口、JSON 重开和逐次发布', () => {
     ).toBeNull()
     expect(publish).toHaveBeenCalledTimes(count)
     expect(area()).toBeCloseTo(4, 10)
+    const original = store.getState()
     const first = { nodeId: block.id, mode: 'face' as const, selected: 'side-1' }
     expect(operations.commitBlockExtrusion(baseReference, current(), first, 1)).toBeNull()
     expect(publish).toHaveBeenCalledTimes(count + 1)
     expect(area()).toBeCloseTo(6, 10)
+    const extended = store.getState()
     const before = current()
     const side = before.topology.faces.find(
       /* 以局部坐标定位第一次外挤产生的正 Z 侧壁 */ (f) => {
@@ -988,11 +1170,30 @@ test('S2-11 整件变换、L 形凹口、JSON 重开和逐次发布', () => {
     expect(operations.commitBlockExtrusion(baseReference, before, second, 1)).toContain('已变化')
     expect(publish).toHaveBeenCalledTimes(count + 2)
     const topology = current().topology
+    const corner = store.getState()
     expect(
       operations.commitNodeMove(getFloorMoveTarget(current(), registry)!, [1, 0, -1]),
     ).toBeNull()
     expect(current().topology).toEqual(topology)
     expect(publish).toHaveBeenCalledTimes(count + 3)
+    const moved = store.getState()
+    const steps = rotation ? [placed, original] : [original]
+    expectHistoryRoundTrip(store, [...steps, extended, corner, moved])
+    expect(store.undo()).toBe(true)
+    expect(area()).toBeCloseTo(7, 10)
+    expect(store.undo()).toBe(true)
+    expect(area()).toBeCloseTo(6, 10)
+    expect(resolveBlockSelection(current(), second)?.anchor).toEqual([1.5, 1, 1])
+    expect(store.undo()).toBe(true)
+    expect(area()).toBeCloseTo(4, 10)
+    expect(resolveBlockSelection(current(), second)).toBeFalsy()
+    expect(store.redo()).toBe(true)
+    expect(area()).toBeCloseTo(6, 10)
+    expect(store.redo()).toBe(true)
+    expect(area()).toBeCloseTo(7, 10)
+    expect(resolveBlockSelection(current(), second)?.anchor).toEqual([1.5, 1, 2])
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(moved)
     const reopened = createSceneStore(
       migrateBoxNodes(JSON.parse(JSON.stringify(store.getState()))),
       registry,
@@ -1014,6 +1215,7 @@ test('S2-11 整件变换、L 形凹口、JSON 重开和逐次发布', () => {
         position: [1 + x * c + 1.5 * s, 0, -1 - x * s + 1.5 * c],
       })
       expect(checkFloorPlacement(probe, reopened.getState(), registry).status).toBe(expected)
+      expect(operations.validatePlacement(probe).status).toBe(expected)
     }
     const next = createEditorOperations(reopened, registry, /* 沿用保存的工作楼层 */ () => level)
     const changes = vi.fn()

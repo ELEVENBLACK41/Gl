@@ -1,7 +1,159 @@
-/** 验证双视口共用草稿、正式墙拾取、遮挡和 Box 贴墙摆放 */
+/** 验证双视口共用草稿与历史、正式墙拾取、遮挡和 Box 贴墙摆放 */
 /* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import { expect, test } from '@playwright/test'
+
+/** page 保持 Build 面板展开，检查窄屏历史按钮与左侧两组控件不相交 */
+test('H2 窄屏历史按钮不会遮挡楼层和视图切换', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto('/editor')
+  const history = page.getByRole('group', { name: '编辑历史' })
+  const floor = page.getByRole('button', { name: /^楼层/ })
+  const modes = page.getByRole('group', { name: '视图类型' })
+  await expect(floor).toBeEnabled()
+  await page.getByRole('button', { name: '放置 Box' }).click()
+  const snap = page.getByRole('group', { name: '摆放吸附' })
+  await expect(snap).toBeVisible()
+  for (const width of [375, 320]) {
+    await page.setViewportSize({ width, height: 812 })
+    const bar = (await history.boundingBox())!
+    for (const control of [floor, modes, snap]) {
+      const rect = (await control.boundingBox())!
+      expect(
+        bar.x >= rect.x + rect.width ||
+          bar.y >= rect.y + rect.height ||
+          bar.y + bar.height <= rect.y,
+      ).toBe(true)
+    }
+  }
+})
+
+/** page 在双视口内验证历史按钮、组合键、输入框和未释放的绘墙手势 */
+test('H2 分屏共用一次历史命令，文本撤销和旧指针不改场景', async ({ page }) => {
+  await page.goto('/editor')
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  const redo = page.getByRole('button', { name: '重做', exact: true })
+  await expect(undo).toBeDisabled()
+  await expect(redo).toBeDisabled()
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const walls = plan.locator('[data-plan-node-id^="wall_"]')
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await plan.click({ position: { x: 140, y: 360 } })
+  await plan.click({ position: { x: 260, y: 360 } })
+  await expect(walls).toHaveCount(1)
+  const id = (await walls.getAttribute('data-plan-node-id'))!
+  await expect(undo).toBeEnabled()
+  await plan.click({ position: { x: 140, y: 440 } })
+  await plan.hover({ position: { x: 260, y: 440 } })
+  await page.mouse.down()
+  await page.keyboard.press('Control+z')
+  await page.mouse.up()
+  await expect(tool).toHaveAttribute('aria-pressed', 'false')
+  await expect(walls).toHaveCount(0)
+  await expect(undo).toBeDisabled()
+  await redo.click()
+  await expect(walls).toHaveAttribute('data-plan-node-id', id)
+  await undo.click()
+  await page.keyboard.press('Control+Shift+z')
+  await expect(walls).toHaveCount(1)
+
+  /** 用浏览器原生输入框核对焦点归属，编辑器本身暂时没有文字属性栏 */
+  await page.evaluate(() => {
+    const input = document.createElement('input')
+    document.body.append(input)
+    input.focus()
+  })
+  await page.keyboard.type('wall')
+  await page.keyboard.press('Control+z')
+  const input = page.locator('input:focus')
+  await expect(input).toHaveValue('')
+  await expect(walls).toHaveCount(1)
+  await input.blur()
+  await page.keyboard.press('Meta+z')
+  await expect(walls).toHaveCount(0)
+  await page.keyboard.press('Meta+Shift+z')
+  await expect(walls).toHaveCount(1)
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+y')
+  await expect(walls).toHaveAttribute('data-plan-node-id', id)
+  await expect(redo).toBeDisabled()
+  /** 楼层面板展开时保留文档组合键，Esc 只收起面板 */
+  const floor = page.getByRole('button', { name: /^楼层/ })
+  await floor.click()
+  await expect(floor).toHaveAttribute('aria-expanded', 'true')
+  await page.keyboard.press('Control+z')
+  await expect(walls).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(floor).toHaveAttribute('aria-expanded', 'false')
+  await tool.click()
+  await plan.click({ position: { x: 140, y: 500 } })
+  await plan.click({ position: { x: 260, y: 500 } })
+  await expect(walls).toHaveCount(1)
+  await expect(redo).toBeDisabled()
+  await expect(walls).not.toHaveAttribute('data-plan-node-id', id)
+  /** 摆放草稿必须在恢复正式文档前结束，松手不能新建构件 */
+  const place = page.getByRole('button', { name: '放置 Box' })
+  await place.click()
+  await plan.hover({ position: { x: 220, y: 380 } })
+  const preview = plan.locator('[data-plan-placement-preview]')
+  await expect(preview).toHaveAttribute('data-plan-placement-preview', 'valid')
+  await page.mouse.down()
+  await page.keyboard.press('Control+z')
+  await expect(preview).toHaveCount(0)
+  await page.mouse.up()
+  await expect(plan.locator('[data-plan-node-id]')).toHaveCount(0)
+  await expect(redo).toBeEnabled()
+})
+
+/** page 按住 Gizmo 撤销新建，检查旧松手和重做都不恢复失效的菜单或预览 */
+test('H2 拖动中撤销 Block 后释放指针，重做只恢复正式构件', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await plan.click({ position: { x: 248, y: 450 } })
+  const box = plan.locator('[data-plan-node-id^="box_"]')
+  const path = box.locator('path')
+  const original = (await path.getAttribute('d'))!
+  await box.click()
+  const edit = page.getByRole('button', { name: '编辑网格' })
+  await edit.click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const bounds = (await canvas.boundingBox())!
+  const cx = bounds.x + bounds.width / 2
+  const cy = bounds.y + bounds.height / 2
+  await page.mouse.click(cx, cy - 21)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
+  await page.mouse.move(cx + 7, cy - 21)
+  await page.mouse.down()
+  await expect(menu).toHaveAttribute('data-mesh-constraint', 'x')
+  await page.mouse.move(cx + 25, cy - 21)
+  await expect(path).not.toHaveAttribute('d', original)
+  await page.keyboard.press('Control+z')
+  await expect(box).toHaveCount(0)
+  await expect(menu).toHaveCount(0)
+  await page.keyboard.press('Control+y')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', original)
+  await expect(edit).toHaveCount(0)
+  /** 普通整件选择也不能在重做时因复用原 ID 而复活 */
+  await box.click()
+  await expect(edit).toBeVisible()
+  await page.keyboard.press('Control+z')
+  await expect(box).toHaveCount(0)
+  await page.keyboard.press('Control+y')
+  await expect(box).toHaveCount(1)
+  await expect(edit).toHaveCount(0)
+})
 
 /* page 在分屏内从二维视口落点，切层前确认只发布一次 */
 test('分屏绘墙可取消，重新确认只出现一面墙', async ({ page }) => {
@@ -1335,11 +1487,22 @@ test('新增侧壁可继续挤出 L 形，凹口穿入拒绝、贴边允许', as
 
   await canvas.click({ position: { x: 140, y: 445 } })
   await expect(menu).toHaveAttribute('data-mesh-selected', 'side-1')
-  await extrude(215, 445)
+  const firstOutline = await extrude(215, 445)
   await canvas.click({ position: { x: 175, y: 455 } })
   await expect(menu).toHaveAttribute('data-mesh-selected', /^extrude-\d+$/)
   const sideId = (await menu.getAttribute('data-mesh-selected'))!
   const outline = await extrude(175, 520)
+  /** 撤销第二步保留有效侧壁，撤销第一步则清除消失的选面 */
+  await page.keyboard.press('Control+z')
+  await expect(path).toHaveAttribute('d', firstOutline)
+  await expect(menu).toHaveAttribute('data-mesh-selected', sideId)
+  await page.keyboard.press('Control+z')
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  await page.keyboard.press('Control+y')
+  await expect(path).toHaveAttribute('d', firstOutline)
+  await page.keyboard.press('Control+y')
+  await expect(path).toHaveAttribute('d', outline)
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
   await menu.getByRole('button', { name: '完成网格编辑' }).click()
   await expect(path).toHaveAttribute('d', outline)
   expect(outline.match(/[ML]/g)).toHaveLength(6)

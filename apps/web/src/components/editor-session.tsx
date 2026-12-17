@@ -1,5 +1,5 @@
 /* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
-/** 组装楼层编辑会话、工具输入和双视口预览 */
+/** 组装楼层编辑会话、历史命令、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
  *                                EditorSession
@@ -72,6 +72,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
 
 /*
  * levels 提供工作范围和楼层坐标，operations 提供预览校验与正式提交入口
+ * history 提供当前文档的撤销重做命令和可用状态
  * 将 boundary 和拖动草稿同时交给二维、三维视口，onCommit 校对正式点列后提交确认坐标
  * referenceOrigin 和 referenceRotation 是三维网格的楼层参考
  * levelNodes 提供活动楼层的可编辑构件，levelLayers 提供三维显示范围和各层原点，footprints 提供共享占地
@@ -85,12 +86,14 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
  */
 function EditableSite({
   levels,
+  history,
   operations,
   registry,
   nodeActions,
   onSelectLevel,
 }: {
   levels: ReturnType<typeof getSceneLevels>
+  history: Pick<ReturnType<typeof createSceneStore>, 'undo' | 'redo' | 'getHistoryState'>
   operations: ReturnType<typeof createEditorOperations>
   registry: NodeRegistry
   nodeActions: ReturnType<typeof createEditorNodeActions>
@@ -153,6 +156,14 @@ function EditableSite({
   )
   const toolSession = useToolSession<DrawTool>(
     {
+      history: {
+        ...history.getHistoryState(),
+        /** action 切换文档快照时，两侧都要丢弃跳转前按下但尚未释放的指针 */
+        run(action) {
+          if (history[action]())
+            setLayoutRevision(/** revision 标识旧输入范围 */ (revision) => revision + 1)
+        },
+      },
       site: { boundary, isBoundaryValid: isSiteBoundaryValid, onCommit },
       reference,
       planRenderers,
@@ -263,11 +274,24 @@ function EditableSite({
       if (meshMode && !topology) {
         cancel()
         selection.setSelectedNodeId(null)
+      } else if (selectionEnabled && selectedNodeId && !selectedNode) {
+        /** 撤销新建后清除原选择，重做恢复相同 ID 时不自动选中 */
+        selection.setSelectedNodeId(null)
       }
     },
     [
-      capturedNode, moveTarget?.node, cancel, meshMode, mesh?.source, mesh?.drag, mesh?.extrusion,
-      selectedNode, topology, selection.setSelectedNodeId,
+      capturedNode,
+      moveTarget?.node,
+      cancel,
+      meshMode,
+      mesh?.source,
+      mesh?.drag,
+      mesh?.extrusion,
+      selectedNode,
+      selectedNodeId,
+      selectionEnabled,
+      topology,
+      selection.setSelectedNodeId,
     ],
   )
 
@@ -355,6 +379,7 @@ function EditableSite({
       />
       {/* 编辑器主视口，负责排布二维和三维内容 */}
       <EditorViewports
+        history={toolSession.history}
         isEditing={dragging}
         feedback={meshMenu ? null : feedback}
         snapping={mesh ? toolSession.meshSnapping : placement.snapping}
@@ -546,6 +571,7 @@ export function EditorSession({
       {/* 当前场地的双视口编辑会话 */}
       <EditableSite
         levels={levels}
+        history={sceneStore}
         operations={operations}
         registry={registry}
         nodeActions={nodeActions ?? builtins}

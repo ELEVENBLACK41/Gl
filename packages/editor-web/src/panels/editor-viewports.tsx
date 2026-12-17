@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 /** 双视口编辑器，支持 2D 平面和 3D 场景的组合布局 */
 
 'use client'
@@ -12,6 +12,7 @@ import {
 import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react'
 import { type NodeActionPolicy, resolveActionView } from '../selection/node-actions'
 import type { PlacementSnappingMode } from '../tools/placement/use-node-placement'
+import type { HistoryCommands } from '../tools/use-tool-session'
 import { NodeActionMenu, type NodeMenu } from './node-action-menu'
 
 const viewModes = ['3d', '2d'] as const
@@ -54,8 +55,9 @@ function FloorPicker({ groups, activeLevelId, onSelect }: FloorSelection) {
   /* event 为列表内的 Esc 时收起选择器，阻止它同时操作画布工具 */
   function handlePickerKeyDown(event: KeyboardEvent) {
     if (!open) return
-    /* 焦点在展开的楼层列表内时，字符键留给列表，不触发画布命令 */
-    if (event.key.length === 1 || event.key === 'Escape') event.stopPropagation()
+    /** 列表只接管普通字符和 Esc，历史组合键交给共享的工具会话 */
+    if ((event.key.length === 1 && !event.ctrlKey && !event.metaKey) || event.key === 'Escape')
+      event.stopPropagation()
     if (event.key !== 'Escape') return
     event.preventDefault()
     closePicker()
@@ -127,6 +129,7 @@ function FloorPicker({ groups, activeLevelId, onSelect }: FloorSelection) {
  * snapping 提供活动摆放工具的吸附状态和切换操作
  * selectionActions 根据插件策略在可见视口间分配唯一菜单
  * floorSelection 将单个共享楼层控件放在主视口左上
+ * history 供所有视口共用同一组历史按钮
  */
 export function EditorViewports({
   plan,
@@ -136,6 +139,7 @@ export function EditorViewports({
   snapping,
   selectionActions,
   floorSelection,
+  history,
   onLayoutChange,
 }: {
   plan: (menu: ReactNode) => ReactNode
@@ -155,6 +159,7 @@ export function EditorViewports({
     cycleGridStep: () => void
   } | null
   floorSelection?: FloorSelection
+  history?: HistoryCommands
   onLayoutChange?: (next: ViewMode | 'split') => void
 }) {
   const [singleView, setSingleView] = useState<ViewMode>('3d')
@@ -208,22 +213,55 @@ export function EditorViewports({
 
   return (
     <div
-      className={`relative grid min-h-0 min-w-0 grid-cols-1 gap-px bg-border ${
+      className={`@container/views relative grid min-h-0 min-w-0 grid-cols-1 gap-px bg-border ${
         split ? 'grid-rows-2 md:grid-cols-2 md:grid-rows-1' : 'grid-rows-1'
       }`}
     >
-      {/* 分屏与单视图共用的分屏切换按钮 */}
-      <Button
-        type="button"
-        variant={split ? 'secondary' : 'outline'}
-        size="sm"
-        aria-pressed={split}
-        disabled={isEditing}
-        className="absolute top-2 right-2 z-20"
-        onClick={toggleSplit}
-      >
-        Split
-      </Button>
+      <div className="absolute top-2 right-2 z-20 flex items-center gap-2 @max-[18rem]/views:flex-col-reverse @max-[18rem]/views:items-end">
+        {history && (
+          <div
+            role="group"
+            aria-label="编辑历史"
+            className="flex rounded-md border border-border bg-background shadow-sm @max-[14rem]/views:[&>button]:px-0.5"
+          >
+            {/* 撤销最近一次确认 */}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-keyshortcuts="Control+Z Meta+Z"
+              title="撤销 (Ctrl / ⌘ Z)"
+              disabled={!history.canUndo}
+              onClick={/** 与键盘共用手势取消和跳转入口 */ () => history.run('undo')}
+            >
+              撤销
+            </Button>
+            {/* 重做上次撤销的确认 */}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
+              title="重做 (Ctrl / ⌘ Shift Z 或 Ctrl Y)"
+              disabled={!history.canRedo}
+              onClick={/** 重新应用已撤销的文档快照 */ () => history.run('redo')}
+            >
+              重做
+            </Button>
+          </div>
+        )}
+        {/* 分屏与单视图共用的分屏切换按钮 */}
+        <Button
+          type="button"
+          variant={split ? 'secondary' : 'outline'}
+          size="sm"
+          aria-pressed={split}
+          disabled={isEditing}
+          onClick={toggleSplit}
+        >
+          Split
+        </Button>
+      </div>
       {/* 两个视口共用一个活动楼层选择器 */}
       {floorSelection && <FloorPicker {...floorSelection} />}
       {/* 状态提示位于日照面板上方，保证吸附模式和冲突原因可见 */}
@@ -282,7 +320,7 @@ export function EditorViewports({
             {mode === (split ? '3d' : singleView) && snapping && (
               <div
                 role="group"
-                aria-label={snapping.label ?? "摆放吸附"}
+                aria-label={snapping.label ?? '摆放吸附'}
                 className={`absolute left-2 z-10 flex items-center gap-1 ${
                   floorSelection && mode === primaryView ? 'top-[5.5rem]' : 'top-12'
                 }`}
