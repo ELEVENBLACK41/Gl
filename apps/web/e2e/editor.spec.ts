@@ -868,7 +868,10 @@ test('网格拾取只选可见组件，面内对角线不可选，平面不接�
   await expect(plan.locator('[data-mesh-edge]')).toHaveCount(0)
   await page.mouse.click(cx, cy - 6)
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2')
-  /* 沿边自身方向平移会扭曲邻面，保留垂直方向手柄 */
+  /* 沿边自身方向平移会扭曲邻面，但仍可抓取原轴 */
+  await checkHandle(7, -6, 'x', 'top-2')
+  await checkHandle(15, -6, 'scale-x', 'top-2')
+  await checkHandle(3, -3, 'xz', 'top-2')
   await checkHandle(0, -11, 'y', 'top-2')
   await box.click()
   await plan.click({ position: { x: 125, y: 300 } })
@@ -1147,10 +1150,10 @@ test('组件旋转拒绝顶面扭转，侧面吸附、反拖、取消与提交�
   }
   await page.mouse.click(cx, cy - 21)
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
-  /* 顶面绕 Y 扭转没有合法角度，旧弧线热区不能捕获手势 */
-  await page.mouse.move(cx + 6, cy - 16)
-  await page.mouse.down()
-  await expect(menu).not.toHaveAttribute('data-mesh-constraint')
+  /* 顶面扭转允许抓取，拖动时由领域说明不能提交的原因 */
+  await grab(-21)
+  await page.mouse.move(cx + 13, cy - 15)
+  await expect(status).toContainText('不共面', { timeout: 2500 })
   await page.mouse.up()
   await expect(path).toHaveAttribute('d', original)
   await page.keyboard.press('Escape')

@@ -32,27 +32,23 @@ const handles = [
 ] as const
 const material = { depthTest: false, depthWrite: false, transparent: true, toneMapped: false }
 
-/* axis 为当前颜色组，translationOnly 指定单点平移轴，constraints 分别限制边面变换，绘制和拾取共用结果 */
+/* axis 为当前颜色组。边面保留整套手柄，单点按 translationOnly 和 constraints 限制平移 */
 export function meshMoveConstraints(
   axis: 'x' | 'y' | 'z',
   translationOnly?: Gizmo['translationOnly'],
   constraints?: Gizmo['constraints'],
 ) {
   const plane = axis === 'x' ? 'yz' : axis === 'y' ? 'xz' : 'xy'
-  const axes = translationOnly ?? constraints?.move
+  const axes = translationOnly
   const available =
-    !axes || (axis === 'x' ? axes.y && axes.z : axis === 'y' ? axes.x && axes.z : axes.x && axes.y)
+    !axes ||
+    (constraints?.planes[plane] ??
+      (axis === 'x' ? axes.y && axes.z : axis === 'y' ? axes.x && axes.z : axes.x && axes.y))
   return {
-    move: axes?.[axis] === false ? undefined : axis,
-    plane: (constraints?.planes[plane] ?? available) ? plane : undefined,
-    rotate:
-      translationOnly || constraints?.rotate?.[axis] === false
-        ? undefined
-        : (`rotate-${axis}` as const),
-    scale:
-      translationOnly || constraints?.scale?.[axis] === false
-        ? undefined
-        : (`scale-${axis}` as const),
+    move: !axes || axes[axis] ? axis : undefined,
+    plane: available ? plane : undefined,
+    rotate: translationOnly ? undefined : (`rotate-${axis}` as const),
+    scale: translationOnly ? undefined : (`scale-${axis}` as const),
   } as const
 }
 

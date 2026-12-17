@@ -252,30 +252,28 @@ test('复合占用反馈不绘制内部接缝', () => {
   expect(edges).toHaveLength(72)
 })
 
-/* 平面约束由领域给出，不能因单轴不可用同时移除合法的斜向操作 */
-test('边面各操作只生成可用的手柄与命中标识', () => {
+/* 边面改变尺寸后，受限方向也必须保留可拾取的完整手柄 */
+test('边面约束不移除平移、旋转、缩放和平面热区', () => {
+  const locked = { x: false, y: false, z: false }
   const constraints = {
-    move: { x: false, y: false, z: true },
-    planes: { xy: true, xz: false, yz: false },
-    rotate: { x: true, y: false, z: false },
-    scale: { x: true, y: false, z: true },
+    move: { ...locked, x: true },
+    planes: { xy: false, xz: false, yz: false },
+    rotate: locked,
+    scale: locked,
   }
-  expect(meshMoveConstraints('x', undefined, constraints)).toEqual({
+  for (const axis of ['x', 'y', 'z'] as const) {
+    expect(meshMoveConstraints(axis, undefined, constraints)).toEqual(meshMoveConstraints(axis))
+  }
+  /* 顶点模式仍保留领域给出的斜向平移能力 */
+  expect(
+    meshMoveConstraints('z', locked, {
+      ...constraints,
+      planes: { ...constraints.planes, xy: true },
+    }),
+  ).toEqual({
     move: undefined,
-    plane: undefined,
-    rotate: 'rotate-x',
-    scale: 'scale-x',
-  })
-  expect(meshMoveConstraints('y', undefined, constraints)).toEqual({
-    move: undefined,
-    plane: undefined,
-    rotate: undefined,
-    scale: undefined,
-  })
-  expect(meshMoveConstraints('z', undefined, constraints)).toEqual({
-    move: 'z',
     plane: 'xy',
     rotate: undefined,
-    scale: 'scale-z',
+    scale: undefined,
   })
 })
