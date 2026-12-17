@@ -934,3 +934,95 @@ test('越界预览不发布，松手不能提交受限角，回拖后允许确�
   expect(store.getState().nodes[block.id]).toEqual(preview.candidate)
   expect(publish).toHaveBeenCalledTimes(1)
 })
+
+/* 同一构件先整体旋转再连续外挤，重开后从原 ID 继续编辑 */
+test('S2-11 整件变换、L 形凹口、JSON 重开和逐次发布', () => {
+  for (const rotation of [0, Math.PI / 6]) {
+    const { store, registry, level, operations } = session()
+    const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+    expect(operations.commitNewNode(block)).toBeNull()
+    const publish = vi.fn()
+    store.subscribe(publish)
+    /* 每次确认都从正式快照重新定位源对象 */
+    function current() {
+      return store.getState().nodes[block.id] as BlockNode
+    }
+    /* 由实际楼层轮廓求面积，旋转不应改变结果 */
+    function area() {
+      const ring = blockDefinition.floorplan(current())[0]!.outer
+      let twice = 0
+      for (const [i, [x, z]] of ring.entries()) {
+        const next = ring[(i + 1) % ring.length]!
+        twice += x * next[1] - z * next[0]
+      }
+      return Math.abs(twice) / 2
+    }
+    const count = rotation ? 1 : 0
+    expect(
+      operations.commitBlockRotation(getFloorMoveTarget(current(), registry)!, rotation),
+    ).toBeNull()
+    expect(publish).toHaveBeenCalledTimes(count)
+    expect(area()).toBeCloseTo(4, 10)
+    const first = { nodeId: block.id, mode: 'face' as const, selected: 'side-1' }
+    expect(operations.commitBlockExtrusion(baseReference, current(), first, 1)).toBeNull()
+    expect(publish).toHaveBeenCalledTimes(count + 1)
+    expect(area()).toBeCloseTo(6, 10)
+    const before = current()
+    const side = before.topology.faces.find(
+      /* 以局部坐标定位第一次外挤产生的正 Z 侧壁 */ (f) => {
+        const anchor = resolveBlockSelection(before, { ...first, selected: f.id })?.anchor
+        return anchor?.[0] === 1.5 && anchor[2] === 1
+      },
+    )!
+    const second = { ...first, selected: side.id }
+    const preview = operations.previewMeshTranslation(
+      before,
+      extrudeBlockSelection(before, second, 1),
+    )
+    expect(preview.reason).toBeNull()
+    expect(publish).toHaveBeenCalledTimes(count + 1)
+    expect(operations.commitBlockExtrusion(baseReference, before, second, 1)).toBeNull()
+    expect(current()).toEqual(preview.candidate)
+    expect(area()).toBeCloseTo(7, 10)
+    expect(publish).toHaveBeenCalledTimes(count + 2)
+    expect(operations.commitBlockExtrusion(baseReference, before, second, 1)).toContain('已变化')
+    expect(publish).toHaveBeenCalledTimes(count + 2)
+    const topology = current().topology
+    expect(
+      operations.commitNodeMove(getFloorMoveTarget(current(), registry)!, [1, 0, -1]),
+    ).toBeNull()
+    expect(current().topology).toEqual(topology)
+    expect(publish).toHaveBeenCalledTimes(count + 3)
+    const reopened = createSceneStore(
+      migrateBoxNodes(JSON.parse(JSON.stringify(store.getState()))),
+      registry,
+    )
+    const saved = reopened.getState().nodes[block.id] as BlockNode
+    expect(saved).toEqual(current())
+    expect(resolveBlockSelection(saved, second)?.anchor).toEqual([1.5, 1, 2])
+    /* 小构件贴合局部 x=1 内沿，穿入一厘米后必须冲突 */
+    for (const [x, expected] of [
+      [0.75, 'clear'],
+      [0.76, 'conflict'],
+    ] as const) {
+      const c = Math.cos(rotation),
+        s = Math.sin(rotation)
+      const probe = createBlockNode({
+        parentId: level,
+        size: [0.5, 1, 0.5],
+        rotation,
+        position: [1 + x * c + 1.5 * s, 0, -1 - x * s + 1.5 * c],
+      })
+      expect(checkFloorPlacement(probe, reopened.getState(), registry).status).toBe(expected)
+    }
+    const next = createEditorOperations(reopened, registry, /* 沿用保存的工作楼层 */ () => level)
+    const changes = vi.fn()
+    reopened.subscribe(changes)
+    expect(next.commitBlockExtrusion(baseReference, saved, second, 0.25)).toBeNull()
+    expect(changes).toHaveBeenCalledTimes(1)
+    expect(
+      resolveBlockSelection(reopened.getState().nodes[block.id] as BlockNode, second)?.anchor,
+    ).toEqual([1.5, 1, 2.25])
+    expect(store.getState().nodes[block.id]).toEqual(saved)
+  }
+})

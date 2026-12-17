@@ -1338,10 +1338,17 @@ test('新增侧壁可继续挤出 L 形，凹口穿入拒绝、贴边允许', as
   await extrude(215, 445)
   await canvas.click({ position: { x: 175, y: 455 } })
   await expect(menu).toHaveAttribute('data-mesh-selected', /^extrude-\d+$/)
+  const sideId = (await menu.getAttribute('data-mesh-selected'))!
   const outline = await extrude(175, 520)
   await menu.getByRole('button', { name: '完成网格编辑' }).click()
   await expect(path).toHaveAttribute('d', outline)
   expect(outline.match(/[ML]/g)).toHaveLength(6)
+  /* 退出后重新从三维命中端面，不能沿用上次会话中的选择 */
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  await expect(menu).not.toHaveAttribute('data-mesh-selected')
+  await canvas.click({ position: { x: 175, y: 520 } })
+  await expect(menu).toHaveAttribute('data-mesh-selected', sideId)
+  await menu.getByRole('button', { name: '完成网格编辑' }).click()
 
   /* 凹口内沿为 x=-3，先让新 Box 穿入 0.5 m，再退到贴边位置重试 */
   await tool.click()
@@ -1354,6 +1361,22 @@ test('新增侧壁可继续挤出 L 形，凹口穿入拒绝、贴边允许', as
   await expect(boxes).toHaveCount(2)
   await expect(boxes.last().locator('path')).toHaveAttribute('d', 'M-4 1 L-3 1 L-3 2 L-4 2 Z')
   await expect(path).toHaveAttribute('d', outline)
+
+  /* 切到单二维后移动整件，邻居保持不动 */
+  await plan.click({ position: { x: 180, y: 450 } })
+  await page.getByLabel('3D 视图').getByRole('button', { name: '2D', exact: true }).click()
+  await page.getByRole('button', { name: '移动', exact: true }).click()
+  const rect = (await plan.boundingBox())!
+  await plan.click({ position: { x: rect.width / 2, y: rect.height / 2 } })
+  await expect(path).not.toHaveAttribute('d', outline)
+  /* 原点从 x=-3.5 移到 0，按六个转角逐一核对整个 L 形的平移量 */
+  const before = outline.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+  const after = (await path.getAttribute('d'))!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+  expect(after).toHaveLength(12)
+  for (const [i, coordinate] of before.entries()) {
+    expect(after[i]).toBeCloseTo(coordinate + (i % 2 === 0 ? 3.5 : 0), 8)
+  }
+  await expect(boxes.last().locator('path')).toHaveAttribute('d', 'M-4 1 L-3 1 L-3 2 L-4 2 Z')
 })
 
 /* page 以同一侧面验证越界停留、松手拒绝、Esc 和回拖确认 */
@@ -1419,4 +1442,63 @@ test('连续旋转越界只显示安全预览，回拖后才提交', async ({ pa
     if (action === 'release') await expect(status).toContainText('穿插')
   }
   await expect(path).not.toHaveAttribute('d', original)
+})
+
+/* page 先在平面转动整件，再用三维射线选面，核对外挤方向随构件旋转 */
+test('S2-11 整件旋转后在三维拾取侧面并沿局部法线挤出', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await plan.click({ position: { x: 248, y: 450 } })
+  const box = plan.locator('[data-plan-node-id^="box_"]')
+  await box.click()
+  const bounds = (await box.boundingBox())!
+  const cx = bounds.x + bounds.width / 2,
+    cy = bounds.y + bounds.height / 2
+  const handle = page
+    .getByLabel('2D 视图', { exact: true })
+    .getByRole('button', { name: '旋转手柄' })
+  const rect = (await handle.boundingBox())!
+  const x = rect.x + rect.width / 2,
+    y = rect.y + rect.height / 2
+  const target = Math.atan2(y - cy, x - cx) - Math.PI / 6
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(cx + 100 * Math.cos(target), cy + 100 * Math.sin(target), { steps: 5 })
+  await expect(page.locator('[data-rotation-angle]')).toHaveText(['30°', '30°'])
+  await page.mouse.up()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const path = box.locator('path')
+  const before = (await path.getAttribute('d'))!
+  const view = (await canvas.boundingBox())!
+  const sx = view.x + view.width / 2,
+    sy = view.y + view.height / 2
+  await page.mouse.click(sx + 9, sy + 5)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2', { timeout: 3000 })
+  await page.keyboard.press('e')
+  await expect(menu.getByRole('status')).toContainText('单面挤出')
+  await page.mouse.move(sx + 27, sy + 35)
+  await expect(path).not.toHaveAttribute('d', before)
+  const preview = (await path.getAttribute('d'))!
+  await page.mouse.click(sx + 27, sy + 35)
+  await expect(menu.getByRole('status')).toContainText('已选中 1 个面')
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+  await menu.getByRole('button', { name: '完成网格编辑' }).click()
+  await expect(path).toHaveAttribute('d', preview)
+  /* 原点处的矩形仅向一侧伸长，中心偏移应沿旋转后的局部 +Z */
+  const [dx, dz] = await path.evaluate(
+    /* element 为楼层坐标下的正式轮廓 */ (element: SVGPathElement) => {
+      const b = element.getBBox()
+      return [b.x + b.width / 2, b.y + b.height / 2] as const
+    },
+  )
+  expect(dz).toBeGreaterThan(0)
+  expect(dx / dz).toBeCloseTo(Math.tan(Math.PI / 6), 5)
 })
