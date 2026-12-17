@@ -2,7 +2,7 @@
 /* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
-import { useRef, useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import { DoubleSide, type Group, Vector3 } from 'three'
 import { createAxisDrag } from '../canvas/axis-drag'
 import { createPlaneDrag } from '../canvas/plane-drag'
@@ -160,89 +160,14 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
       {/* 与正式实体隔离，悬停不改变点边面选择 */}
       {createPortal(
         <group ref={root} onPointerDown={press} onPointerMove={hover} onPointerOut={leave}>
-          {handles.map(
-            /* axis 为轴向和颜色索引，rotation 定向箭头，tilt 定向平面和圆弧 */
-            ({ axis, rotation, center, tilt }) => {
-              const { move, plane, rotate, scale } = meshMoveConstraints(
-                axis,
-                gizmo.translationOnly,
-                gizmo.constraints,
-              )
-              if (!move && !plane && !rotate && !scale) return null
-              /* handle 区分同一轴上的不同操作，只有当前命中的部件高亮 */
-              function color(handle: MeshMoveDrag['constraint']) {
-                if (active === handle) return colors.active
-                return !active && hovered === handle ? colors.hover : colors[axis]
-              }
-              return (
-                <group key={axis} renderOrder={1000}>
-                  {/* 轴杆、箭头和独立缩放点 */}
-                  {(move || scale) && (
-                    <group rotation={rotation} renderOrder={1000}>
-                      {move && (
-                        <>
-                          <mesh position={[0, gizmoLength * 0.4, 0]} raycast={ignorePick}>
-                            <cylinderGeometry
-                              args={[radius * 0.35, radius * 0.35, gizmoLength * 0.8, 12]}
-                            />
-                            <meshBasicMaterial {...material} color={color(move)} />
-                          </mesh>
-                          <mesh position={[0, gizmoLength * 0.9, 0]} raycast={ignorePick}>
-                            <coneGeometry args={[radius * 1.6, gizmoLength * 0.2, 24]} />
-                            <meshBasicMaterial {...material} color={color(move)} />
-                          </mesh>
-                          {/* 轴向悬停热区 */}
-                          <mesh position={[0, gizmoLength / 2, 0]} userData={{ handle: move }}>
-                            <cylinderGeometry args={[radius * 3, radius * 3, gizmoLength, 12]} />
-                            <meshBasicMaterial visible={false} />
-                          </mesh>
-                        </>
-                      )}
-                      {/* 缩放点与独立热区 */}
-                      {scale && (
-                        <>
-                          <mesh position={[0, scalePosition, 0]} raycast={ignorePick}>
-                            <sphereGeometry args={[scaleRadius, 20, 16]} />
-                            <meshBasicMaterial {...material} color={color(scale)} />
-                          </mesh>
-                          <mesh position={[0, scalePosition, 0]} userData={{ handle: scale }}>
-                            <sphereGeometry args={[radius * 3.2, 12, 8]} />
-                            <meshBasicMaterial visible={false} />
-                          </mesh>
-                        </>
-                      )}
-                    </group>
-                  )}
-                  {/* 正象限内的平面柄及热区 */}
-                  {plane && (
-                    <>
-                      <mesh position={center} rotation={tilt} raycast={ignorePick}>
-                        <planeGeometry args={[planeSize, planeSize]} />
-                        <meshBasicMaterial {...material} side={DoubleSide} color={color(plane)} />
-                      </mesh>
-                      <mesh position={center} rotation={tilt} userData={{ handle: plane }}>
-                        <planeGeometry args={[planeSize * 1.1, planeSize * 1.1]} />
-                        <meshBasicMaterial visible={false} side={DoubleSide} />
-                      </mesh>
-                    </>
-                  )}
-                  {/* 旋转弧的两端各与相邻轴留出 12 度 */}
-                  {rotate && (
-                    <group rotation={tilt} renderOrder={1000}>
-                      <mesh rotation={[0, 0, arcStart]} raycast={ignorePick}>
-                        <torusGeometry args={[arcRadius, radius * 0.35, 8, 40, arcLength]} />
-                        <meshBasicMaterial {...material} color={color(rotate)} />
-                      </mesh>
-                      <mesh rotation={[0, 0, arcStart]} userData={{ handle: rotate }}>
-                        <torusGeometry args={[arcRadius, radius * 1.5, 8, 40, arcLength]} />
-                        <meshBasicMaterial visible={false} />
-                      </mesh>
-                    </group>
-                  )}
-                </group>
-              )
-            },
-          )}
+          {/* 拖动只移动锚点，边面手柄的形状和热区无需随坐标更新 */}
+          <GizmoHandles
+            active={active}
+            hovered={hovered}
+            colors={colors}
+            translationOnly={gizmo.translationOnly}
+            constraints={gizmo.translationOnly ? gizmo.constraints : undefined}
+          />
         </group>,
         scene,
         /* 共面时先分发手柄悬停，再交给普通组件拾取 */
@@ -251,3 +176,104 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
     </>
   )
 }
+
+const GizmoHandles = memo(
+  /** active、hovered 与 colors 决定轴色，只有顶点模式按方向约束裁剪手柄 */
+  function GizmoHandles({
+    active,
+    hovered,
+    colors,
+    translationOnly,
+    constraints,
+  }: Pick<Gizmo, 'active' | 'colors' | 'translationOnly' | 'constraints'> & {
+    hovered: string | null
+  }) {
+    return (
+      <>
+        {handles.map(
+          /* axis 为轴向和颜色索引，rotation 定向箭头，tilt 定向平面和圆弧 */
+          ({ axis, rotation, center, tilt }) => {
+            const { move, plane, rotate, scale } = meshMoveConstraints(
+              axis,
+              translationOnly,
+              constraints,
+            )
+            if (!move && !plane && !rotate && !scale) return null
+            /* handle 区分同一轴上的不同操作，只有当前命中的部件高亮 */
+            function color(handle: MeshMoveDrag['constraint']) {
+              if (active === handle) return colors.active
+              return !active && hovered === handle ? colors.hover : colors[axis]
+            }
+            return (
+              <group key={axis} renderOrder={1000}>
+                {/* 轴杆、箭头和独立缩放点 */}
+                {(move || scale) && (
+                  <group rotation={rotation} renderOrder={1000}>
+                    {move && (
+                      <>
+                        <mesh position={[0, gizmoLength * 0.4, 0]} raycast={ignorePick}>
+                          <cylinderGeometry
+                            args={[radius * 0.35, radius * 0.35, gizmoLength * 0.8, 12]}
+                          />
+                          <meshBasicMaterial {...material} color={color(move)} />
+                        </mesh>
+                        <mesh position={[0, gizmoLength * 0.9, 0]} raycast={ignorePick}>
+                          <coneGeometry args={[radius * 1.6, gizmoLength * 0.2, 24]} />
+                          <meshBasicMaterial {...material} color={color(move)} />
+                        </mesh>
+                        {/* 轴向悬停热区 */}
+                        <mesh position={[0, gizmoLength / 2, 0]} userData={{ handle: move }}>
+                          <cylinderGeometry args={[radius * 3, radius * 3, gizmoLength, 12]} />
+                          <meshBasicMaterial visible={false} />
+                        </mesh>
+                      </>
+                    )}
+                    {/* 缩放点与独立热区 */}
+                    {scale && (
+                      <>
+                        <mesh position={[0, scalePosition, 0]} raycast={ignorePick}>
+                          <sphereGeometry args={[scaleRadius, 20, 16]} />
+                          <meshBasicMaterial {...material} color={color(scale)} />
+                        </mesh>
+                        <mesh position={[0, scalePosition, 0]} userData={{ handle: scale }}>
+                          <sphereGeometry args={[radius * 3.2, 12, 8]} />
+                          <meshBasicMaterial visible={false} />
+                        </mesh>
+                      </>
+                    )}
+                  </group>
+                )}
+                {/* 正象限内的平面柄及热区 */}
+                {plane && (
+                  <>
+                    <mesh position={center} rotation={tilt} raycast={ignorePick}>
+                      <planeGeometry args={[planeSize, planeSize]} />
+                      <meshBasicMaterial {...material} side={DoubleSide} color={color(plane)} />
+                    </mesh>
+                    <mesh position={center} rotation={tilt} userData={{ handle: plane }}>
+                      <planeGeometry args={[planeSize * 1.1, planeSize * 1.1]} />
+                      <meshBasicMaterial visible={false} side={DoubleSide} />
+                    </mesh>
+                  </>
+                )}
+                {/* 旋转弧的两端各与相邻轴留出 12 度 */}
+                {rotate && (
+                  <group rotation={tilt} renderOrder={1000}>
+                    <mesh rotation={[0, 0, arcStart]} raycast={ignorePick}>
+                      <torusGeometry args={[arcRadius, radius * 0.35, 8, 40, arcLength]} />
+                      <meshBasicMaterial {...material} color={color(rotate)} />
+                    </mesh>
+                    <mesh rotation={[0, 0, arcStart]} userData={{ handle: rotate }}>
+                      <torusGeometry args={[arcRadius, radius * 1.5, 8, 40, arcLength]} />
+                      <meshBasicMaterial visible={false} />
+                    </mesh>
+                  </group>
+                )}
+              </group>
+            )
+          },
+        )}
+      </>
+    )
+  },
+)

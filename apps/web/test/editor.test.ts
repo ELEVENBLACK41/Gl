@@ -30,7 +30,8 @@ import {
 import { expect, test, vi } from 'vitest'
 import { rectangleTool, wallTool } from '../src/lib/drawing-tools'
 import { createEditorOperations } from '../src/lib/editor-operations'
-import { getPreviewLevels, getSceneLevels } from '../src/lib/scene-levels'
+import { createMeshPreviewSource, type MeshState } from '../src/lib/mesh-preview'
+import { getSceneLevels } from '../src/lib/scene-levels'
 import { createEditorSceneRegistry, sceneDefinitions } from '../src/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '../src/lib/scene-renderers'
 
@@ -272,7 +273,7 @@ test('移动 Block 与绘墙交替提交，撤销后按当前占用拒绝冲突�
   expect(operations.commitNodeMove(back, [0, 0, 0])).toContain('重叠')
 })
 
-/* 真实候选在活动楼层原位显示，复用正式数据而不修改快照 */
+/** 真实候选按当前手势局部更新，双视口与菜单多次读取只执行一次校验 */
 test('组件改宽时双视口共用一份拓扑，锚点同步且正式文档零发布', () => {
   const { registry, store, upper, selection, operations } = session()
   selection.level = upper
@@ -284,18 +285,45 @@ test('组件改宽时双视口共用一份拓扑，锚点同步且正式文档�
   const face = { nodeId: block.id, mode: 'face' as const, selected: 'side-1' }
   const publish = vi.fn()
   store.subscribe(publish)
+  const drag = { pointerId: 1, constraint: 'x' as const, cancel: vi.fn() }
+  let current: MeshState = {
+    ...face,
+    source,
+    drag,
+    tool: 'transform',
+    hover: null,
+    snapping: { mode: 'grid', step: 0.5 },
+  }
+  const input = {
+    subscribe: vi.fn(),
+    /** 返回手势的最新测量 */
+    getState: () => current,
+  }
+  const display = vi.fn(
+    /** delta 为当前手柄用于绘制的吸附结果 */
+    ({ delta }: MeshState) => {
+      if (!delta || !('local' in delta)) return { candidate: source, reason: null }
+      return operations.previewMeshTranslation(
+        source,
+        translateBlockComponents(source, face, delta.local),
+      )
+    },
+  )
+  const preview = createMeshPreviewSource(input, display)!
+  display.mockClear()
   for (const dx of [0.1, 0.5, 1, -0.25, 1]) {
-    const result = translateBlockComponents(source, face, [dx, 0, 0])
-    const { candidate, reason } = operations.previewMeshTranslation(source, result)
+    current = { ...current, delta: { local: [dx, 0, 0], distance: dx } }
+    const frame = preview.getSnapshot()
+    const { candidate, reason } = frame
     expect(reason).toBeNull()
     if (!candidate) throw new Error('没有有效预览')
-    const display = getPreviewLevels(levels, candidate)
-    const layer = display.levelLayers.find(
-      /* 当前高度为 4 m 的活动层 */ (item) => item.id === upper,
-    )!
-    expect(layer.nodes).toBe(display.levelNodes)
-    expect(layer.nodes).toEqual([candidate])
-    expect(layer.nodes[0]).toBe(candidate)
+    expect(preview.getSnapshot()).toBe(frame)
+    current = {
+      ...current,
+      rawDelta: { local: [dx + 0.01, 0, 0], distance: dx + 0.01 },
+      delta: { local: [dx, 0, 0], distance: dx },
+    }
+    expect(preview.getSnapshot()).toBe(frame)
     expect(resolveBlockSelection(candidate, face)?.anchor).toEqual([1 + dx, 1, 0])
     expect(blockDefinition.getFloorPlacementVolume(candidate)).toMatchObject({
       size: [2 + dx, 2, 2],
@@ -304,13 +332,46 @@ test('组件改宽时双视口共用一份拓扑，锚点同步且正式文档�
     expect(levels.levelNodes[0]).toBe(source)
     expect(store.getState()).toBe(snapshot)
   }
-  const bad = operations.previewMeshTranslation(
-    source,
-    translateBlockComponents(source, face, [-2.1, 0, 0]),
-  )
+  expect(display).toHaveBeenCalledTimes(5)
+  current = { ...current, delta: { local: [-2.1, 0, 0], distance: -2.1 } }
+  const bad = preview.getSnapshot()
   expect(bad.reason).toContain('整体朝内')
-  expect(getPreviewLevels(levels, bad.candidate)).toBe(levels)
+  expect(bad.candidate).toBeUndefined()
+  current = { ...current, drag: { ...drag }, delta: { local: [1, 0, 0], distance: 1 } }
+  expect(preview.getSnapshot()).toBe(bad)
+  expect(createMeshPreviewSource(input, display)?.getSnapshot().candidate).toBeDefined()
   expect(publish).not.toHaveBeenCalled()
+})
+
+/** 同一档位的连续指针移动复用预览，切换自由模式或进入无效投影时必须刷新 */
+test('网格旋转与缩放只复用同一手势内相同的吸附结果', () => {
+  for (const constraint of ['rotate-y', 'scale-x'] as const) {
+    const delta: MeshState['delta'] =
+      constraint === 'rotate-y'
+        ? { axis: 'y', angle: Math.PI / 12 }
+        : { factor: 1.5, factors: [1.5, 1, 1] }
+    let current: MeshState = {
+      nodeId: 'block',
+      mode: 'face',
+      tool: 'transform',
+      selected: 'top',
+      hover: null,
+      snapping: { mode: 'grid', step: 0.5 },
+      drag: { pointerId: 1, constraint, cancel: vi.fn() },
+      delta,
+    }
+    const preview = createMeshPreviewSource(
+      { subscribe: vi.fn(), getState: /** 读取手柄当前输入 */ () => current },
+      /** 保留输入引用以区分是否重新派生了显示 */ (state) => state,
+    )!
+    const first = preview.getSnapshot()
+    current = { ...current, delta: structuredClone(delta) }
+    expect(preview.getSnapshot()).toBe(first)
+    current = { ...current, free: true }
+    expect(preview.getSnapshot()).toBe(current)
+    current = { ...current, delta: null }
+    expect(preview.getSnapshot().delta).toBeNull()
+  }
 })
 
 /* 同层竖向隔离及异层重叠均允许，邻居变化后必须对同一候选重新判定 */

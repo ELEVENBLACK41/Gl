@@ -56,8 +56,9 @@ import { useSitePalette } from '@/hooks/use-site-palette'
 import { daylightPreview } from '@/lib/daylight-preview'
 import type { DrawTool } from '@/lib/drawing-tools'
 import { createEditorOperations } from '@/lib/editor-operations'
+import { createMeshPreviewSource, type MeshState } from '@/lib/mesh-preview'
 import { createEditorNodeActions, useEditorNodeActions } from '@/lib/node-actions'
-import { getPreviewLevels, getSceneLevels } from '@/lib/scene-levels'
+import { getSceneLevels } from '@/lib/scene-levels'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
 import { BuildPalette } from './build-palette'
@@ -217,33 +218,11 @@ function EditableSite({
     menu,
     handles,
     topology,
-    component,
-    candidate,
+    resolvePreview,
     commitTranslation,
     commitScale,
     commitComponentRotation,
-    reason,
   } = useEditorNodeActions(nodeActions, selectedNode, { moveTarget, toolSession, operations })
-  /* 单点围绕自身旋转或缩放没有位移，只把领域判断可保持共面的局部轴交给视口 */
-  const vertexAxes = mesh?.mode === 'vertex' ? component?.axes : undefined
-  const lockedVertex =
-    component &&
-    vertexAxes &&
-    !vertexAxes.x &&
-    !vertexAxes.y &&
-    !vertexAxes.z &&
-    !Object.values(component.constraints.planes).some(Boolean)
-  const hint = lockedVertex
-    ? '顶点受相邻面约束，无法沿局部轴移动，请改选相邻边或面'
-    : vertexAxes && reason
-      ? `${reason} · 请缩短位移或改选相邻边或面`
-      : reason
-  /* 预览只覆盖显示数据，工具选择、命令和空间查询继续使用正式节点 */
-  const display = getPreviewLevels(levels, candidate)
-  const invalidColor = (mesh?.drag || mesh?.extrusion) && reason ? palette?.invalidColor : undefined
-  /* 网格提示跟随构件操作栏，其余工具沿用视口底部的提示 */
-  const feedback = hint ? `${toolSession.feedback} · ${hint}` : toolSession.feedback
-  const meshMenu = mesh && menu ? { ...menu, feedback, invalid: !!hint } : undefined
   const componentIds = useMemo(
     /* 正式拓扑变化时按组件种类核对 ID，保留仍存在的选择 */
     () => {
@@ -318,45 +297,83 @@ function EditableSite({
     setLayoutRevision((revision) => revision + 1)
   }
 
+  /** 网格草稿按引用只派生一次，两侧渲染与菜单读取同一份候选和错误信息 */
+  function createMeshPreview() {
+    if (!mesh || !topology || !palette || !selectedNode || !resolvePreview) return
+    const { meshFeedback } = toolSession.meshPreview
+
+    /** current 是当前编辑对象的实时测量，正式文档和选中身份不随预览替换 */
+    const display = (current: MeshState) => {
+      const { component, candidate, reason } = resolvePreview(current)
+      /* 单点围绕自身旋转或缩放没有位移，只把领域判断可保持共面的局部轴交给视口 */
+      const vertexAxes = current.mode === 'vertex' ? component?.axes : undefined
+      const lockedVertex =
+        component &&
+        vertexAxes &&
+        !vertexAxes.x &&
+        !vertexAxes.y &&
+        !vertexAxes.z &&
+        !Object.values(component.constraints.planes).some(Boolean)
+      const hint = lockedVertex
+        ? '顶点受相邻面约束，无法沿局部轴移动，请改选相邻边或面'
+        : vertexAxes && reason
+          ? `${reason} · 请缩短位移或改选相邻边或面`
+          : reason
+
+      const invalidColor =
+        (current.drag || current.extrusion) && reason ? palette.invalidColor : undefined
+      const message = meshFeedback(current)
+      return {
+        node: candidate ?? selectedNode,
+        stroke: invalidColor,
+        feedback: hint ? `${message} · ${hint}` : message,
+        invalid: !!hint,
+        mesh: {
+          /* 无可用方向时保留顶点高亮和清选操作，不创建空手柄 */
+          gizmo:
+            component && !lockedVertex && current.tool === 'transform'
+              ? {
+                  anchor: component.anchor,
+                  translationOnly: vertexAxes,
+                  constraints: component.constraints,
+                  colors: palette.gizmo,
+                  active: current.drag?.constraint,
+                  /* 将三维输入绑定到本次按下看到的正式节点 */
+                  start: toolSession.startMeshMove.bind(null, selectedNode),
+                  update: toolSession.updateMeshMove,
+                  /* 手势释放时按当前约束选用插件提供的提交入口 */
+                  end: toolSession.endMeshMove.bind(null, {
+                    translate: commitTranslation,
+                    scale: commitScale,
+                    rotate: commitComponentRotation,
+                  }),
+                }
+              : undefined,
+          mode: current.mode,
+          extrusion: current.extrusion,
+          topology: candidate?.topology ?? topology,
+          selected: current.selected,
+          hovered: current.hover,
+          colors: {
+            base: invalidColor ?? palette.alignmentLineColor,
+            hover: palette.nodeHoverColor,
+            selected: invalidColor ?? palette.nodeSelectionColor,
+          },
+          /* id 指向三维命中的真实组件 */
+          hover: hoverComponent,
+          select: selectComponent,
+        },
+      }
+    }
+
+    return createMeshPreviewSource(toolSession.meshPreview, display)
+  }
+
+  const meshPreview = createMeshPreview()
+  const meshMenu = meshPreview && menu ? { ...menu, feedbackSource: meshPreview } : undefined
   const levelSelection = {
-    mesh:
-      mesh && topology && palette && selectedNode
-        ? {
-            /* 无可用方向时保留顶点高亮和清选操作，不创建空手柄 */
-            gizmo:
-              component && !lockedVertex && mesh.tool === 'transform'
-                ? {
-                    anchor: component.anchor,
-                    translationOnly: vertexAxes,
-                    constraints: component.constraints,
-                    colors: palette.gizmo,
-                    active: mesh.drag?.constraint,
-                    /* 将三维输入绑定到本次按下看到的正式节点 */
-                    start: toolSession.startMeshMove.bind(null, selectedNode),
-                    update: toolSession.updateMeshMove,
-                    /* 手势释放时按当前约束选用插件提供的提交入口 */
-                    end: toolSession.endMeshMove.bind(null, {
-                      translate: commitTranslation,
-                      scale: commitScale,
-                      rotate: commitComponentRotation,
-                    }),
-                  }
-                : undefined,
-            mode: mesh.mode,
-            extrusion: mesh.extrusion,
-            topology: candidate?.topology ?? topology,
-            selected: mesh.selected,
-            hovered: mesh.hover,
-            colors: {
-              base: invalidColor ?? palette.alignmentLineColor,
-              hover: palette.nodeHoverColor,
-              selected: invalidColor ?? palette.nodeSelectionColor,
-            },
-            /* id 指向三维命中的真实组件 */
-            hover: hoverComponent,
-            select: selectComponent,
-          }
-        : undefined,
+    mesh: meshPreview?.getSnapshot().mesh,
+    meshPreview,
     hoveredNodeId,
     selectedNodeId: selectionEnabled ? selectedNodeId : null,
     hoverColor: palette?.nodeHoverColor,
@@ -381,7 +398,7 @@ function EditableSite({
       <EditorViewports
         history={toolSession.history}
         isEditing={dragging}
-        feedback={meshMenu ? null : feedback}
+        feedback={meshMenu ? null : toolSession.feedback}
         snapping={mesh ? toolSession.meshSnapping : placement.snapping}
         selectionActions={meshMenu ?? menu}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
@@ -415,8 +432,8 @@ function EditableSite({
                     <>
                       {/* 根据宿主注册绘制平面构件，沿用共享选择状态 */}
                       <PlanSceneRenderer
-                        nodes={display.levelNodes}
-                        selectedStroke={invalidColor}
+                        nodes={levelNodes}
+                        meshPreview={meshPreview}
                         footprints={footprints}
                         renderers={planRenderers}
                         hoveredNodeId={hoveredNodeId}
@@ -474,7 +491,7 @@ function EditableSite({
                 layoutRevision={layoutRevision}
                 onPointerMissed={selectionEnabled ? clearSelection : undefined}
                 planPointer={scenePointer}
-                levelLayers={display.levelLayers}
+                levelLayers={levels.levelLayers}
                 footprints={footprints}
                 renderers={sceneRenderers}
                 selection={{

@@ -1,9 +1,15 @@
 /**
  * 2D 平面渲染器，按宿主注册的几何生成能力绘制构件轮廓
- * 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+ * 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
-import type { FloorPlanGeometryBuilder, FloorPlanPolygon, FloorPlanRing, SceneSnapshot } from '@gl/core'
+import type {
+  FloorPlanGeometryBuilder,
+  FloorPlanPolygon,
+  FloorPlanRing,
+  SceneSnapshot,
+} from '@gl/core'
 import { memo } from 'react'
+import { MeshPreview, type MeshPreviewSource } from './mesh-preview'
 
 type SceneNode = SceneSnapshot['nodes'][string]
 
@@ -26,7 +32,11 @@ function toClosedPath(ring: FloorPlanRing) {
 
 export const PlanNodeGeometry = memo(
   /* 优先使用楼层派生的 footprint，其余 node 通过 renderer 获取轮廓与颜色 */
-  function PlanNodeGeometry({ node, renderer, footprint }: {
+  function PlanNodeGeometry({
+    node,
+    renderer,
+    footprint,
+  }: {
     node: SceneNode
     renderer: PlanNodeRenderer
     footprint?: FloorPlanPolygon
@@ -62,6 +72,7 @@ export const PlanSceneRenderer = memo(
     hoveredNodeId,
     selectedNodeId,
     selectedStroke,
+    meshPreview,
     hiddenNodeId,
   }: {
     nodes: readonly SceneNode[]
@@ -70,6 +81,7 @@ export const PlanSceneRenderer = memo(
     hoveredNodeId: string | null
     selectedNodeId: string | null
     selectedStroke?: string
+    meshPreview?: MeshPreviewSource
     hiddenNodeId?: string | null
   }) {
     return nodes.map(
@@ -81,23 +93,37 @@ export const PlanSceneRenderer = memo(
         const selected = node.id === selectedNodeId
         const hovered = node.id === hoveredNodeId
         const stroke = selected
-          ? selectedStroke ?? 'var(--editor-node-selection)'
+          ? (selectedStroke ?? 'var(--editor-node-selection)')
           : hovered
             ? 'var(--editor-node-hover)'
             : 'var(--muted-foreground)'
 
+        /** display 为当前帧的显示节点，feedback 在候选非法时覆盖选中色 */
+        const draw = (display: SceneNode, feedback?: string) => {
+          return (
+            <g
+              key={node.id}
+              data-plan-node-id={node.id}
+              display={node.id === hiddenNodeId ? 'none' : undefined}
+              className="cursor-pointer"
+              stroke={feedback ?? stroke}
+              strokeWidth={selected ? 3 : hovered ? 2 : 1.5}
+            >
+              {/* 由公共绘制组件显示构件注册的楼层轮廓 */}
+              <PlanNodeGeometry
+                node={display}
+                renderer={renderer}
+                footprint={footprints?.get(node.id)}
+              />
+            </g>
+          )
+        }
+        if (!selected || !meshPreview) return draw(node)
         return (
-          <g
-            key={node.id}
-            data-plan-node-id={node.id}
-            display={node.id === hiddenNodeId ? 'none' : undefined}
-            className="cursor-pointer"
-            stroke={stroke}
-            strokeWidth={selected ? 3 : hovered ? 2 : 1.5}
-          >
-            {/* 由公共绘制组件显示构件注册的楼层轮廓 */}
-            <PlanNodeGeometry node={node} renderer={renderer} footprint={footprints?.get(node.id)} />
-          </g>
+          /** 当前构件读取实时轮廓，其他节点沿用正式轮廓 */
+          <MeshPreview key={node.id} source={meshPreview}>
+            {/** node 和 stroke 来自同一次预览判定 */ ({ node, stroke }) => draw(node, stroke)}
+          </MeshPreview>
         )
       },
     )

@@ -1,5 +1,5 @@
 /** 按宿主注册的构件渲染器与楼层轮廓绘制三维节点并分派拾取 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon, SceneSnapshot } from '@gl/core'
 import type { ThreeEvent } from '@react-three/fiber'
@@ -10,6 +10,7 @@ import { ObjectOverlay } from '../canvas/viewport-overlay'
 import { MeshComponents } from './mesh-components'
 import { gizmoReach } from './mesh-gizmo'
 import type { MeshSelection } from './mesh-picking'
+import { MeshPreview, type MeshPreviewSource } from './mesh-preview'
 import { SceneOutlines } from './scene-outlines'
 
 type SceneNode = SceneSnapshot['nodes'][string]
@@ -37,6 +38,7 @@ interface SceneSelection {
   onSelect?: (nodeId: string) => void
   overlay?: ReactNode
   mesh?: MeshSelection
+  meshPreview?: MeshPreviewSource
 }
 
 /* 按 renderers 绘制 nodes，footprints 提供楼层派生轮廓，selection 接收命中，hiddenNodeId 暂时隐藏正式显示 */
@@ -91,6 +93,7 @@ export function SceneRenderer({
           const visible = node.id !== hiddenNodeId
           const selected = visible && node.id === selection?.selectedNodeId
           const mesh = selected ? selection?.mesh : undefined
+          const preview = selected ? selection?.meshPreview : undefined
           const overlay = selected ? selection?.overlay : undefined
           /* 将子 Mesh 的短点击 event 归到当前节点，最近的有效命中消费事件 */
           function select(event: ThreeEvent<MouseEvent>) {
@@ -110,6 +113,28 @@ export function SceneRenderer({
             selection?.onHover?.(null)
           }
 
+          /** display 提供本帧节点，markers 与本体几何共用同一拓扑 */
+          const draw = (display: SceneNode, markers?: MeshSelection) => (
+            /** 当前节点在宿主注册的三维显示组件 */
+            <Renderer
+              node={display}
+              footprint={footprints?.get(node.id)}
+              renderMeshOverlay={
+                markers
+                  ? /** geometry 为本体网格，origin 是显示补偿，faceAt 将三角形映射为业务面 */
+                    (geometry, origin, faceAt) => (
+                      /** 只在当前构件局部坐标系下装配组件层 */
+                      <MeshComponents
+                        geometry={geometry}
+                        origin={origin}
+                        faceAt={faceAt}
+                        selection={markers}
+                      />
+                    )
+                  : undefined
+              }
+            />
+          )
           return (
             /* 节点渲染根将子网格的命中统一映射到稳定的文档 ID */
             <group
@@ -126,25 +151,14 @@ export function SceneRenderer({
               onPointerMove={visible && selection?.onHover ? hover : undefined}
               onPointerOut={visible && selection?.onHover ? leave : undefined}
             >
-              {/* 当前节点在宿主注册的三维显示组件 */}
-              <Renderer
-                node={node}
-                footprint={footprints?.get(node.id)}
-                renderMeshOverlay={
-                  mesh
-                    ? /* geometry 是正式网格，origin 是显示补偿，faceAt 将三角形映射为业务面 */
-                      (geometry, origin, faceAt) => (
-                        /* 只在当前构件局部坐标系下装配组件层 */
-                        <MeshComponents
-                          geometry={geometry}
-                          origin={origin}
-                          faceAt={faceAt}
-                          selection={mesh}
-                        />
-                      )
-                    : undefined
-                }
-              />
+              {preview ? (
+                /** 网格编辑期间只让选中构件响应连续测量 */
+                <MeshPreview source={preview}>
+                  {/** node 与 mesh 同步变化 */ ({ node, mesh }) => draw(node, mesh)}
+                </MeshPreview>
+              ) : (
+                draw(node, mesh)
+              )}
               {overlay && (
                 /* 将宿主提供的操作内容锚定到选中对象上方 */
                 <ObjectOverlay

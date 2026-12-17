@@ -1,5 +1,5 @@
 /** Web 宿主安装通用移动与 Block 专属操作，按编辑器会话隔离注册表 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import type { SceneSnapshot } from '@gl/core'
 import {
@@ -33,6 +33,7 @@ import {
 import type { PlanPoint } from '@gl/viewer-web'
 import { useSyncExternalStore } from 'react'
 import type { createEditorOperations } from './editor-operations'
+import type { MeshState } from './mesh-preview'
 import { planRenderers, sceneRenderers } from './scene-renderers'
 
 type SceneNode = SceneSnapshot['nodes'][string]
@@ -316,34 +317,40 @@ export function useEditorNodeActions(
           ...(policy?.menu?.(input) ?? { label: '构件操作' }),
         }
       : undefined
-  /* 变换拖动和单面挤出都基于源节点生成候选，确认时由宿主复核 */
-  const distance = mesh?.distance ?? 0
-  const translation =
-    topology && mesh?.source === node && mesh.extrusion && distance > 0
-      ? policy?.extrude?.(node, mesh, distance)
-      : topology && mesh?.drag && mesh.source === node && mesh.delta
-        ? 'angle' in mesh.delta
-          ? policy?.rotateComponents?.(mesh.source, mesh, mesh.delta)
-          : 'factors' in mesh.delta
-            ? policy?.scale?.(mesh.source, mesh, mesh.delta.factors)
-            : policy?.translate?.(mesh.source, mesh, mesh.delta.local)
-        : undefined
-  const preview = translation && context.operations.previewMeshTranslation(node, translation)
-  const candidate = preview?.candidate
+  /** current 是当前手势的最新测量，以按下时的正式节点生成候选，确认时仍由宿主复核 */
+  const resolvePreview = (current: MeshState) => {
+    const distance = current.distance ?? 0
+    const { delta } = current
+    const translation =
+      current.source !== node
+        ? undefined
+        : current.extrusion && distance > 0
+          ? policy?.extrude?.(node, current, distance)
+          : current.drag && delta
+            ? 'angle' in delta
+              ? policy?.rotateComponents?.(node, current, delta)
+              : 'factors' in delta
+                ? policy?.scale?.(node, current, delta.factors)
+                : policy?.translate?.(node, current, delta.local)
+            : undefined
+    const preview = translation && context.operations.previewMeshTranslation(node, translation)
+    const candidate = preview?.candidate
+    return {
+      candidate,
+      component: policy?.resolveSelection?.(candidate ?? node, current),
+      reason: preview?.reason ?? current.releaseError,
+    }
+  }
   const commitTranslation = policy?.commitTranslation?.(context.operations)
   const commitScale = policy?.commitScale?.(context.operations)
   const commitComponentRotation = policy?.commitComponentRotation?.(context.operations)
-  const component =
-    topology && mesh ? policy?.resolveSelection?.(candidate ?? node, mesh) : undefined
   return {
     menu,
     handles,
     topology,
-    component,
-    candidate,
+    resolvePreview,
     commitTranslation,
     commitScale,
     commitComponentRotation,
-    reason: preview?.reason ?? mesh?.releaseError,
   }
 }

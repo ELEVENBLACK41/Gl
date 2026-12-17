@@ -17,6 +17,7 @@ import type {
 } from '@gl/viewer-web'
 import { useEffectEvent, useLayoutEffect, useState } from 'react'
 import { useStore } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import { createStore } from 'zustand/vanilla'
 import { useNodeSelection } from '../selection/use-node-selection'
 import type { DrawingBody, DrawingEndpoint } from './drawing/draw-tool-cursor'
@@ -136,7 +137,18 @@ export function useToolSession<DrawTool extends DrawingTool>(
     /* 每个编辑器独立持有网格会话，正式文档不会收到预览变更 */
     () => createStore<MeshSession | null>(() => null),
   )
-  const mesh = useStore(meshStore)
+  /** 工具栏和视口布局只订阅交互状态，连续测量由构件和提示直接读取 */
+  const mesh = useStore(
+    meshStore,
+    useShallow(
+      /** current 中的原始位移、吸附结果与挤出距离仅用于实时预览 */
+      (current) => {
+        if (!current) return null
+        const { rawDelta, delta, free, distance, ...session } = current
+        return session
+      },
+    ),
+  )
   /* next 是完整会话或更新函数，切换模式时不合并上一轮的捕获和草稿 */
   function setMesh(
     next: MeshSession | null | ((current: MeshSession | null) => MeshSession | null),
@@ -342,7 +354,11 @@ export function useToolSession<DrawTool extends DrawingTool>(
     )
   }
 
-  const translating = !!mesh?.drag && mesh.rawDelta !== undefined
+  const translating = useStore(
+    meshStore,
+    /** 只在 current 开始或结束测量时切换 Alt 监听 */
+    (current) => !!current?.drag && current.rawDelta !== undefined,
+  )
   useLayoutEffect(
     /* 网格编辑独占吸附快捷键，切换点边面保留同一份步长 */
     () => {
@@ -563,6 +579,19 @@ export function useToolSession<DrawTool extends DrawingTool>(
       : drawing.input,
   )
 
+  /** current 是两侧预览共同使用的网格快照，提示与实际使用的测量值同步 */
+  function meshFeedback(current: MeshSession) {
+    if (current.drag) return meshMoveFeedback(current.drag, current.delta, current.free)
+    if (current.tool === 'extrude') {
+      const { distance } = current
+      if (distance === null) return '单面挤出 · 无法测量，按 Esc 取消后调整视角'
+      if (distance === undefined) return '单面挤出 · 沿外法线移动鼠标 · 点击确认 · Esc 取消'
+      return `单面挤出 ${distance.toFixed(3)} m · ${distance > 0 ? '点击确认' : '请向外移动'} · Esc 取消`
+    }
+    const label = { vertex: '顶点', edge: '边', face: '面' }[current.mode]
+    return current.selected ? `已选中 1 个${label} · Esc 清除选择` : `在 3D 中选择${label}`
+  }
+
   return {
     active,
     history: history && { ...history, run: runHistory },
@@ -571,6 +600,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     selectionEnabled,
     meshMode,
     mesh,
+    meshPreview: { subscribe: meshStore.subscribe, getState: meshStore.getState, meshFeedback },
     meshSnapping:
       mesh && mesh.tool === 'transform' && !mesh.drag?.constraint.startsWith('rotate-')
         ? {
@@ -653,21 +683,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
     selection,
     selectLevelNode,
     activeToolId: drawTool?.id ?? (placement.intent === 'create' ? placement.activeType : null),
-    feedback: mesh?.drag
-      ? meshMoveFeedback(mesh.drag, mesh.delta, mesh.free)
-      : mesh
-        ? mesh.tool === 'extrude'
-          ? mesh.distance === null
-            ? '单面挤出 · 无法测量，按 Esc 取消后调整视角'
-            : mesh.distance === undefined
-              ? '单面挤出 · 沿外法线移动鼠标 · 点击确认 · Esc 取消'
-              : `单面挤出 ${mesh.distance.toFixed(3)} m · ${mesh.distance > 0 ? '点击确认' : '请向外移动'} · Esc 取消`
-          : mesh.selected
-            ? `已选中 1 个${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]} · Esc 清除选择`
-            : `在 3D 中选择${{ vertex: '顶点', edge: '边', face: '面' }[mesh.mode]}`
-        : drawTool
-          ? drawing.feedback
-          : placement.feedback,
+    feedback: mesh ? meshFeedback(mesh) : drawTool ? drawing.feedback : placement.feedback,
     startDrawing,
     startPlacement,
     capturedNode: placement.capturedNode,

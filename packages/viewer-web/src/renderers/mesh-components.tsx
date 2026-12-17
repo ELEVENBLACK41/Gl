@@ -1,9 +1,8 @@
 /** 在构件局部空间绘制拓扑组件，通过可见表面和屏幕距离分派命中 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
-import { Line } from '@react-three/drei/core/Line'
 import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import {
   BufferAttribute,
   BufferGeometry,
@@ -11,7 +10,11 @@ import {
   type Intersection,
   Matrix4,
   type Raycaster,
+  type Vector3,
 } from 'three'
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { MeshGizmo } from './mesh-gizmo'
 import { buildMeshMarkers, type MeshProps, pickComponent } from './mesh-picking'
 import { useFaceExtrusion } from './use-face-extrusion'
@@ -35,6 +38,68 @@ function MarkerGeometry({ positions }: { positions: Float32Array }) {
 
 /* 辅助图形只参与深度绘制，拾取统一交给局部根 */
 function ignorePick() {}
+
+/** points 每两个局部端点组成一条边，color 来自主题，highlight 区分基础边线与悬停或选中边 */
+function MeshEdges({
+  points,
+  color,
+  highlight = false,
+}: {
+  points: readonly Vector3[]
+  color: string
+  highlight?: boolean
+}) {
+  const invalidate = useThree(/** 局部坐标写入后请求按需绘制 */ (state) => state.invalidate)
+  const material = useMemo(
+    /** 线材质独立于端点，拖动和挤出都不触发着色程序重新编译 */
+    () =>
+      new LineMaterial({
+        linewidth: highlight ? 4 : 1.5,
+        toneMapped: false,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: highlight ? -2 : -1,
+      }),
+    [highlight],
+  )
+  const { line, positions } = useMemo(
+    /** 仅边数变化时重新分配端点缓冲，起点和终点共享同一份交错数据 */
+    () => {
+      const positions = new Float32Array(points.length * 3)
+      const geometry = new LineSegmentsGeometry().setPositions(positions)
+      return { line: new LineSegments2(geometry, material), positions }
+    },
+    [points.length, material],
+  )
+
+  useLayoutEffect(
+    /** 提交后更新坐标和裁剪范围，避免并发渲染修改上一帧 */
+    () => {
+      for (const [index, point] of points.entries()) point.toArray(positions, index * 3)
+      const { geometry } = line
+      geometry.getAttribute('instanceStart').needsUpdate = true
+      geometry.computeBoundingBox()
+      geometry.computeBoundingSphere()
+      invalidate()
+    },
+    [line, positions, points, invalidate],
+  )
+  useEffect(
+    /** 边数改变或退出编辑时释放旧几何 */
+    () => () => line.geometry.dispose(),
+    [line],
+  )
+  useEffect(
+    /** 只在当前边线层卸载或材质替换时释放材质 */
+    () => () => material.dispose(),
+    [material],
+  )
+
+  return (
+    /** 宽线按当前视口分辨率绘制，仍由组件根统一拾取 */
+    <primitive object={line} material-color={color} raycast={ignorePick} />
+  )
+}
 
 /* geometry 和 faceAt 共用正式三角化，提取 id 对应的全部三角形 */
 function facePositions({ geometry, faceAt }: MeshProps, id: string) {
@@ -113,16 +178,7 @@ export function MeshComponents(props: MeshProps) {
     if (mode === 'edge')
       return (
         /* 突出实际边段 */
-        <Line
-          points={edges[index]!}
-          lineWidth={4}
-          color={color}
-          raycast={ignorePick}
-          toneMapped={false}
-          depthWrite={false}
-          polygonOffset
-          polygonOffsetFactor={-2}
-        />
+        <MeshEdges points={edges[index]!} color={color} highlight />
       )
     if (mode === 'vertex')
       return (
@@ -170,17 +226,7 @@ export function MeshComponents(props: MeshProps) {
       onPointerOut={leave}
     >
       {/* 仅绘制真实边，深度测试保留前景遮挡 */}
-      <Line
-        segments
-        points={segments}
-        lineWidth={1.5}
-        color={colors.base}
-        raycast={ignorePick}
-        toneMapped={false}
-        depthWrite={false}
-        polygonOffset
-        polygonOffsetFactor={-1}
-      />
+      <MeshEdges points={segments} color={colors.base} />
       {mode === 'vertex' && (
         /* 角点标记按像素显示 */
         <points raycast={ignorePick}>

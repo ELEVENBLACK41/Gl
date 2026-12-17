@@ -1,5 +1,5 @@
 /** 在视口锚点展示插件动作，菜单切换时保留键盘入口 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import { ChevronDownIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
@@ -15,17 +15,38 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@gl/ui-web/components/tooltip'
-import { Fragment, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Fragment,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import type { ActionView, NodeAction } from '../selection/node-actions'
 
 export interface NodeMenu {
   label: string
   feedback?: string | null
   invalid?: boolean
+  feedbackSource?: {
+    subscribe: (notify: () => void) => () => void
+    getSnapshot: () => { feedback: string; invalid: boolean }
+  }
   actions: readonly NodeAction[]
   attributes?: Record<`data-${string}`, string | null | undefined>
   focusAction?: string
   focusOnMount?: boolean
+}
+
+/** source 提供本次手势的提示和错误状态，数值变化不重建菜单按钮与快捷键 */
+function MeshFeedback({ source }: { source: NonNullable<NodeMenu['feedbackSource']> }) {
+  const { feedback, invalid } = useSyncExternalStore(
+    source.subscribe,
+    source.getSnapshot,
+    source.getSnapshot,
+  )
+  return <span className={invalid ? 'text-destructive' : undefined}>{feedback}</span>
 }
 
 /* menu 是本次选择的操作集，view 决定平面或三维布局，openView 在动作执行前切换工作视口 */
@@ -144,14 +165,19 @@ export function NodeActionMenu({
           },
         )}
         {/* 跟随操作栏的提示不参与菜单测量，鼠标可穿透到下方的网格 */}
-        {menu.feedback && (
+        {(menu.feedbackSource || menu.feedback) && (
           <p
             role="status"
             className={`pointer-events-none absolute top-full left-1/2 mt-1 w-max -translate-x-1/2 whitespace-nowrap rounded-full border border-border/50 bg-background/90 px-3 py-1 text-center text-[10px] font-medium tabular-nums shadow-sm backdrop-blur-md ${
               menu.invalid ? 'text-destructive' : 'text-muted-foreground'
             }`}
           >
-            {menu.feedback}
+            {menu.feedbackSource ? (
+              /** 仅提示内容订阅当前构件的实时预览 */
+              <MeshFeedback source={menu.feedbackSource} />
+            ) : (
+              menu.feedback
+            )}
           </p>
         )}
       </div>
