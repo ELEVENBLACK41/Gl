@@ -1,8 +1,13 @@
-/** 验证场景加载和正式提交的节点索引完整性与快照引用 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/** 验证场景加载、正式提交、快照引用与文档历史 */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import { expect, test, vi } from 'vitest'
-import { createSceneStore, NodeRegistry, validateSceneDocument } from '../src/index.js'
+import {
+  createSceneStore,
+  getFloorContext,
+  NodeRegistry,
+  validateSceneDocument,
+} from '../src/index.js'
 import { BaseNodeSchema } from '../src/schema/index.js'
 
 const registry = new NodeRegistry()
@@ -173,4 +178,120 @@ test('对已发布快照再次校验返回可独立编辑的文档', () => {
   expect(result.data.nodes.root).not.toBe(before.nodes.root)
   result.data.nodes.root!.label = '修改'
   expect(before.nodes.root?.label).toBeUndefined()
+})
+
+/** 新构件只注册数据定义，新增和已有节点的关联修改共用同一步历史 */
+test('跨类型批量提交、撤销和重做同步发布原始快照与历史状态', () => {
+  const local = new NodeRegistry()
+  local.register({ type: 'test', schema: BaseNodeSchema })
+  local.register({ type: 'extension', schema: BaseNodeSchema })
+  const store = createSceneStore(readScene(['root', 'child']), local)
+  const before = store.getState()
+  const context = getFloorContext(before, local)
+  const initial = store.getHistoryState()
+  expect(initial).toEqual({ canUndo: false, canRedo: false, revision: 0 })
+  const notify = vi.fn()
+  const unsubscribe = store.subscribe(
+    /** 在通知期间同时读取 current、previous 对应的文档与本次发布的历史状态 */
+    (current, previous) => {
+      expect(store.getState()).toBe(current)
+      notify(current, previous, store.getHistoryState())
+    },
+  )
+  expect(store.undo()).toBe(false)
+  expect(store.redo()).toBe(false)
+  expect(store.getHistoryState()).toBe(initial)
+  const result = store.applyNodeChanges(
+    [{ id: 'new', type: 'extension', parentId: 'root' }],
+    [{ ...before.nodes.root!, linked: 'new' }],
+  )
+  if (!result.success) throw result.error
+  const after = result.data
+  expect(after.nodes.child).toBe(before.nodes.child)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
+  expect(getFloorContext(store.getState(), local)).toBe(context)
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(after)
+  expect(store.getInitialState()).toBe(before)
+  expect(Object.isFrozen(after)).toBe(true)
+  expect(Object.keys(after).sort()).toEqual(['nodes', 'rootNodeIds', 'schemaVersion', 'units'])
+  expect(notify.mock.calls).toEqual([
+    [after, before, { canUndo: true, canRedo: false, revision: 1 }],
+    [before, after, { canUndo: false, canRedo: true, revision: 2 }],
+    [after, before, { canUndo: true, canRedo: false, revision: 3 }],
+  ])
+  unsubscribe()
+  store.undo()
+  expect(notify).toHaveBeenCalledTimes(3)
+})
+
+/** 同一回调沿用 Zustand 的去重规则，任一取消函数都能移除该订阅 */
+test('重复订阅同一回调只通知一次，取消后可重新订阅', () => {
+  const store = createSceneStore(readScene(['root']), registry)
+  const notify = vi.fn()
+  store.subscribe(notify)
+  const off = store.subscribe(notify)
+  store.updateNode('root', { label: 'A' })
+  expect(notify).toHaveBeenCalledTimes(1)
+  off()
+  store.undo()
+  expect(notify).toHaveBeenCalledTimes(1)
+  store.subscribe(notify)
+  store.redo()
+  expect(notify).toHaveBeenCalledTimes(2)
+})
+
+/** 两个会话即使加载同一输入也不能共享历史，只有实际发布才分叉 */
+test('空批次、等值和校验失败保留重做，另一文档独立推进', () => {
+  const input = readScene(['root'])
+  const a = createSceneStore(input, registry)
+  const b = createSceneStore(input, registry)
+  a.updateNode('root', { label: 'A' })
+  const saved = a.getState()
+  a.undo()
+  const status = a.getHistoryState()
+  const notify = vi.fn()
+  a.subscribe(notify)
+  b.updateNode('root', { label: 'B' })
+  expect(a.addNodes([]).success).toBe(true)
+  expect(a.updateNode('root', {})).toBe(true)
+  expect(a.addNode({ id: 'orphan', type: 'test', parentId: 'missing' }).success).toBe(false)
+  expect(a.getHistoryState()).toBe(status)
+  expect(notify).not.toHaveBeenCalled()
+  expect(a.redo()).toBe(true)
+  expect(a.getState()).toBe(saved)
+  a.undo()
+  a.updateNode('root', { label: 'C' })
+  expect(a.redo()).toBe(false)
+  expect(a.getHistoryState()).toEqual({ canUndo: true, canRedo: false, revision: 5 })
+  expect(b.getState().nodes.root?.label).toBe('B')
+  expect(b.getHistoryState().revision).toBe(1)
+  b.undo()
+  expect(a.getState().nodes.root?.label).toBe('C')
+})
+
+/** 超过容量后逐步检查两端边界，空跳转不能增加序号或发布次数 */
+test('仅保留最近 50 步，完整撤销重做复用各次提交的快照', () => {
+  const store = createSceneStore(readScene(['root']), registry)
+  const snapshots = [store.getState()]
+  const notify = vi.fn()
+  store.subscribe(notify)
+  for (let i = 1; i <= 55; i++) {
+    expect(store.updateNode('root', { value: i })).toBe(true)
+    snapshots.push(store.getState())
+  }
+  for (let i = 54; i >= 5; i--) {
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(snapshots[i])
+  }
+  expect(store.undo()).toBe(false)
+  expect(store.getHistoryState()).toEqual({ canUndo: false, canRedo: true, revision: 105 })
+  for (let i = 6; i <= 55; i++) {
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(snapshots[i])
+  }
+  expect(store.redo()).toBe(false)
+  expect(store.getHistoryState()).toEqual({ canUndo: true, canRedo: false, revision: 155 })
+  expect(notify).toHaveBeenCalledTimes(155)
 })

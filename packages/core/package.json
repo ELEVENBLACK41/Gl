@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "earcut": "3.2.4",
+    "history-adapter": "2.1.1",
     "polyclip-ts": "0.16.8",
     "robust-predicates": "3.0.3",
     "zustand": "catalog:",
