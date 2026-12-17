@@ -1,5 +1,5 @@
 /** 从 Block 拓扑派生楼层占用和俯视投影，保留斜面悬挑及竖直拉伸体凹口 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 import {
   CONTACT_TOLERANCE,
   cornerTurn,
@@ -10,8 +10,8 @@ import {
   getVolumeCorners,
 } from '@gl/core'
 import type { BlockNode } from './schema.js'
-import { scaledPositions } from './validate-block-orientation.js'
-import { getBlockPrismProfile, hasSlopedFace } from './validate-block-prism.js'
+import { getBlockPrismProfile } from './validate-block-prism.js'
+import { blockShape } from './validate-block-solid.js'
 
 /* points 为凸体局部 XZ 投影，单调链去除重复点和共线中间点，避免把斜面内部点作为吸附角 */
 function convexProjection(points: FloorPlanPoint[]) {
@@ -55,7 +55,8 @@ export function getBlockPlacementVolume(node: BlockNode): FloorPlacementVolume {
   }
 
   const { vertices, faces } = node.topology
-  if (hasSlopedFace(faces, scaledPositions(vertices))) {
+  const shape = blockShape(node.topology)
+  if (shape.kind !== 'prism') {
     const indices = new Map<string, number>()
     const projected: FloorPlanPoint[] = []
     const corners = vertices.map(
@@ -71,6 +72,28 @@ export function getBlockPlacementVolume(node: BlockNode): FloorPlacementVolume {
       /* 顶点引用已在领域校验中确认 */
       ({ vertexIds }) => vertexIds.map(/* id 对应共享顶点 */ (id) => indices.get(id)!),
     )
+    if (shape.kind === 'compound') {
+      const { footprint, parts } = shape.columns
+      return {
+        levelId,
+        boundary: { vertices: corners, faces: rings },
+        footprint: {
+          outer: footprint.outer.map(toFloorPoint),
+          holes: footprint.holes?.map(/* ring 是投影内孔 */ (ring) => ring.map(toFloorPoint)),
+        },
+        parts: parts.map(
+          /* part 的上下端共享同一放置变换 */ (part) => ({
+            faces: part.faces,
+            vertices: part.vertices.map(
+              /* 只在楼层变换时应用节点高度 */ ([x, y, z]) => {
+                const [px, pz] = toFloorPoint([x, z])
+                return [px, position[1] + y, pz] as const
+              },
+            ),
+          }),
+        ),
+      }
+    }
     return {
       levelId,
       footprint: { outer: convexProjection(projected).map(toFloorPoint) },

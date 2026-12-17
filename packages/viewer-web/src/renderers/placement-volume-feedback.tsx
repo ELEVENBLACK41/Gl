@@ -1,5 +1,5 @@
 /** 按实际楼层占用体绘制摆放反馈，保留异形构件的凹角和孔洞 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlacementVolume, type FloorPlanRing, getAxisAlignedBounds } from '@gl/core'
 import { useMemo } from 'react'
@@ -32,9 +32,11 @@ const footprintFragmentShader = /* glsl */ `
 /* 反馈轮廓和底面不参与指针射线拾取 */
 function skipPlacementRaycast() {}
 
-/* volume 是楼层局部凸体，沿面环生成一次真实棱线，供摆放反馈复用 */
-export function buildConvexFeedback(volume: Extract<FloorPlacementVolume, { convex: unknown }>) {
-  const { vertices, faces } = volume.convex
+/* volume 使用楼层局部原始面环，剖分接缝不参与反馈，沿面环生成一次真实棱线，供摆放反馈复用 */
+export function buildConvexFeedback(
+  volume: Extract<FloorPlacementVolume, { convex: unknown } | { boundary: unknown }>,
+) {
+  const { vertices, faces } = 'boundary' in volume ? volume.boundary : volume.convex
   const bounds = getAxisAlignedBounds(volume)
   /* range 是楼层内的轴向区间，先折半避免同号大坐标求和溢出 */
   function middle(range: readonly [number, number]) {
@@ -77,7 +79,7 @@ function PolygonVolumeFeedback({
   const { shape, edges, origin, scale } = useMemo(
     /* 凸体按包围盒居中，竖直拉伸体沿用外环首点 */
     () => {
-      if ('convex' in volume) return buildConvexFeedback(volume)
+      if ('convex' in volume || 'boundary' in volume) return buildConvexFeedback(volume)
       const { outer, holes = [] } = volume.footprint
       const [x, z] = outer[0]!
       const height = volume.maxY - volume.minY

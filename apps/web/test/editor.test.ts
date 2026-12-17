@@ -1,5 +1,5 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import { createWallNode, wallDefinition } from '@gl/architecture'
 import {
@@ -9,7 +9,7 @@ import {
   getFloorContext,
   validateSceneDocument,
 } from '@gl/core'
-import { createDrawToolCursor, getFloorMoveTarget } from '@gl/editor-web'
+import { createDrawToolCursor, getFloorMoveTarget, resolveFloorMove } from '@gl/editor-web'
 import {
   type BlockNode,
   blockDefinition,
@@ -359,7 +359,7 @@ test('组件旋转按释放时占用复核，重开保留原组件和整体朝�
       ...forward,
       angle: 120 * (Math.PI / 12),
     }),
-  ).toBeNull()
+  ).toContain('穿插')
   expect(
     operations.commitComponentRotation(
       baseReference,
@@ -809,4 +809,128 @@ test('单面挤出预览隔离，拒绝过期选择和冲突，只发布一次�
   const saved = store.getState().nodes[source.id] as BlockNode
   expect(saved.topology.faces).toHaveLength(10)
   expect(resolveBlockSelection(saved, face)?.anchor).toEqual([1.5, 1, 0])
+})
+
+/* 同一悬挑以底板贴合提交，重开后继续移动 */
+test('悬挑预览和提交使用真实净空，重开保留面 ID 与楼层移动能力', () => {
+  const { store, operations, level, registry } = session()
+  const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+  const top = { nodeId: block.id, mode: 'face' as const, selected: 'top' }
+  const up = extrudeBlockSelection(block, top, 1)
+  if (!up.success) throw new Error(up.issue.message)
+  const ids = new Set<string>()
+  for (const {
+    id,
+    position: [x, y],
+  } of up.data.topology.vertices)
+    if (x === 1 && y >= 2) ids.add(id)
+  const side = up.data.topology.faces.find(
+    /* 只选新增的 +X 侧壁 */ (f) => f.vertexIds.every(/* id 指向分段点 */ (id) => ids.has(id)),
+  )!
+  const face = { ...top, selected: side.id }
+  const other = createBlockNode({ parentId: level, position: [1.5, 0, 0], size: [0.5, 2, 0.5] })
+  expect(store.addNodes([up.data, other]).success).toBe(true)
+  const source = store.getState().nodes[block.id] as BlockNode
+  const preview = extrudeBlockSelection(source, face, 1)
+  const publish = vi.fn()
+  store.subscribe(publish)
+  expect(operations.previewMeshTranslation(source, preview).reason).toBeNull()
+  expect(publish).not.toHaveBeenCalled()
+  expect(operations.commitBlockExtrusion(baseReference, source, face, 1)).toBeNull()
+  expect(publish).toHaveBeenCalledTimes(1)
+  const reopened = createSceneStore(JSON.parse(JSON.stringify(store.getState())), registry)
+  const restored = reopened.getState().nodes[block.id] as BlockNode
+  expect(resolveBlockSelection(restored, face)?.anchor).toEqual([2, 2.5, 0])
+  const raised: BlockNode = { ...other, position: [1.5, 0.01, 0] }
+  expect(
+    checkFloorPlacement(raised, reopened.getState(), registry, { movingNodeId: other.id }).status,
+  ).toBe('conflict')
+  const next = createEditorOperations(reopened, registry, /* 重开后仍选择原楼层 */ () => level)
+  const target = getFloorMoveTarget(restored, registry)!
+  const lower = structuredClone(restored)
+  for (const v of lower.topology.vertices) if (v.position[1] === 2) v.position[1] = 1.75
+  expect(blockDefinition.floorplan(lower)).toEqual(blockDefinition.floorplan(restored))
+  expect(resolveFloorMove(target, lower, [3, 0, 0], registry).status).toBe('rejected')
+  expect(next.commitNodeMove(target, [3, 0, 0])).toBeNull()
+  expect(next.commitNodeMove(target, [4, 0, 0])).toBeTruthy()
+  const invalid = JSON.parse(JSON.stringify(reopened.getState()))
+  invalid.nodes[block.id].topology.faces.pop()
+  expect(validateSceneDocument(invalid, registry).success).toBe(false)
+})
+
+/* 连续确认两段、错移顶面再从新增侧壁继续编辑，每步只能发布一次 */
+test('分段斜柱与局部悬挑分别重开后仍可继续编辑', () => {
+  for (const sloped of [true, false]) {
+    const { store, registry, operations, level } = session()
+    const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+    expect(store.addNode(block).success).toBe(true)
+    const publish = vi.fn()
+    store.subscribe(publish)
+    const top = { nodeId: block.id, mode: 'face' as const, selected: 'top' }
+    /* 只从刚提交的快照取下次操作的源 */
+    function current() {
+      return store.getState().nodes[block.id] as BlockNode
+    }
+    expect(operations.commitBlockExtrusion(baseReference, current(), top, 1)).toBeNull()
+    expect(publish).toHaveBeenCalledTimes(1)
+    if (sloped) {
+      expect(operations.commitBlockExtrusion(baseReference, current(), top, 1)).toBeNull()
+      expect(publish).toHaveBeenCalledTimes(2)
+      expect(
+        operations.commitBlockTranslation(baseReference, current(), top, [0.5, 0, 0]),
+      ).toBeNull()
+    }
+    const source = current()
+    const side = source.topology.faces.slice(-4).find(
+      /* 右侧壁的中心位于正 X 半轴 */ (f) => {
+        const anchor = resolveBlockSelection(source, { ...top, selected: f.id })!.anchor
+        return anchor[0] >= 1 && anchor[2] === 0
+      },
+    )!
+    const face = { ...top, selected: side.id }
+    expect(operations.commitBlockExtrusion(baseReference, source, face, 1)).toBeNull()
+    expect(publish).toHaveBeenCalledTimes(sloped ? 4 : 2)
+    const reopened = createSceneStore(JSON.parse(JSON.stringify(store.getState())), registry)
+    const restored = reopened.getState().nodes[block.id] as BlockNode
+    expect(restored.topology).toEqual(current().topology)
+    expect(resolveBlockSelection(restored, face)).toBeDefined()
+    const next = createEditorOperations(reopened, registry, /* 重开后选择原楼层 */ () => level)
+    const changes = vi.fn()
+    reopened.subscribe(changes)
+    expect(next.commitBlockExtrusion(baseReference, restored, face, 0.25)).toBeNull()
+    expect(changes).toHaveBeenCalledTimes(1)
+  }
+})
+
+/* 原始角与安全角分离，吸附越界后回拖，释放只复算最终输入 */
+test('越界预览不发布，松手不能提交受限角，回拖后允许确认', () => {
+  const { store, operations, level } = session()
+  const block = createBlockNode({ parentId: level, size: [2, 2, 2] })
+  expect(store.addNode(block).success).toBe(true)
+  const source = store.getState().nodes[block.id] as BlockNode
+  const face = { nodeId: source.id, mode: 'face' as const, selected: 'top' }
+  const publish = vi.fn()
+  store.subscribe(publish)
+  for (const sign of [1, -1]) {
+    for (const degree of [90, 115, 375]) {
+      const raw = { axis: 'x' as const, angle: (sign * degree * Math.PI) / 180 }
+      const result = rotateBlockComponents(source, face, raw)
+      if (result.success || !('preview' in result)) throw new Error('越界时未生成安全预览')
+      const preview = operations.previewMeshTranslation(source, result)
+      expect(preview.candidate).toBe(result.preview)
+      expect(preview.reason).toContain('松手取消')
+      expect(operations.commitComponentRotation(baseReference, source, face, raw)).toContain('竖直')
+      expect(store.getState().nodes[block.id]).toBe(source)
+    }
+  }
+  expect(publish).not.toHaveBeenCalled()
+  const legal = { axis: 'x' as const, angle: Math.PI / 12 }
+  const preview = operations.previewMeshTranslation(
+    source,
+    rotateBlockComponents(source, face, legal),
+  )
+  expect(preview.reason).toBeNull()
+  expect(operations.commitComponentRotation(baseReference, source, face, legal)).toBeNull()
+  expect(store.getState().nodes[block.id]).toEqual(preview.candidate)
+  expect(publish).toHaveBeenCalledTimes(1)
 })

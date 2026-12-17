@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 /** 根据构件注册能力确定楼层移动目标，提交前核对源节点并保留原高度 */
 
 import type { FloorPlacementVolume, FloorPlanRing, NodeRegistry, SceneSnapshot } from '@gl/core'
@@ -54,6 +54,22 @@ function sameRing(first: FloorPlanRing, second: FloorPlanRing) {
 
 /* 核对手势开始时的 source 和提交时的 current，轮廓、孔洞或高度变化均需重新取点 */
 function sameVolume(source: FloorPlacementVolume, current: FloorPlacementVolume) {
+  if ('boundary' in source || 'boundary' in current) {
+    if (!('boundary' in source && 'boundary' in current)) return false
+    const before = source.boundary,
+      after = current.boundary
+    /* 同一顶点集合可能形成不同的凹体，逐环确认连接关系 */
+    return (
+      before.vertices.length === after.vertices.length &&
+      before.faces.length === after.faces.length &&
+      before.vertices.every(/* p 为起始边界点 */ (p, i) => sameVector(p, after.vertices[i]!)) &&
+      before.faces.every(
+        /* ring 依次引用边界点 */ (ring, i) =>
+          ring.length === after.faces[i]!.length &&
+          ring.every(/* id 为共享顶点序号 */ (id, j) => id === after.faces[i]![j]),
+      )
+    )
+  }
   if ('convex' in source || 'convex' in current) {
     if (!('convex' in source && 'convex' in current)) return false
     /* 相同投影下斜面仍可改变，凸体的空间范围由全部顶点确定 */

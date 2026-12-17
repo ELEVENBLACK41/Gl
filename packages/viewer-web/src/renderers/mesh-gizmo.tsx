@@ -1,5 +1,5 @@
 /** 在当前组件的局部锚点绘制世界尺寸固定的三轴、平面、旋转弧和缩放点 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import { useRef, useState } from 'react'
@@ -32,24 +32,27 @@ const handles = [
 ] as const
 const material = { depthTest: false, depthWrite: false, transparent: true, toneMapped: false }
 
-/* axis 为当前颜色组，translationOnly 指定仅平移时可用的局部方向，绘制和拾取共用结果 */
+/* axis 为当前颜色组，translationOnly 指定单点平移轴，constraints 分别限制边面变换，绘制和拾取共用结果 */
 export function meshMoveConstraints(
   axis: 'x' | 'y' | 'z',
   translationOnly?: Gizmo['translationOnly'],
+  constraints?: Gizmo['constraints'],
 ) {
   const plane = axis === 'x' ? 'yz' : axis === 'y' ? 'xz' : 'xy'
+  const axes = translationOnly ?? constraints?.move
   const available =
-    !translationOnly ||
-    (axis === 'x'
-      ? translationOnly.y && translationOnly.z
-      : axis === 'y'
-        ? translationOnly.x && translationOnly.z
-        : translationOnly.x && translationOnly.y)
+    !axes || (axis === 'x' ? axes.y && axes.z : axis === 'y' ? axes.x && axes.z : axes.x && axes.y)
   return {
-    move: !translationOnly || translationOnly[axis] ? axis : undefined,
-    plane: available ? plane : undefined,
-    rotate: translationOnly ? undefined : (`rotate-${axis}` as const),
-    scale: translationOnly ? undefined : (`scale-${axis}` as const),
+    move: axes?.[axis] === false ? undefined : axis,
+    plane: (constraints?.planes[plane] ?? available) ? plane : undefined,
+    rotate:
+      translationOnly || constraints?.rotate?.[axis] === false
+        ? undefined
+        : (`rotate-${axis}` as const),
+    scale:
+      translationOnly || constraints?.scale?.[axis] === false
+        ? undefined
+        : (`scale-${axis}` as const),
   } as const
 }
 
@@ -167,8 +170,9 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
               const { move, plane, rotate, scale } = meshMoveConstraints(
                 axis,
                 gizmo.translationOnly,
+                gizmo.constraints,
               )
-              if (!move && !plane) return null
+              if (!move && !plane && !rotate && !scale) return null
               /* handle 区分同一轴上的不同操作，只有当前命中的部件高亮 */
               function color(handle: MeshMoveDrag['constraint']) {
                 if (active === handle) return colors.active
@@ -177,23 +181,27 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
               return (
                 <group key={axis} renderOrder={1000}>
                   {/* 轴杆、箭头和独立缩放点 */}
-                  {move && (
+                  {(move || scale) && (
                     <group rotation={rotation} renderOrder={1000}>
-                      <mesh position={[0, gizmoLength * 0.4, 0]} raycast={ignorePick}>
-                        <cylinderGeometry
-                          args={[radius * 0.35, radius * 0.35, gizmoLength * 0.8, 12]}
-                        />
-                        <meshBasicMaterial {...material} color={color(move)} />
-                      </mesh>
-                      <mesh position={[0, gizmoLength * 0.9, 0]} raycast={ignorePick}>
-                        <coneGeometry args={[radius * 1.6, gizmoLength * 0.2, 24]} />
-                        <meshBasicMaterial {...material} color={color(move)} />
-                      </mesh>
-                      {/* 轴向悬停热区 */}
-                      <mesh position={[0, gizmoLength / 2, 0]} userData={{ handle: move }}>
-                        <cylinderGeometry args={[radius * 3, radius * 3, gizmoLength, 12]} />
-                        <meshBasicMaterial visible={false} />
-                      </mesh>
+                      {move && (
+                        <>
+                          <mesh position={[0, gizmoLength * 0.4, 0]} raycast={ignorePick}>
+                            <cylinderGeometry
+                              args={[radius * 0.35, radius * 0.35, gizmoLength * 0.8, 12]}
+                            />
+                            <meshBasicMaterial {...material} color={color(move)} />
+                          </mesh>
+                          <mesh position={[0, gizmoLength * 0.9, 0]} raycast={ignorePick}>
+                            <coneGeometry args={[radius * 1.6, gizmoLength * 0.2, 24]} />
+                            <meshBasicMaterial {...material} color={color(move)} />
+                          </mesh>
+                          {/* 轴向悬停热区 */}
+                          <mesh position={[0, gizmoLength / 2, 0]} userData={{ handle: move }}>
+                            <cylinderGeometry args={[radius * 3, radius * 3, gizmoLength, 12]} />
+                            <meshBasicMaterial visible={false} />
+                          </mesh>
+                        </>
+                      )}
                       {/* 缩放点与独立热区 */}
                       {scale && (
                         <>

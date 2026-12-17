@@ -1,5 +1,5 @@
 /** 验证单个竖直拉伸体的外环、共面分片和不支持的几何边界 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import {
   checkFloorPlacement,
@@ -112,7 +112,7 @@ test('锚点保留端面和侧面上的极端常量坐标', () => {
   expect(anchor('side-1')?.[0]).toBe(Number.MAX_VALUE)
 })
 
-/* 三角面始终共面，但上下端面都有分片时，抬高中心点仍需通过凸体校验 */
+/* 三角面始终共面，抬高中心点形成的合法尖顶仍有共面底面分片 */
 test('分片中心点的共面方向与实际实体许可分开判断', () => {
   const topology = prism(
     [
@@ -140,6 +140,9 @@ test('分片中心点的共面方向与实际实体许可分开判断', () => {
   const node = blockWith(topology)
   const center = node.topology.vertices.find(/* 只抬高顶面中心 */ (v) => v.id === 't4')!
   center.position[1] += 0.5
+  expect(validateBlockPrism(node.topology).success).toBe(false)
+  expect(BlockNodeSchema.safeParse(node).success).toBe(true)
+  center.position[1] = -1
   expect(BlockNodeSchema.safeParse(node).success).toBe(false)
 })
 

@@ -8,7 +8,7 @@
  *
  *
  * 同层摆放先用轴对齐包围盒筛选，再检查旋转占地的分离轴 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import {
   type BoxBounds,
@@ -18,7 +18,7 @@ import {
   overlaps,
 } from './aabb.js'
 import { overlapsPolygons } from './polygon.js'
-import { overlapsPolyhedra } from './polyhedron.js'
+import { overlapsCompound, overlapsPolyhedra } from './polyhedron.js'
 
 /* 将 other 投影到 base 的局部长宽轴，两轴都重叠才通过该矩形的分离轴检查 */
 function overlapsLocalAxes(base: BoxBounds, other: BoxBounds) {
@@ -46,7 +46,7 @@ function overlapsLocalAxes(base: BoxBounds, other: BoxBounds) {
 export function overlapsFloorVolumes(
   first: FloorBounds | ConvexBounds,
   second: FloorBounds | ConvexBounds,
-) {
+): boolean {
   if (
     !overlaps(first.y, second.y) ||
     !overlaps(first.x, second.x) ||
@@ -54,6 +54,9 @@ export function overlapsFloorVolumes(
   ) {
     return false
   }
+  /* 先排除整体包围盒，再逐片复用三维判定，不能把俯视轮廓沿高度填实 */
+  if (('parts' in first && first.parts) || ('parts' in second && second.parts))
+    return overlapsCompound(first, second)
   if ('convex' in first) return overlapsPolyhedra(first, second)
   if ('convex' in second) return overlapsPolyhedra(second, first)
   if (first.footprint || second.footprint) {

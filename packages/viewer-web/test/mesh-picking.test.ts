@@ -1,5 +1,5 @@
 /** 回归透视下的像素距离、表面遮挡及大偏移几何精度 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import {
   BoxGeometry,
@@ -209,4 +209,73 @@ test('以透视校正后的三维交点复核可见性', () => {
   expect(hit?.point.x).toBeCloseTo(0, 10)
   expect(hit?.point.z).toBeCloseTo(-6, 10)
   expect(pick([-1, 0, -0.05], [1, 0, -0.05])).toBeUndefined()
+})
+
+/* 两个凸片共享内侧竖面，反馈只描绘原始外壳的十二条棱线 */
+test('复合占用反馈不绘制内部接缝', () => {
+  /* left、right 是长方体的左右端，面环按共边反向排列 */
+  function box(left: number, right: number) {
+    return {
+      vertices: [
+        [left, 0, 0],
+        [right, 0, 0],
+        [right, 0, 1],
+        [left, 0, 1],
+        [left, 1, 0],
+        [right, 1, 0],
+        [right, 1, 1],
+        [left, 1, 1],
+      ],
+      faces: [
+        [0, 1, 2, 3],
+        [4, 7, 6, 5],
+        [0, 4, 5, 1],
+        [1, 5, 6, 2],
+        [2, 6, 7, 3],
+        [3, 7, 4, 0],
+      ],
+    } as const
+  }
+  const { edges } = buildConvexFeedback({
+    levelId: 'level',
+    footprint: {
+      outer: [
+        [0, 0],
+        [2, 0],
+        [2, 1],
+        [0, 1],
+      ],
+    },
+    parts: [box(0, 1), box(1, 2)],
+    boundary: box(0, 2),
+  })
+  expect(edges).toHaveLength(72)
+})
+
+/* 平面约束由领域给出，不能因单轴不可用同时移除合法的斜向操作 */
+test('边面各操作只生成可用的手柄与命中标识', () => {
+  const constraints = {
+    move: { x: false, y: false, z: true },
+    planes: { xy: true, xz: false, yz: false },
+    rotate: { x: true, y: false, z: false },
+    scale: { x: true, y: false, z: true },
+  }
+  expect(meshMoveConstraints('x', undefined, constraints)).toEqual({
+    move: undefined,
+    plane: undefined,
+    rotate: 'rotate-x',
+    scale: 'scale-x',
+  })
+  expect(meshMoveConstraints('y', undefined, constraints)).toEqual({
+    move: undefined,
+    plane: undefined,
+    rotate: undefined,
+    scale: undefined,
+  })
+  expect(meshMoveConstraints('z', undefined, constraints)).toEqual({
+    move: 'z',
+    plane: 'xy',
+    rotate: undefined,
+    scale: 'scale-z',
+  })
 })

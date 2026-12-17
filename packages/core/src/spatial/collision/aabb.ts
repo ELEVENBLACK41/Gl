@@ -1,5 +1,5 @@
 /** 计算楼层占用体的轴对齐包围盒，并按米制接触容差判断区间重叠 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, FloorPlanPolygon } from './polygon.js'
 
@@ -50,8 +50,29 @@ export interface FloorConvex {
   readonly footprint: FloorPlanPolygon
 }
 
+/* 一般实体保留独立凸片，投影只参与显示和对齐 */
+export interface FloorCompound {
+  readonly boundary: Pick<ConvexPolyhedron, 'vertices' | 'faces'>
+  readonly parts: readonly ConvexPolyhedron[]
+  readonly footprint: FloorPlanPolygon
+}
+
 /* 从 volume 的实际顶点、外环或长方体尺寸计算楼层局部轴对齐包围盒 */
-export function getAxisAlignedBounds(volume: FloorBox | FloorPrism | FloorConvex) {
+export function getAxisAlignedBounds(volume: FloorBox | FloorPrism | FloorConvex | FloorCompound) {
+  if ('parts' in volume) {
+    const parts = volume.parts.map(getConvexBounds)
+    /* axis 指向各凸片共用的楼层坐标轴 */
+    function span(axis: 'x' | 'y' | 'z'): Interval {
+      let low = Infinity,
+        high = -Infinity
+      for (const part of parts) {
+        low = Math.min(low, part[axis][0])
+        high = Math.max(high, part[axis][1])
+      }
+      return [low, high]
+    }
+    return { parts, footprint: volume.footprint, x: span('x'), y: span('y'), z: span('z') }
+  }
   if ('convex' in volume) return { ...getConvexBounds(volume.convex), footprint: volume.footprint }
   if ('footprint' in volume) {
     let minX = Infinity

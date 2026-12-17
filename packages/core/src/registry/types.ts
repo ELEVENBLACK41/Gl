@@ -1,10 +1,10 @@
 /** 定义节点注册、平面几何和楼层摆放的公共数据契约 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import type { Immutable } from 'immer'
 import type { z } from 'zod'
 import type { BaseNode, SceneDocument } from '../schema/index.js'
-import type { FloorBox, FloorConvex, FloorPrism } from '../spatial/collision/aabb.js'
+import type { FloorBox, FloorCompound, FloorConvex, FloorPrism } from '../spatial/collision/aabb.js'
 import type { FloorPlanPolygon } from '../spatial/collision/polygon.js'
 
 export type {
@@ -14,7 +14,7 @@ export type {
 } from '../spatial/collision/polygon.js'
 
 /* 楼层局部米制占用体，分别由长方体参数、竖直拉伸轮廓或凸体顶点与面环表达 */
-export type FloorPlacementVolume = (FloorBox | FloorPrism | FloorConvex) & {
+export type FloorPlacementVolume = (FloorBox | FloorPrism | FloorConvex | FloorCompound) & {
   readonly levelId: string
   /* 占用体只近似表达实际形状时标记 */
   readonly approximate?: boolean

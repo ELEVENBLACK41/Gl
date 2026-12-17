@@ -1,5 +1,5 @@
 /** 验证双视口共用草稿、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import { expect, test } from '@playwright/test'
 
@@ -868,7 +868,8 @@ test('网格拾取只选可见组件，面内对角线不可选，平面不接�
   await expect(plan.locator('[data-mesh-edge]')).toHaveCount(0)
   await page.mouse.click(cx, cy - 6)
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2')
-  await checkHandle(7, -6, 'x', 'top-2')
+  /* 沿边自身方向平移会扭曲邻面，保留垂直方向手柄 */
+  await checkHandle(0, -11, 'y', 'top-2')
   await box.click()
   await plan.click({ position: { x: 125, y: 300 } })
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top-2')
@@ -1146,9 +1147,10 @@ test('组件旋转拒绝顶面扭转，侧面吸附、反拖、取消与提交�
   }
   await page.mouse.click(cx, cy - 21)
   await expect(menu).toHaveAttribute('data-mesh-selected', 'top')
-  await grab(-21)
-  await page.mouse.move(cx + 13, cy - 15)
-  await expect(status).toContainText('不共面', { timeout: 2500 })
+  /* 顶面绕 Y 扭转没有合法角度，旧弧线热区不能捕获手势 */
+  await page.mouse.move(cx + 6, cy - 16)
+  await page.mouse.down()
+  await expect(menu).not.toHaveAttribute('data-mesh-constraint')
   await page.mouse.up()
   await expect(path).toHaveAttribute('d', original)
   await page.keyboard.press('Escape')
@@ -1289,4 +1291,129 @@ test('单面挤出跟随鼠标，Esc 恢复，冲突拒绝，确认后保留原�
   await expect(path).toHaveAttribute('d', preview)
   await menu.getByRole('button', { name: '完成网格编辑' }).click()
   await expect(path).toHaveAttribute('d', preview)
+})
+
+/* page 在三维连续选面外挤，再从平面图验证正式凹口的占用 */
+test('新增侧壁可继续挤出 L 形，凹口穿入拒绝、贴边允许', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  /* 偏左放置，让默认相机同时看见 +X 和 +Z 侧壁 */
+  await tool.click()
+  await plan.click({ position: { x: 124, y: 450 } })
+  const boxes = plan.locator('[data-plan-node-id^="box_"]')
+  const path = boxes.first().locator('path')
+  await boxes.first().click()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const status = menu.getByRole('status')
+  const bounds = (await canvas.boundingBox())!
+
+  /* x、y 为画布内确认点，提交后选面身份和二维轮廓应与预览一致 */
+  async function extrude(x: number, y: number) {
+    const selected = (await menu.getAttribute('data-mesh-selected'))!
+    const before = (await path.getAttribute('d'))!
+    await page.keyboard.press('e')
+    await expect(status).toContainText('单面挤出')
+    await page.mouse.move(bounds.x + x, bounds.y + y)
+    await expect(path).not.toHaveAttribute('d', before)
+    const preview = (await path.getAttribute('d'))!
+    await page.mouse.click(bounds.x + x, bounds.y + y)
+    await expect(status).toContainText('已选中 1 个面')
+    await expect(menu).toHaveAttribute('data-mesh-selected', selected)
+    await expect(path).toHaveAttribute('d', preview)
+    return preview
+  }
+
+  await canvas.click({ position: { x: 140, y: 445 } })
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-1')
+  await extrude(215, 445)
+  await canvas.click({ position: { x: 175, y: 455 } })
+  await expect(menu).toHaveAttribute('data-mesh-selected', /^extrude-\d+$/)
+  const outline = await extrude(175, 520)
+  await menu.getByRole('button', { name: '完成网格编辑' }).click()
+  await expect(path).toHaveAttribute('d', outline)
+  expect(outline.match(/[ML]/g)).toHaveLength(6)
+
+  /* 凹口内沿为 x=-3，先让新 Box 穿入 0.5 m，再退到贴边位置重试 */
+  await tool.click()
+  const conflict = page.getByText('与同层构件重叠', { exact: true })
+  await plan.click({ position: { x: 142, y: 503 } })
+  await expect(conflict).toBeVisible()
+  await expect(boxes).toHaveCount(1)
+  await plan.click({ position: { x: 124, y: 503 } })
+  await expect(conflict).toHaveCount(0)
+  await expect(boxes).toHaveCount(2)
+  await expect(boxes.last().locator('path')).toHaveAttribute('d', 'M-4 1 L-3 1 L-3 2 L-4 2 Z')
+  await expect(path).toHaveAttribute('d', outline)
+})
+
+/* page 以同一侧面验证越界停留、松手拒绝、Esc 和回拖确认 */
+test('连续旋转越界只显示安全预览，回拖后才提交', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  await expect(canvas).toBeVisible({ timeout: 45000 })
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await plan.click({ position: { x: 248, y: 450 } })
+  const box = plan.locator('[data-plan-node-id^="box_"]')
+  const path = box.locator('path')
+  const original = (await path.getAttribute('d'))!
+  await box.click()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const menu = page.getByRole('group', { name: '网格操作' })
+  const status = menu.getByRole('status')
+  const bounds = (await canvas.boundingBox())!
+  const x = bounds.x + bounds.width / 2,
+    y = bounds.y + bounds.height / 2
+  await page.mouse.click(x, y + 5)
+  await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+  for (const action of ['release', 'cancel', 'recover']) {
+    await page.mouse.move(x + 6, y + 9)
+    await page.mouse.down()
+    await expect(menu).toHaveAttribute('data-mesh-constraint', 'rotate-y', { timeout: 3000 })
+    if (action === 'cancel') {
+      /* 自由角仍在合法范围，15° 吸附会把同一指针位置推到 -120° */
+      await page.mouse.move(x - 13, y + 9)
+      await expect(status).toContainText('旋转 Y -120°', { timeout: 3000 })
+      await expect(status).toContainText('预览停在')
+      await page.keyboard.down('Alt')
+      await expect(status).toContainText('自由旋转')
+      await expect(status).not.toContainText('预览停在')
+      await page.keyboard.up('Alt')
+      await expect(status).toContainText('预览停在')
+    }
+    await page.mouse.move(x - 12, y - 1)
+    await expect(status).toContainText('预览停在', { timeout: 3000 })
+    await expect(path).not.toHaveAttribute('d', original)
+    const limited = (await path.getAttribute('d'))!
+    await page.mouse.move(x - 10, y - 3)
+    await expect(path).toHaveAttribute('d', limited)
+    if (action === 'cancel') await page.keyboard.press('Escape')
+    if (action === 'recover') {
+      /* 沿原弧反向跨回零点，直接跨过圆心会被识别为继续旋转一圈 */
+      await page.mouse.move(x - 10, y + 12)
+      await page.mouse.move(x + 6, y + 9)
+      await page.mouse.move(x + 13, y + 10)
+      await expect(status).toContainText('旋转 Y 15°')
+      await expect(status).not.toContainText('预览停在')
+      await expect(path).not.toHaveAttribute('d', limited)
+    }
+    const expected = action === 'recover' ? (await path.getAttribute('d'))! : original
+    await page.mouse.up()
+    await expect(menu).not.toHaveAttribute('data-mesh-constraint')
+    await expect(menu).toHaveAttribute('data-mesh-selected', 'side-2')
+    await expect(path).toHaveAttribute('d', expected)
+    if (action === 'release') await expect(status).toContainText('穿插')
+  }
+  await expect(path).not.toHaveAttribute('d', original)
 })

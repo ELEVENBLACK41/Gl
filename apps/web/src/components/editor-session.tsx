@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -215,7 +215,13 @@ function EditableSite({
   } = useEditorNodeActions(nodeActions, selectedNode, { moveTarget, toolSession, operations })
   /* 单点围绕自身旋转或缩放没有位移，只把领域判断可保持共面的局部轴交给视口 */
   const vertexAxes = mesh?.mode === 'vertex' ? component?.axes : undefined
-  const lockedVertex = vertexAxes && !vertexAxes.x && !vertexAxes.y && !vertexAxes.z
+  const lockedVertex =
+    component &&
+    vertexAxes &&
+    !vertexAxes.x &&
+    !vertexAxes.y &&
+    !vertexAxes.z &&
+    !Object.values(component.constraints.planes).some(Boolean)
   const hint = lockedVertex
     ? '顶点受相邻面约束，无法沿局部轴移动，请改选相邻边或面'
     : vertexAxes && reason
@@ -298,6 +304,7 @@ function EditableSite({
                 ? {
                     anchor: component.anchor,
                     translationOnly: vertexAxes,
+                    constraints: component.constraints,
                     colors: palette.gizmo,
                     active: mesh.drag?.constraint,
                     /* 将三维输入绑定到本次按下看到的正式节点 */

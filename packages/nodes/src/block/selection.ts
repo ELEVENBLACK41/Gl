@@ -1,9 +1,10 @@
 /** 解析正式 Block 的组件选择与局部平移自由度 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
+import { componentFreedom } from './component-motion.js'
 import type { BlockNode } from './schema.js'
 import type { BlockTopology } from './topology.js'
-import { relativeTolerance, scaledPositions } from './validate-block-orientation.js'
+import { blockFacePlane, relativeTolerance, scaledPositions } from './validate-block-orientation.js'
 
 export interface Selection {
   nodeId: string
@@ -16,6 +17,7 @@ type Point = BlockTopology['vertices'][number]['position']
 /* topology 已通过实体校验。axes 只提示单轴移动 ids 能否保持邻面共面，实际位移仍由命令校验 */
 function translationAxes(topology: BlockTopology, ids: Set<string>) {
   const positions = scaledPositions(topology.vertices)
+  const normals: Point[] = []
   let x = true
   let y = true
   let z = true
@@ -31,12 +33,34 @@ function translationAxes(topology: BlockTopology, ids: Set<string>) {
     if (!moved.length || !fixed.length) continue
 
     /* 沿某轴平移时，两组各自的投影必须落在两条平行线上，点投影也允许 */
-    x &&= parallelProjections(moved, fixed, 1, 2)
-    y &&= parallelProjections(moved, fixed, 2, 0)
-    z &&= parallelProjections(moved, fixed, 0, 1)
-    if (!x && !y && !z) break
+    const freeX = parallelProjections(moved, fixed, 1, 2)
+    const freeY = parallelProjections(moved, fixed, 2, 0)
+    const freeZ = parallelProjections(moved, fixed, 0, 1)
+    x &&= freeX
+    y &&= freeY
+    z &&= freeZ
+    if (!freeX || !freeY || !freeZ) normals.push(blockFacePlane(vertexIds, positions).normal)
   }
-  return { x, y, z }
+  /* u、v 是平面内两轴。法线投影共线时仍有公共滑动方向，不能只按单轴开关判断 */
+  function plane(u: number, v: number, first: boolean, second: boolean) {
+    if (first || second) return first && second
+    let direction: Point | undefined
+    for (const normal of normals) {
+      if (!normal[u] && !normal[v]) continue
+      if (!direction) {
+        direction = normal
+        continue
+      }
+      const a = normal[u]! * direction[v]!,
+        b = normal[v]! * direction[u]!
+      if (Math.abs(a - b) > relativeTolerance * (Math.abs(a) + Math.abs(b))) return false
+    }
+    return true
+  }
+  return {
+    axes: { x, y, z },
+    planes: { xy: plane(0, 1, x, y), xz: plane(0, 2, x, z), yz: plane(1, 2, y, z) },
+  }
 }
 
 /* moved、fixed 分别以各自首点为原点，在 u、v 平面检查所有组内向量是否同向或反向 */
@@ -98,7 +122,21 @@ export function resolveBlockSelection(
   const component = blockSelectionPivot(node, selection)
   if (!component) return
   const { ids, anchor } = component
-  return { vertexIds: [...ids], anchor, axes: translationAxes(node.topology, ids) }
+  const { axes, planes } = translationAxes(node.topology, ids)
+  /* scale 区分单轴缩放与旋转，仅排除无位移和必然破坏共面的方向 */
+  function available(scale: boolean) {
+    return {
+      x: componentFreedom(node.topology, { ids, anchor }, 'x', scale) === 'free',
+      y: componentFreedom(node.topology, { ids, anchor }, 'y', scale) === 'free',
+      z: componentFreedom(node.topology, { ids, anchor }, 'z', scale) === 'free',
+    }
+  }
+  const constraints = {
+    move: axes,
+    planes,
+    ...(selection.mode === 'vertex' ? {} : { rotate: available(false), scale: available(true) }),
+  }
+  return { vertexIds: [...ids], anchor, axes, constraints }
 }
 
 /* node 提供局部顶点，selection 的去重集合与中心供手柄和缩放命令共用 */

@@ -1,5 +1,5 @@
 /** 将真实拓扑组件与三维可见表面匹配，输出当前模式的命中索引 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import {
   type BufferGeometry,
@@ -51,6 +51,13 @@ export interface MeshSelection {
     anchor: Point
     /* 宿主指定仅允许平移时，轴杆和对应平面共同使用这组方向 */
     translationOnly?: Readonly<Record<Axis, boolean>>
+    /* 已由领域证明不可操作的轴不创建显示几何或热区 */
+    constraints?: {
+      move: Readonly<Record<Axis, boolean>>
+      planes: Readonly<Record<'xy' | 'xz' | 'yz', boolean>>
+      rotate?: Readonly<Record<Axis, boolean>>
+      scale?: Readonly<Record<Axis, boolean>>
+    }
     active?: MeshMoveDrag['constraint']
     start: (drag: MeshMoveDrag, initial: Measurement | null | undefined, altKey: boolean) => boolean
     update: (drag: MeshMoveDrag, delta: Measurement | null, altKey: boolean) => void

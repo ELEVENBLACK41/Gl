@@ -1,5 +1,5 @@
 /** 从最新正式快照复核编辑意图，确认后只发布一次 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
 
 import { createWallPolygonValidator } from '@gl/architecture'
 import {
@@ -53,11 +53,26 @@ export function createEditorOperations(
   /* source 是按下时的正式节点，translation 为组件变换产生的拓扑候选，冲突实体只供显示 */
   function previewMeshTranslation(
     source: SceneSnapshot['nodes'][string],
-    translation: ReturnType<typeof translateBlockComponents>,
+    translation:
+      | ReturnType<typeof translateBlockComponents>
+      | ReturnType<typeof rotateBlockComponents>,
   ) {
     if (sceneStore.getState().nodes[source.id] !== source)
       return { reason: '构件已变化，请重新拖动' }
-    if (!translation.success) return { reason: translation.issue.message }
+    if (!translation.success) {
+      /* 越界候选只用于双视口，reason 始终阻止正式发布。碰撞时保留起始实体 */
+      if ('preview' in translation && translation.preview) {
+        const candidate = translation.preview
+        const error = placementIssue(validatePlacement(candidate, source.id))
+        if (error) return { reason: translation.issue.message + '，' + error }
+        const degrees = Number(((translation.safeAngle * 180) / Math.PI).toFixed(4))
+        return {
+          candidate,
+          reason: translation.issue.message + '，预览停在 ' + degrees + '°，松手取消',
+        }
+      }
+      return { reason: translation.issue.message }
+    }
     const candidate = translation.data
     if (candidate === source) return { reason: null }
     const result = validatePlacement(candidate, source.id)
@@ -138,10 +153,9 @@ export function createEditorOperations(
       building.rotation !== reference.rotation
     )
       return '楼层参考面已变化，请重新拖动'
-    const { candidate, reason } = previewMeshTranslation(
-      source,
-      transform(source as BlockNode, selection, values),
-    )
+    const result = transform(source as BlockNode, selection, values)
+    if (!result.success) return result.issue.message
+    const { candidate, reason } = previewMeshTranslation(source, result)
     if (reason || !candidate) return reason
     return sceneStore.updateNode(source.id, { topology: candidate.topology })
       ? null
