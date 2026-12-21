@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 /** 组装 3D 编辑层，按楼层分派构件命中、场地手柄和工具预览 */
 
 'use client'
@@ -28,6 +28,7 @@ type Editor3DProps = Omit<ComponentProps<typeof Viewer>, 'children' | 'navigatio
   footprints?: SceneProps['footprints']
   renderers: SceneProps['renderers']
   selection: SceneProps['selection']
+  selectionDecoration?: ReactNode
   placement: ReturnType<typeof useToolSession>['placement']
   handles?: FloorHandles
   drag: BoundaryProps['drag']
@@ -45,6 +46,7 @@ type Editor3DProps = Omit<ComponentProps<typeof Viewer>, 'children' | 'navigatio
 /*
  * viewer 提供画布配置，scopeId 指定 levelLayers 中可编辑的楼层，footprints 为两侧共享的正式轮廓
  * site 和 drag 提供场地显示与共享手势，renderers 和 selection 提供构件显示与命中反馈
+ * selectionDecoration 为宿主提供的活动层局部选中标记
  * cursor、placement 订阅工具会话中的候选，palette 提供主题颜色
  */
 export function Editor3D({
@@ -52,6 +54,7 @@ export function Editor3D({
   footprints,
   renderers,
   selection,
+  selectionDecoration,
   placement,
   handles,
   drag,
@@ -102,6 +105,8 @@ export function Editor3D({
                 hiddenNodeId={active ? placement.replacedNodeId : undefined}
                 selection={active ? selection : undefined}
               />
+              {/* 选中标记沿用本层变换，不并入构件拾取组 */}
+              {active && selectionDecoration}
             </group>
           )
         },

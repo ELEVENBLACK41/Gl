@@ -1,18 +1,35 @@
 /** 按构件显示贡献组装双视口，数据注册表始终独立于 React */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import { wallDisplay } from '@gl/architecture/render'
 import { blockDisplay } from '@gl/nodes/render'
 import type { PlanNodeRenderer, SceneNodeRenderer } from '@gl/viewer-web'
 import { memo } from 'react'
+import { type InspectNode, inspectBlock, inspectWall } from './node-inspection'
 import { sceneDefinitions } from './scene-registry'
 
-const displays = [wallDisplay, blockDisplay]
+interface NodeDisplay {
+  type: string
+  Renderer?: SceneNodeRenderer
+  getFill?: PlanNodeRenderer['getFill']
+  inspect?: InspectNode
+}
+
+const displays: NodeDisplay[] = [
+  { ...wallDisplay, inspect: inspectWall },
+  { ...blockDisplay, inspect: inspectBlock },
+]
+
+/** 根据正式 node 查找可选的属性贡献，levels 与该节点来自同一快照 */
+export const inspectNode: InspectNode = (node, levels) => {
+  const display = displays.find(/** type 对应构件定义 */ ({ type }) => type === node.type)
+  return display?.inspect?.(node, levels)
+}
 
 export const sceneRenderers: ReadonlyMap<string, SceneNodeRenderer> = new Map(
-  displays.map(
-    /* 按 type 注册一次 Renderer，宿主的正式节点与接角轮廓只在变化时更换引用 */
-    ({ type, Renderer }) => [type, memo<SceneNodeRenderer>(Renderer)] as const,
+  displays.flatMap(
+    /** 按 type 注册一次 Renderer，仅提供平面显示或属性的构件不创建三维实例 */
+    ({ type, Renderer }) => (Renderer ? [[type, memo<SceneNodeRenderer>(Renderer)] as const] : []),
   ),
 )
 
@@ -26,7 +43,7 @@ function createPlanRenderers(): ReadonlyMap<string, PlanNodeRenderer> {
     )
     renderers.set(definition.type, {
       buildGeometry: definition.floorplan,
-      getFill: display && 'getFill' in display ? display.getFill : undefined,
+      getFill: display?.getFill,
     })
   }
   return renderers

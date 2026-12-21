@@ -1,6 +1,7 @@
 /** 公开空间层级与通用构件的纯数据能力 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
+export { getBlockDisplayBounds } from './block/display-bounds.js'
 export {
   type BlockNode,
   BlockNodeSchema,

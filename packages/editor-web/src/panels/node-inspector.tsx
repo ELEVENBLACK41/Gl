@@ -1,0 +1,101 @@
+/** 选中构件共用的只读属性侧栏，字段和专属内容由宿主提供 */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+
+import { ChevronDownIcon, XIcon } from '@gl/ui-web'
+import { Button } from '@gl/ui-web/components/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@gl/ui-web/components/collapsible'
+import { Fragment, type ReactNode, useState } from 'react'
+
+/** title 是分组标题，fields 按传入顺序显示字段名称和已经格式化的值 */
+export function NodePropertyGroup({
+  title,
+  fields,
+}: {
+  title: string
+  fields: Record<string, string>
+}) {
+  return (
+    <section className="border-t border-border p-3">
+      <h3 className="mb-3 flex justify-between font-medium">
+        {title}
+        <span className="text-muted-foreground">只读</span>
+      </h3>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-3 text-muted-foreground">
+        {Object.entries(fields).map(
+          /** label 在组内唯一，value 允许较长的节点标识换行 */
+          ([label, value]) => (
+            <Fragment key={label}>
+              <dt>{label}</dt>
+              <dd className="text-right font-mono text-popover-foreground [overflow-wrap:anywhere]">
+                {value}
+              </dd>
+            </Fragment>
+          ),
+        )}
+      </dl>
+    </section>
+  )
+}
+
+/** node 是当前正式节点，title 和 children 提供类型专属信息，onClose 交由编辑会话清选 */
+export function NodeInspector({
+  node,
+  title = '构件',
+  children,
+  onClose,
+}: {
+  node: { readonly id: string; readonly type: string }
+  title?: string
+  children?: ReactNode
+  onClose: () => void
+}) {
+  const [open, setOpen] = useState(true)
+  return (
+    <aside
+      aria-label="构件属性"
+      data-inspector-node-id={node.id}
+      className="absolute right-2 top-[calc(var(--view-tools,3rem)+var(--snap-tools,0rem))] z-1 max-h-[calc(100%-var(--view-tools,3rem)-var(--snap-tools,0rem)-4rem)] w-64 max-w-[calc(100%-1rem)] overflow-y-auto rounded-2xl border border-border bg-popover/95 text-xs text-popover-foreground shadow-lg backdrop-blur-md @max-[36rem]:w-52"
+    >
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <header className="flex items-center gap-1 px-2 py-2">
+          <span
+            aria-hidden="true"
+            className="mx-1.5 h-2.5 w-3 -skew-y-12 rounded-xs bg-[var(--editor-inspector-accent)]"
+          />
+          <h2 className="mr-auto font-semibold">{title}</h2>
+          <CollapsibleTrigger asChild>
+            <Button
+              variant="secondary"
+              size="icon"
+              className="size-7"
+              aria-label={open ? '折叠构件属性' : '展开构件属性'}
+            >
+              {/* 属性面板折叠指示 */}
+              <ChevronDownIcon aria-hidden="true" className={open ? 'rotate-180' : undefined} />
+            </Button>
+          </CollapsibleTrigger>
+          <Button
+            variant="secondary"
+            size="icon"
+            className="size-7"
+            aria-label="关闭构件属性"
+            onClick={onClose}
+          >
+            {/* 关闭并清除选择 */}
+            <XIcon aria-hidden="true" />
+          </Button>
+        </header>
+        <CollapsibleContent>
+          {children ?? (
+            /** 未提供专属属性的构件仍可查看稳定身份 */
+            <NodePropertyGroup title="基本信息" fields={{ 类型: node.type, ID: node.id }} />
+          )}
+        </CollapsibleContent>
+      </Collapsible>
+    </aside>
+  )
+}

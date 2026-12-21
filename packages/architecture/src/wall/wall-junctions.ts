@@ -1,5 +1,5 @@
-/** 在同层直墙的有限中心线上查找接点，供接角轮廓和绘墙提交共用 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/** 在同层直墙的有限中心线上查找接点，供独立性判定、接角轮廓和绘墙提交共用 */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -19,6 +19,70 @@ interface Axis<T extends WallAxisInput = WallAxisInput> {
 
 /* 与绘墙时判断墙身落点的米制容差一致，不使用屏幕吸附半径 */
 const tolerance = 1e-8
+
+/** 判断 point 是否落在墙段 axis 上，同时保留有向侧距供两墙穿越检查 */
+function locateWallPoint(axis: Axis, point: FloorPlanPoint) {
+  const x = point[0] - axis.wall.start[0]
+  const z = point[1] - axis.wall.start[1]
+  const side = axis.dx * z - axis.dz * x
+  const station = axis.dx * x + axis.dz * z
+  const beyond = Math.max(0, -station, station - axis.length)
+  return { side, touches: Math.hypot(side, beyond) <= tolerance }
+}
+
+/**
+ * 从同一正式快照的墙 wall 和楼层上下文 nodesByLevel 读取连接端与独立编辑限制
+ * 直属子节点按挂载处理，异高墙和未拆分的旧墙也参与判定，不依赖接角轮廓
+ */
+export function getWallIndependence(
+  wall: WallNode,
+  nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
+) {
+  const axis = createAxis(wall)
+  const hasAttachments = !!nodesByLevel.get(wall.id)?.length
+  let startConnected = false
+  let endConnected = false
+  const connectedWallIds: string[] = []
+  for (const node of nodesByLevel.get(wall.parentId) ?? []) {
+    if (node.id === wall.id || node.type !== WallNodeSchema.shape.type.value) continue
+    const other = WallNodeSchema.parse(node)
+    if (!axis || !wallRangesOverlap(wall, other)) continue
+    const neighbor = createAxis(other)
+    if (!neighbor) continue
+    const start = locateWallPoint(neighbor, wall.start)
+    const end = locateWallPoint(neighbor, wall.end)
+    startConnected ||= start.touches
+    endConnected ||= end.touches
+    if (start.touches || end.touches) {
+      connectedWallIds.push(node.id)
+      continue
+    }
+    const from = locateWallPoint(axis, other.start)
+    const to = locateWallPoint(axis, other.end)
+    /* 两对端点互跨对方中心线才是墙身穿越，共线重叠由端点落段覆盖 */
+    if (from.touches || to.touches || (start.side * end.side < 0 && from.side * to.side < 0))
+      connectedWallIds.push(node.id)
+  }
+  const connected = connectedWallIds.length > 0
+  return {
+    connectedWallIds,
+    independent: !!axis && !connected && !hasAttachments,
+    connected,
+    startConnected,
+    endConnected,
+    hasAttachments,
+  }
+}
+
+/** 按有限墙段 a、b 的平面范围排除不可能相接的墙对 */
+function wallRangesOverlap(a: WallSegment, b: WallSegment) {
+  return (
+    Math.max(a.start[0], a.end[0]) >= Math.min(b.start[0], b.end[0]) - tolerance &&
+    Math.min(a.start[0], a.end[0]) <= Math.max(b.start[0], b.end[0]) + tolerance &&
+    Math.max(a.start[1], a.end[1]) >= Math.min(b.start[1], b.end[1]) - tolerance &&
+    Math.min(a.start[1], a.end[1]) <= Math.max(b.start[1], b.end[1]) + tolerance
+  )
+}
 
 /* 从 wall 的中心线构造带方向的米制轴，交点只写入本轮 cuts */
 function createAxis<T extends WallAxisInput>(wall: T): Axis<T> | null {
@@ -147,14 +211,7 @@ export function planWallIntersections(segments: readonly WallSegment[], walls: I
   for (const wall of walls) {
     let host: Axis<WallNode> | null = null
     for (const draft of drafts) {
-      const { start, end } = draft.wall
-      if (
-        Math.max(start[0], end[0]) < Math.min(wall.start[0], wall.end[0]) - tolerance ||
-        Math.min(start[0], end[0]) > Math.max(wall.start[0], wall.end[0]) + tolerance ||
-        Math.max(start[1], end[1]) < Math.min(wall.start[1], wall.end[1]) - tolerance ||
-        Math.min(start[1], end[1]) > Math.max(wall.start[1], wall.end[1]) + tolerance
-      )
-        continue
+      if (!wallRangesOverlap(draft.wall, wall)) continue
       host ??= createAxis(wall)
       if (host) intersectWalls(host, draft, 'insertion')
     }

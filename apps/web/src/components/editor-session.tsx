@@ -46,6 +46,7 @@ import {
   EditorViewports,
   EnvironmentPanel,
   getFloorMoveTarget,
+  NodeInspector,
   PlanNodePlacementPreview,
   useToolSession,
 } from '@gl/editor-web'
@@ -67,7 +68,7 @@ import { createMeshPreviewSource, type MeshState } from '@/lib/mesh-preview'
 import { createEditorNodeActions, useEditorNodeActions } from '@/lib/node-actions'
 import { getSceneLevels } from '@/lib/scene-levels'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
-import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
+import { inspectNode, planRenderers, sceneRenderers } from '@/lib/scene-renderers'
 import { BuildPalette } from './build-palette'
 import { SceneFileControls } from './scene-file-controls'
 import { SiteDisplay } from './site-display'
@@ -224,6 +225,11 @@ function EditableSite({
         )
       : undefined
   const moveTarget = getFloorMoveTarget(selectedNode, registry)
+  const inspection = useMemo(
+    /** 按正式节点和楼层快照复用属性与选中标记，悬停与相机变化只更新投影 */
+    () => (selectionEnabled && selectedNode ? inspectNode(selectedNode, levels) : undefined),
+    [selectionEnabled, selectedNode, levels],
+  )
   const {
     menu,
     handles,
@@ -451,6 +457,8 @@ function EditableSite({
                         selectedNodeId={levelSelection.selectedNodeId}
                         hiddenNodeId={placement.replacedNodeId}
                       />
+                      {/* 当前构件提供的平面选中标记 */}
+                      {inspection?.plan?.({ pixelsPerMeter, heading, center, width, height })}
                       {/* 从同一草稿读取平面候选以及吸附测量 */}
                       <PlanNodePlacementPreview
                         source={placement.preview}
@@ -509,6 +517,7 @@ function EditableSite({
                   ...levelSelection,
                   overlay: actions,
                 }}
+                selectionDecoration={palette && inspection?.scene?.(palette.nodeSelectionColor)}
                 placement={placement}
                 cursor={drawingCursor}
                 drag={drag}
@@ -530,6 +539,22 @@ function EditableSite({
                     : undefined
                 }
               />
+              {/* 选中构件共用三维视口右侧面板，切换节点时重置折叠状态 */}
+              {selectionEnabled && selectedNode && (
+                <NodeInspector
+                  key={selectedNode.id}
+                  node={selectedNode}
+                  title={inspection?.title}
+                  onClose={
+                    /** 关闭面板时退出组件编辑并清除对象选择 */ () => {
+                      if (meshMode) toolSession.finishMeshEdit()
+                      selection.setSelectedNodeId(null)
+                    }
+                  }
+                >
+                  {inspection?.content}
+                </NodeInspector>
+              )}
               {/* 天空状态条位于三维视口左下角，云量随当前编辑会话保留 */}
               <EnvironmentPanel
                 cloudCover={cloudCover}

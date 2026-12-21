@@ -1,7 +1,7 @@
 /** 从正式墙中心线派生同层端点和墙身接角轮廓，保持每面墙独立拾取
  *  墙体的斜相交的算法
  */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -292,6 +292,8 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
 /* sideEdges 记录原墙纵向边的起点索引，接角分界和削角边按封边处理 */
 export interface WallFootprint extends FloorPlanPolygon {
   readonly sideEdges?: readonly number[]
+  /** 本轮实际参与接角的邻墙，供量测时核对是否遗漏墙身接点 */
+  readonly joinedWallIds?: ReadonlySet<string>
 }
 
 /* parts 沿原墙有序，依次走右侧和反向左侧，T 接贯通侧省去往返接点的内部线 */
@@ -325,7 +327,7 @@ function joinWallSides(parts: WallEnd[]) {
 export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
   const ends = new Map<string, WallEnd[]>()
   const parts = new Map<string, WallEnd[]>()
-  const joined = new Set<string>()
+  const joined = new Map<string, Set<string>>()
   for (const { wall, start, end } of wallJunctionSegments(nodes)) {
     const geometry = getWallGeometry({ start, end, thickness: wall.thickness })
     if (!geometry) continue
@@ -372,19 +374,19 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
   }
   if (hasJunction) resolveTriangleCorners(ends)
   for (const group of ends.values()) {
-    if (group.length > 2) {
-      if (joinWallJunction(group, ends)) {
-        for (const end of group) joined.add(end.id)
-      }
-      continue
-    }
     const [a, b] = group
-    if (group.length !== 2 || !a || !b) continue
-    if (!joinRightAngle(a, b) && !joinObliqueWalls(a, b, ends)) continue
-    joined.add(a.id)
-    joined.add(b.id)
+    if (!a || !b) continue
+    if (group.length > 2) {
+      if (!joinWallJunction(group, ends)) continue
+    } else if (!joinRightAngle(a, b) && !joinObliqueWalls(a, b, ends)) continue
+    for (const end of group) {
+      const neighbors = joined.get(end.id) ?? new Set<string>()
+      for (const other of group) if (other.id !== end.id) neighbors.add(other.id)
+      joined.set(end.id, neighbors)
+    }
   }
   const plans = new Map<string, WallFootprint>()
-  for (const id of joined) plans.set(id, joinWallSides(parts.get(id)!))
+  for (const [id, joinedWallIds] of joined)
+    plans.set(id, { ...joinWallSides(parts.get(id)!), joinedWallIds })
   return plans
 }

@@ -1,5 +1,5 @@
-/** 用实际三维射线验证墙面槽位、方向与节点拾取 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/** 验证墙面槽位、方向、节点拾取与三维选中标记 */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import {
   BoxGeometry,
@@ -14,6 +14,23 @@ import {
 import { expect, test } from 'vitest'
 import { buildJoinedWallPlans, buildRectangleWallSegments, createWallNode } from '../src/index.js'
 import { groupWallFaces } from '../src/wall/render.js'
+import { getWallSelection } from '../src/wall/selection.js'
+
+test('远坐标墙的两侧虚线保留墙厚与端部间距', /** 绝对坐标直接转 Float32 会丢失两侧偏移 */ () => {
+  const wall = createWallNode({
+    start: [1e8, 0],
+    end: [1e8, 4],
+    parentId: 'level',
+    height: 3,
+  })
+  const { center, positions } = getWallSelection(wall)!
+  expect(center).toEqual([1e8, 2])
+  expect(positions).toHaveLength(24)
+  expect(positions[0]).toBeGreaterThan(wall.thickness / 2)
+  expect(positions[12]).toBeLessThan(-wall.thickness / 2)
+  expect(positions[2]).toBeGreaterThan(-2)
+  expect(positions[8]).toBeLessThan(2)
+})
 
 /* mesh 为同一正式墙，从 offset 指定的方向对准 target 检查材质槽和拾取对象 */
 function hit(mesh: Mesh, offset: Vector3, target = new Vector3(0, 1.5, 0)) {

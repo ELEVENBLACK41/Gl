@@ -1,10 +1,11 @@
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 /** 提供编辑器面板、工具和交互能力的公开入口 */
 
 export { EditorSidebar } from './panels/editor-sidebar'
 export { EditorViewports } from './panels/editor-viewports'
 export { type CloudCover, EnvironmentPanel } from './panels/environment-panel'
 export { NodeActionMenu } from './panels/node-action-menu'
+export { NodeInspector, NodePropertyGroup } from './panels/node-inspector'
 export {
   type ActionView,
   createNodeActionRegistry,
@@ -14,6 +15,7 @@ export {
 } from './selection/node-actions'
 export { useNodeSelection } from './selection/use-node-selection'
 export { createDrawToolCursor, DrawToolCursor } from './tools/drawing/draw-tool-cursor'
+export { projectDrawingPoint } from './tools/drawing/drawing-measurements'
 export type { DrawingCandidate } from './tools/drawing/use-node-drawing'
 export { PlanNodePlacementPreview } from './tools/placement/2D-placement-preview'
 export { NodePlacementPreview } from './tools/placement/3D-placement-preview'
