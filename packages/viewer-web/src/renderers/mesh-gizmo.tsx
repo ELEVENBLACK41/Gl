@@ -1,5 +1,5 @@
 /** 在当前组件的局部锚点绘制世界尺寸固定的三轴、平面、旋转弧和缩放点 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import { memo, useRef, useState } from 'react'
@@ -99,7 +99,7 @@ export function MeshGizmo({ gizmo, origin }: { gizmo: Gizmo; origin: Vector3 }) 
     const axis = rotating || constraint.startsWith('scale-') ? constraint.slice(-1) : constraint
     const axisDrag =
       !rotating && (axis === 'x' || axis === 'y' || axis === 'z')
-        ? createAxisDrag(axis, ...input)
+        ? createAxisDrag(axis, ...input, constraint.startsWith('scale-') ? 'scale' : 'distance')
         : undefined
     const projection =
       constraint === 'xy' || constraint === 'xz' || constraint === 'yz'

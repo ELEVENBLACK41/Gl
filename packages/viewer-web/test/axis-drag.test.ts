@@ -1,5 +1,5 @@
 /** 回归单轴手柄的局部方向、偏心抓取、固定起点和退化射线 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import { Matrix4, OrthographicCamera, PerspectiveCamera, Vector3 } from 'three'
 import { expect, test } from 'vitest'
@@ -7,6 +7,41 @@ import { createAxisDrag } from '../src/canvas/axis-drag'
 
 const bounds = { left: 180, top: 72, width: 960, height: 540 }
 const center = { clientX: 660, clientY: 342 }
+
+/** 以视口中心为面心，将各朝向外法线映射到挤出使用的局部 Z 轴 */
+test('拉远相机后各方向仍可沿外法线挤出，保留米制距离和反拖方向', () => {
+  const camera = new PerspectiveCamera(45, bounds.width / bounds.height, 0.1, 1e6)
+  camera.position.set(0, 20, 14).setLength(500)
+  camera.lookAt(0, 0, 0)
+  camera.updateMatrixWorld()
+  for (const normal of [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)]) {
+    const world = new Matrix4().lookAt(normal, new Vector3(), new Vector3(1, 1, 0))
+    const drag = createAxisDrag('z', world, camera, bounds, center)
+    for (const distance of [8, 25, -2, 0]) {
+      const end = pointer(camera, normal.clone().multiplyScalar(distance))
+      expect(drag.measure(end)?.distance).toBeCloseTo(distance, 8)
+    }
+  }
+})
+
+/** 远景单轴移动可以跨米拖动，固定杆长的缩放不能把相同输入换成突变的倍率 */
+test('远景位移和缩放使用各自的精度限制', () => {
+  const camera = new OrthographicCamera(-480, 480, 270, -270, 0.1, 100)
+  const world = new Matrix4().makeTranslation(0, 0, -5)
+  const end = { ...center, clientX: center.clientX + 2 }
+  expect(createAxisDrag('x', world, camera, bounds, center).measure(end)?.distance).toBeCloseTo(2)
+  expect(createAxisDrag('x', world, camera, bounds, center, 'scale').measure(end)).toBeNull()
+})
+
+/** 视线和挤出轴仍有约 5.7° 夹角，但每个像素对应的轴向距离已放大约十倍 */
+test('远景仍拒绝近轴放大，不能随指针离开起点恢复失效手势', () => {
+  const camera = new PerspectiveCamera(45, bounds.width / bounds.height, 0.1, 1e6)
+  const origin = new Vector3(50, 0, -500)
+  const world = new Matrix4().setPosition(origin)
+  const drag = createAxisDrag('z', world, camera, bounds, pointer(camera, origin))
+  expect(drag.initialParameter).toBeNull()
+  expect(drag.measure({ ...center, clientX: 920 })).toBeNull()
+})
 
 /* camera 投影世界点 world，按分屏画布的实际偏移生成原生指针坐标 */
 function pointer(camera: PerspectiveCamera, world: Vector3) {

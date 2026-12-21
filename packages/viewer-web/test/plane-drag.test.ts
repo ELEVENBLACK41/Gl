@@ -1,5 +1,5 @@
 /** 验证局部平面拖动的方向、累计位移、失效帧与最终释放 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import { Matrix4, OrthographicCamera, PerspectiveCamera, Vector3 } from 'three'
 import { expect, test } from 'vitest'
@@ -72,9 +72,27 @@ test('平面精度按单位像素方向判断，不把横纵独立位移叠加',
   const start = { clientX: 50, clientY: 50 }
   const end = { clientX: 51, clientY: 50 }
   const valid = new OrthographicCamera(-7.5, 7.5, 7.5, -7.5, 0.1, 100)
-  expect(createPlaneDrag('xy', world, valid, frame, start).measure(end)?.distance).toBeCloseTo(0.15)
+  const precise = createPlaneDrag('xy', world, valid, frame, start)
+  expect(precise.measure(end)?.distance).toBeCloseTo(0.15)
+  expect(precise.directionAt(end)?.toArray()).toEqual([1, 0, 0])
   const coarse = new OrthographicCamera(-10.5, 10.5, 10.5, -10.5, 0.1, 100)
-  expect(createPlaneDrag('xy', world, coarse, frame, start).measure(end)).toBeNull()
+  const drag = createPlaneDrag('xy', world, coarse, frame, start)
+  expect(drag.measure(end)?.distance).toBeCloseTo(0.21)
+  expect(drag.directionAt(end)).toBeNull()
+})
+
+/** 正交视图跨度不变时，几乎侧看的平面仍会把单像素位移放大过多 */
+test('正交远景保留斜视保护，放大后使用新的像素尺度', () => {
+  const camera = new OrthographicCamera(-480, 480, 270, -270, 0.1, 1e6)
+  const world = new Matrix4().makeRotationY((85 * Math.PI) / 180).setPosition(0, 0, -500)
+  const end = { ...center, clientX: center.clientX + 1 }
+  expect(createPlaneDrag('xy', world, camera, bounds, center).measure(end)).toBeNull()
+  camera.zoom = 2
+  camera.updateProjectionMatrix()
+  const front = new Matrix4().makeTranslation(0, 0, -500)
+  expect(createPlaneDrag('xy', front, camera, bounds, center).measure(end)?.distance).toBeCloseTo(
+    0.5,
+  )
 })
 
 /* 正交投影一米对应 100 px，越出画布仍按同一投影测量 */

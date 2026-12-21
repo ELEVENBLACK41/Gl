@@ -1,5 +1,5 @@
 /** 以按下时的局部坐标系和相机投影求单轴手柄的累计米制位移 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import { type Camera, type Matrix4, Vector3 } from 'three'
 import {
@@ -10,9 +10,10 @@ import {
   minDragSin,
 } from './drag-projection'
 
-/*
+/**
  * axis 为局部正轴，world 是手柄锚点的世界矩阵，camera 与 bounds 固定按下时的投影
  * start 使用画布内外一致的客户端坐标，返回的参数以世界米计，测量结果回到局部坐标
+ * mode 区分米制位移和按固定手柄长度换算的缩放倍率，后者仍要求精确抓取
  */
 export function createAxisDrag(
   axis: 'x' | 'y' | 'z',
@@ -20,13 +21,15 @@ export function createAxisDrag(
   camera: Camera,
   bounds: DragBounds,
   start: DragPointer,
+  mode: 'distance' | 'scale' = 'distance',
 ) {
   const index = axis === 'x' ? 0 : axis === 'y' ? 1 : 2
   const origin = new Vector3().setFromMatrixPosition(world)
   const direction = new Vector3().setFromMatrixColumn(world, index)
   const scale = direction.length()
   direction.normalize()
-  const { rayAt, inDepth } = createDragProjection(camera, bounds)
+  const { rayAt, inDepth, distanceLimit } = createDragProjection(camera, bounds, origin)
+  const limit = mode === 'scale' ? maxMetersPerPixel : distanceLimit
   const offset = new Vector3()
   const transverse = new Vector3()
   const projected = new Vector3()
@@ -60,7 +63,7 @@ export function createAxisDrag(
     if (leftT === null || rightT === null || topT === null || bottomT === null) return null
     const dx = Math.max(Math.abs(leftT - t), Math.abs(rightT - t))
     const dy = Math.max(Math.abs(topT - t), Math.abs(bottomT - t))
-    return Math.hypot(dx, dy) <= maxMetersPerPixel ? t : null
+    return Math.hypot(dx, dy) <= limit ? t : null
   }
 
   const initialParameter = parameter(start)

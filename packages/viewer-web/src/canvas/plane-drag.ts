@@ -1,5 +1,5 @@
 /** 以组件锚点和锁定法向建立拖动平面，将交点差换回构件局部米制位移 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import { type Camera, Matrix3, type Matrix4, Vector3 } from 'three'
 import {
@@ -24,7 +24,7 @@ export function createPlaneDrag(
   const normal = new Vector3()
     .setComponent(locked, 1)
     .applyNormalMatrix(inverse.clone().transpose())
-  const { rayAt, inDepth } = createDragProjection(camera, bounds)
+  const { rayAt, inDepth, distanceLimit } = createDragProjection(camera, bounds, origin)
   const neighbor = new Vector3()
   const current = new Vector3()
   const horizontal = new Vector3()
@@ -40,8 +40,8 @@ export function createPlaneDrag(
     return depth > 0 && inDepth(ray.at(depth, target))
   }
 
-  /* pointer 周围的交点同样需要稳定，target 保留本次中心交点 */
-  function stableHit({ clientX: x, clientY: y }: DragPointer, target: Vector3) {
+  /** pointer 周围的交点同样需要稳定，target 保留中心交点，limit 限制单像素位移 */
+  function stableHit({ clientX: x, clientY: y }: DragPointer, target: Vector3, limit: number) {
     if (!intersect(x, y, target)) return false
     /* dx、dy 指定屏幕方向，out 保留两侧较大的单像素位移向量 */
     function change(dx: number, dy: number, out: Vector3) {
@@ -57,23 +57,23 @@ export function createPlaneDrag(
     const b = horizontal.dot(vertical)
     const d = vertical.lengthSq()
     const maxSquared = (a + d + Math.hypot(a - d, 2 * b)) / 2
-    return maxSquared <= maxMetersPerPixel ** 2
+    return maxSquared <= limit ** 2
   }
 
   const initial = new Vector3()
-  const valid = stableHit(start, initial)
+  const valid = stableHit(start, initial, distanceLimit)
 
   /* pointer 每帧都相对原始抓取点计算，法向分量严格归零 */
   function measure(pointer: DragPointer) {
-    if (!valid || !stableHit(pointer, current)) return null
+    if (!valid || !stableHit(pointer, current, distanceLimit)) return null
     current.sub(initial).applyMatrix3(inverse).setComponent(locked, 0)
     const distance = current.length()
     return Number.isFinite(distance) ? { local: current.toArray(), distance } : null
   }
 
-  /* 旋转沿用相同的平面命中和精度限制，pointer 对应相对锚点的局部方向 */
+  /** 旋转按固定精度命中，pointer 对应相对锚点的局部方向 */
   function directionAt(pointer: DragPointer) {
-    if (!valid || !stableHit(pointer, current)) return null
+    if (!valid || !stableHit(pointer, current, maxMetersPerPixel)) return null
     current.sub(origin).applyMatrix3(inverse).setComponent(locked, 0)
     /* 距轴心不足一毫米时，微小指针噪声就会反转方向 */
     if (current.lengthSq() < 1e-6) return null
