@@ -1,5 +1,5 @@
 /** 在统一缩放坐标中检查两个简单平面多边形是否在共享拓扑之外接触 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 import { orient3d } from 'robust-predicates'
 import { cornerTurn, getSimpleRingWinding } from './simple-ring.js'
 
@@ -132,4 +132,47 @@ export function invalidFaceContact(a: Face, b: Face) {
     if (r.min > other.max || r.max < other.min) return false
   }
   return crosses(a, b) || crosses(b, a)
+}
+
+/** 比较 faces 在各轴的区间总长与整体跨度之比，优先扫描覆盖较稀疏的轴 */
+function sweepAxis(faces: Face[]) {
+  let axis = 0
+  let best = Infinity
+  for (let i = 0; i < 3; i++) {
+    let min = Infinity
+    let max = -Infinity
+    let width = 0
+    for (const face of faces) {
+      const range = face.ranges[i]!
+      min = Math.min(min, range.min)
+      max = Math.max(max, range.max)
+      width += range.max - range.min
+    }
+    if (max > min && width / (max - min) < best) {
+      best = width / (max - min)
+      axis = i
+    }
+  }
+  return axis
+}
+
+/** 扫描 faces 的闭区间，保留共边和点接触，返回按原始面序首次出现非法接触的下标 */
+export function firstInvalidFaceContact(faces: Face[]) {
+  const axis = sweepAxis(faces)
+  const order = faces.map(
+    /** index 是面在原拓扑中的位置 */ (face, index) => ({ index, ...face.ranges[axis]! }),
+  )
+  order.sort(/** 按区间起点排列，提前停止后续不相交的比较 */ (a, b) => a.min - b.min)
+  let first = faces.length
+  for (const [i, a] of order.entries()) {
+    if (a.index >= first) continue
+    for (let j = i + 1; j < order.length; j++) {
+      const b = order[j]!
+      if (b.min > a.max) break
+      if (b.index >= first) continue
+      const index = Math.max(a.index, b.index)
+      if (invalidFaceContact(faces[index]!, faces[Math.min(a.index, b.index)]!)) first = index
+    }
+  }
+  return first === faces.length ? undefined : first
 }

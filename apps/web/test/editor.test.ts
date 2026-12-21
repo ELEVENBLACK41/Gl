@@ -1,5 +1,5 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import { createWallNode, wallDefinition } from '@gl/architecture'
 import {
@@ -341,6 +341,72 @@ test('组件改宽时双视口共用一份拓扑，锚点同步且正式文档�
   expect(preview.getSnapshot()).toBe(bad)
   expect(createMeshPreviewSource(input, display)?.getSnapshot().candidate).toBeDefined()
   expect(publish).not.toHaveBeenCalled()
+})
+
+/** 模拟同一帧的连续测量。两个视口和提示都只读取最后一次测量，取消和卸载不会刷新旧手势 */
+test('网格预览合并同帧的侧向位移，切换手势和取消订阅时丢弃待绘制测量', () => {
+  vi.useFakeTimers()
+  /** Node 测试环境没有动画帧，使用可控时钟在 16 ms 后调用一次回调 */
+  vi.stubGlobal('requestAnimationFrame', (callback: () => void) => setTimeout(callback, 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  try {
+    const drag = { pointerId: 1, constraint: 'x' as const, cancel: vi.fn() }
+    let current: MeshState | null = {
+      nodeId: 'block',
+      mode: 'face',
+      tool: 'transform',
+      selected: 'side-1',
+      hover: null,
+      snapping: { mode: 'off', step: 0.5 },
+      drag,
+    }
+    type Listener = (next: MeshState | null, previous: MeshState | null) => void
+    const listeners = new Set<Listener>()
+    const input = {
+      /** 读取同步写入工具会话的最新位移 */
+      getState: () => current,
+      /** notify 模拟外部 Store 发布 */
+      subscribe(notify: Listener) {
+        listeners.add(notify)
+        /** 卸载后不再接收测量 */
+        return () => listeners.delete(notify)
+      },
+    }
+    const display = vi.fn(/** state 是当前帧实际展示的测量 */ (state: MeshState) => state)
+    const preview = createMeshPreviewSource(input, display)!
+    const read = vi.fn(/** 多个订阅者共享候选 */ () => preview.getSnapshot())
+    const stopPlan = preview.subscribe(read)
+    const stopScene = preview.subscribe(read)
+    display.mockClear()
+    /** dx 是同一次手势中相对起点的累计位移 */
+    function move(dx: number) {
+      const previous = current
+      current = { ...current!, delta: { local: [dx, 0, 0], distance: dx } }
+      for (const notify of listeners) notify(current, previous)
+    }
+    for (let i = 1; i <= 16; i++) move(i)
+    expect(preview.getSnapshot().delta).toBeUndefined()
+    expect(display).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(16)
+    expect(display).toHaveBeenCalledExactlyOnceWith(current)
+    expect(read).toHaveBeenCalledTimes(2)
+    stopPlan()
+    move(17)
+    vi.advanceTimersByTime(16)
+    expect(display).toHaveBeenCalledTimes(2)
+    move(18)
+    current = { ...current, drag: { ...drag } }
+    vi.advanceTimersByTime(16)
+    expect(display).toHaveBeenCalledTimes(2)
+    current = { ...current, drag }
+    move(19)
+    stopScene()
+    expect(listeners.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
 })
 
 /** 同一档位的连续指针移动复用预览，切换自由模式或进入无效投影时必须刷新 */

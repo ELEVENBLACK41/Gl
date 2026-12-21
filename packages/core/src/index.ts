@@ -1,5 +1,5 @@
 /** 公开文档、节点注册、摆放查询与网格吸附能力 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 export {
   checkFloorPlacement,
@@ -25,7 +25,11 @@ export {
   getVolumeCorners,
 } from './spatial/collision/aabb.js'
 export { overlapsFloorVolumes } from './spatial/collision/sat.js'
-export { invalidFaceContact, preparePlanarFace } from './spatial/geometry/face-contact.js'
+export {
+  firstInvalidFaceContact,
+  invalidFaceContact,
+  preparePlanarFace,
+} from './spatial/geometry/face-contact.js'
 export { projectToSegmentInterior } from './spatial/geometry/project-to-segment.js'
 export { cornerTurn, getSimpleRingWinding } from './spatial/geometry/simple-ring.js'
 export { buildSolidColumns } from './spatial/geometry/solid-columns.js'

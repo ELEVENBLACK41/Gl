@@ -1,6 +1,6 @@
 /** 区分已支持的实体路径，检查一般闭合壳体并复用局部占用分区 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
-import { buildSolidColumns, invalidFaceContact, preparePlanarFace } from '@gl/core'
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+import { buildSolidColumns, firstInvalidFaceContact, preparePlanarFace } from '@gl/core'
 import type { BlockTopology } from './topology.js'
 import { checkConvexFaces } from './validate-block-convex.js'
 import { blockFacePlane, scaledPositions } from './validate-block-orientation.js'
@@ -64,21 +64,22 @@ function shellIssue({ vertices, faces, edges }: BlockTopology) {
   if (vertices.length - edges.length + faces.length !== 2) return '暂不支持带贯穿孔的实体'
 }
 
-/* topology 已通过共面和正体积检查，positions 统一按各轴缩放，保持同一顶点的引用身份 */
-function generalShape(topology: BlockTopology, positions: Positions) {
+/** topology 已通过共面和正体积检查，positions 保持顶点身份，projectionKey 限定相邻候选的复用范围 */
+function generalShape(topology: BlockTopology, positions: Positions, projectionKey: object) {
   for (const p of positions.values())
     for (const value of p)
       if (value !== 0 && Math.abs(value) < 2 ** -200)
         return { message: '实体坐标跨度超出可靠计算范围' }
   const faces = []
-  for (const [index, { vertexIds }] of topology.faces.entries()) {
+  for (const { vertexIds } of topology.faces) {
     const face = preparePlanarFace(blockFacePlane(vertexIds, positions))
-    if (!face.winding) return { message: '面环自交、回折或重合', index }
-    for (const other of faces)
-      if (invalidFaceContact(face, other))
-        return { message: '面间穿插、重叠或存在非共享接触', index }
+    if (!face.winding) break
     faces.push(face)
   }
+  const index = firstInvalidFaceContact(faces)
+  if (index !== undefined) return { message: '面间穿插、重叠或存在非共享接触', index }
+  if (faces.length < topology.faces.length)
+    return { message: '面环自交、回折或重合', index: faces.length }
   const points = new Map<string, [number, number, number]>()
   for (const v of topology.vertices) points.set(v.id, v.position)
   try {
@@ -87,6 +88,7 @@ function generalShape(topology: BlockTopology, positions: Positions) {
         /* 面环保留局部米制坐标 */ (f) =>
           f.vertexIds.map(/* id 对应原角点 */ (id) => points.get(id)!),
       ),
+      projectionKey,
     )
     return { kind: 'compound' as const, columns }
   } catch (error) {
@@ -106,9 +108,10 @@ export function classifyBlock(
   const positions = scaledPositions(source.vertices)
   const sloped = hasSlopedFace(source.faces, positions)
   const checked = sloped ? checkConvexFaces(source, positions) : checkPrismFaces(source, positions)
+  /** 平移和外挤都保留原边对象，首边仅作弱引用键，能否复用仍逐项核对实际投影 */
   const shape: Shape | { message: string; index?: number } = checked.success
     ? { kind: sloped ? 'convex' : 'prism' }
-    : generalShape(source, positions)
+    : generalShape(source, positions, input.edges[0]!)
   if ('kind' in shape && input !== source) cache.set(input, { source, shape })
   return shape
 }

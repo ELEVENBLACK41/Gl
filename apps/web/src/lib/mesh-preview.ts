@@ -1,5 +1,5 @@
 /** 为双视口和操作提示共享本次网格手势的显示结果 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 import type { useToolSession } from '@gl/editor-web'
 
@@ -28,10 +28,43 @@ export function createMeshPreviewSource<T>(
   let previous = initial
   let snapshot = display(initial)
 
+  const listeners = new Set<() => void>()
+  let unsubscribe: (() => void) | undefined
+  let frame: number | undefined
+
+  /** 原始输入仍由工具同步保存，只合并预览通知。确认和松手独立读取最终位置 */
+  function schedulePreview() {
+    if (frame !== undefined) return
+    frame = requestAnimationFrame(
+      /** 先释放帧标记，所有订阅者再读取同一份最新候选 */ () => {
+        frame = undefined
+        for (const notify of listeners) notify()
+      },
+    )
+  }
+
+  /** notify 属于一个视口或提示，最后一个订阅退出时一并取消尚未执行的帧 */
+  function subscribe(notify: () => void) {
+    /** 每次订阅单独包装，重复注册同一个回调也能独立释放 */
+    const listener = () => notify()
+    listeners.add(listener)
+    unsubscribe ??= source.subscribe(schedulePreview)
+    /** 单独释放当前订阅，其他视口仍可消费已排队的帧 */
+    return () => {
+      listeners.delete(listener)
+      if (listeners.size) return
+      unsubscribe?.()
+      unsubscribe = undefined
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      frame = undefined
+    }
+  }
+
   return {
-    subscribe: source.subscribe,
+    subscribe: drag || extrusion ? subscribe : source.subscribe,
     /** 换手势或结束时由宿主切换订阅，旧订阅不能把新测量应用到旧构件 */
     getSnapshot() {
+      if (frame !== undefined) return snapshot
       const current = source.getState()
       if (!current || current === previous) return snapshot
       if (!(drag && current.drag === drag) && !(extrusion && current.extrusion === extrusion))

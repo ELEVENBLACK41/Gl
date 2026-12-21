@@ -1,5 +1,5 @@
 /** 从真实编辑命令复核分段实体、逻辑面、净空和正式加载 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 import { getAxisAlignedBounds, overlapsFloorVolumes } from '@gl/core'
 import { Mesh, Raycaster, Vector3 } from 'three'
 import { expect, test } from 'vitest'
@@ -206,6 +206,44 @@ test('L 形的局部加高保留凹口，向缺口挤出造成重合面时拒绝
   const notch = getAxisAlignedBounds({ position: [0.75, 0, 1.5], rotation: 0, size: [0.5, 3, 0.5] })
   expect(overlapsFloorVolumes(notch, body)).toBe(false)
   expect(extrudeBlockFace(l, piece(l, 0, 1), 0.5).success).toBe(false)
+})
+
+/** 连续编辑同一分段斜柱，复用投影后的占用必须与重新加载的独立节点完全一致 */
+test('多段斜柱抬高顶面和外挤端面与冷启动结果一致', () => {
+  let source = createBlockNode({ parentId: 'level', size: [2, 2, 2] })
+  const selection = { nodeId: source.id, mode: 'face' as const, selected: 'side-1' }
+  for (let i = 0; i < 6; i++) {
+    source = extend(source, selection.selected)
+    if (i % 2) continue
+    const tilted = translateBlockComponents(source, selection, [0, 0.5, 0])
+    if (!tilted.success) throw new Error(tilted.issue.message)
+    source = tilted.data
+  }
+  const original = structuredClone(source)
+  const positions = new Map(
+    source.topology.vertices.map(/** v 的高度用于定位末段水平顶面 */ (v) => [v.id, v.position[1]]),
+  )
+  const height = Math.max(...positions.values())
+  const top = source.topology.faces
+    .slice(-4)
+    .find(
+      /** f 位于最后一次外挤生成的四个侧壁中 */ (f) =>
+        f.vertexIds.every(/** id 指向顶面的角点 */ (id) => positions.get(id) === height),
+    )!
+  for (const selected of [top.id, selection.selected]) {
+    for (const distance of [0.25, 0.5, 0.25]) {
+      const result =
+        selected === top.id
+          ? translateBlockComponents(source, { ...selection, selected }, [0, distance, 0])
+          : extrudeBlockFace(source, selected, distance)
+      if (!result.success) throw new Error(result.issue.message)
+      const cold = BlockNodeSchema.parse(structuredClone(result.data))
+      expect(blockDefinition.getFloorPlacementVolume(result.data)).toEqual(
+        blockDefinition.getFloorPlacementVolume(cold),
+      )
+    }
+  }
+  expect(source).toEqual(original)
 })
 
 /* 两件悬挑投影重合时交换候选与邻居 */
