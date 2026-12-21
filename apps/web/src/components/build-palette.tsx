@@ -1,5 +1,5 @@
 /** 提供 Build 侧栏的绘制工具与构件摆放入口 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
 /** 让用户选择要执行的编辑操作的UI，本身并不真正的执行场景编辑
  * 当前只有绘制工具 如room下的三种  以及构件摆放工具 如box摆放
@@ -21,6 +21,7 @@ import { EditorSidebar, type PlacementNode } from '@gl/editor-web'
 import { blockDefinition, createBlockNode } from '@gl/nodes'
 import { BoxIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
+import type { ReactNode } from 'react'
 import { type DrawTool, drawingTools } from '@/lib/drawing-tools'
 
 const toolCardClassName =
@@ -34,12 +35,15 @@ const toolCardClassName =
  * @param onDraw 回调，接受一个绘制工具的对象 例如 onDraw(rectangleTool) 实际作用是告诉编辑器 用户希望启动 Rectangle 绘制模式 注意：它不负责绘制墙体 真正的逻辑在 useNodeDrawing 里面
  *  */
 export function BuildPalette({
+  fileControls,
   levelId,
   activeToolId,
   disabled,
   onStart,
   onDraw,
 }: {
+  /** 宿主提供的场景文件操作 */
+  fileControls: ReactNode
   levelId: string | null
   onDraw: (tool: DrawTool) => void
   activeToolId: string | null
@@ -95,6 +99,8 @@ export function BuildPalette({
           <BoxIcon aria-hidden="true" />
           <span className="text-xs">盒子 测试用</span>
         </Button>
+        {/* 场景文件操作独立于当前楼层和绘制工具 */}
+        {fileControls}
       </EditorSidebar>
     </>
   )

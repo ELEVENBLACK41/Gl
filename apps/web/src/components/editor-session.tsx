@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、历史命令、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -51,7 +51,14 @@ import {
 } from '@gl/editor-web'
 import { migrateBoxNodes, SiteNodeSchema } from '@gl/nodes'
 import { type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  type ReactNode,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { useSitePalette } from '@/hooks/use-site-palette'
 import { daylightPreview } from '@/lib/daylight-preview'
 import type { DrawTool } from '@/lib/drawing-tools'
@@ -62,6 +69,7 @@ import { getSceneLevels } from '@/lib/scene-levels'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '@/lib/scene-renderers'
 import { BuildPalette } from './build-palette'
+import { SceneFileControls } from './scene-file-controls'
 import { SiteDisplay } from './site-display'
 
 const siteReference: PlanReference = { origin: [0, 0, 0], rotation: 0 }
@@ -86,6 +94,7 @@ function isSiteBoundaryValid(points: readonly PlanPoint[]) {
  * scene 由 Editor3D 组装三维画布和编辑工具，宿主提供 SiteDisplay
  */
 function EditableSite({
+  fileControls,
   levels,
   history,
   operations,
@@ -93,6 +102,7 @@ function EditableSite({
   nodeActions,
   onSelectLevel,
 }: {
+  fileControls: ReactNode
   levels: ReturnType<typeof getSceneLevels>
   history: Pick<ReturnType<typeof createSceneStore>, 'undo' | 'redo' | 'getHistoryState'>
   operations: ReturnType<typeof createEditorOperations>
@@ -388,6 +398,7 @@ function EditableSite({
     <>
       {/* Build 面板提供构件入口和预览内容 */}
       <BuildPalette
+        fileControls={fileControls}
         levelId={activeLevelId}
         activeToolId={toolSession.activeToolId}
         disabled={dragging}
@@ -542,12 +553,13 @@ export function EditorSession({
   nodeActions?: ReturnType<typeof createEditorNodeActions>
 }) {
   const [builtins] = useState(createEditorNodeActions)
-  const [{ sceneStore, registry }] = useState(
-    /* 仅在会话挂载时创建 Store 和节点注册表 */
-    () => {
-      const registry = createEditorSceneRegistry()
-      return { sceneStore: createSceneStore(migrateBoxNodes(initialDocument), registry), registry }
-    },
+  const [registry] = useState(createEditorSceneRegistry)
+  const [{ sceneStore, sessionId }, setSession] = useState(
+    /** 初始文档与文件导入共用 Box 迁移和完整的 Store 校验 */
+    () => ({
+      sceneStore: createSceneStore(migrateBoxNodes(initialDocument), registry),
+      sessionId: 0,
+    }),
   )
   const snapshot = useSyncExternalStore(
     sceneStore.subscribe,
@@ -556,6 +568,12 @@ export function EditorSession({
   )
 
   const [selectedLevelId, setSelectedLevelId] = useState<string | null>(null)
+  /** next 已完成校验，切换会话时即使节点 ID 相同也重置选择、手势与视口 */
+  function openDocument(next: typeof sceneStore) {
+    setSelectedLevelId(null)
+    setSession({ sceneStore: next, sessionId: sessionId + 1 })
+  }
+
   const levels = useMemo(
     /* 仅文档或选层变化时重建视口所需的数据 */
     () => getSceneLevels(snapshot, registry, selectedLevelId),
@@ -587,6 +605,11 @@ export function EditorSession({
     <div className="grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)] grid-rows-1">
       {/* 当前场地的双视口编辑会话 */}
       <EditableSite
+        key={sessionId}
+        fileControls={
+          /** 由宿主读写场景文件，工具会话只接收面板内容 */
+          <SceneFileControls store={sceneStore} registry={registry} onOpen={openDocument} />
+        }
         levels={levels}
         history={sceneStore}
         operations={operations}

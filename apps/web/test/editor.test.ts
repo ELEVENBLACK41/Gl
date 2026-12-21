@@ -31,6 +31,7 @@ import { expect, test, vi } from 'vitest'
 import { rectangleTool, wallTool } from '../src/lib/drawing-tools'
 import { createEditorOperations } from '../src/lib/editor-operations'
 import { createMeshPreviewSource, type MeshState } from '../src/lib/mesh-preview'
+import { openSceneFile, serializeSceneFile } from '../src/lib/scene-file'
 import { getSceneLevels } from '../src/lib/scene-levels'
 import { createEditorSceneRegistry, sceneDefinitions } from '../src/lib/scene-registry'
 import { planRenderers, sceneRenderers } from '../src/lib/scene-renderers'
@@ -206,6 +207,69 @@ test('矩形交叉墙提交一次，四个半段独立拾取且重开后保留 I
   expect(store.redo()).toBe(true)
   expect(store.getState()).toBe(snapshot)
   expect(getFloorContext(store.getState(), registry).footprints).toEqual(footprints)
+})
+
+/** 以两层楼、分段共墙和旧 Box 验证手动文件只保留正式数据 */
+test('H5 文件迁移后保留墙网、拓扑和扩展字段，新文档历史隔离', () => {
+  const { store, registry, operations, level, upper } = session()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 4])).toBeNull()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [4, 1], [7, 3])).toBeNull()
+  const original = store.getState()
+  const data = JSON.parse(serializeSceneFile(original))
+  expect(Object.keys(data).sort()).toEqual(['nodes', 'rootNodeIds', 'schemaVersion', 'units'])
+  data.nodes.box_old = {
+    type: blockDefinition.type,
+    id: 'box_old',
+    parentId: upper,
+    size: [2, 1, 3],
+    position: [0, 0, 0],
+    custom: { label: '上层' },
+  }
+  const loaded = openSceneFile(JSON.stringify(data), registry)
+  expect(loaded.getState().nodes.box_old).toMatchObject({
+    parentId: upper,
+    custom: { label: '上层' },
+    topology: expect.any(Object),
+  })
+  expect(loaded.getState().nodes.box_old).not.toHaveProperty('size')
+  expect(loaded.getState().nodes).toMatchObject(original.nodes)
+  const reopened = openSceneFile(serializeSceneFile(loaded.getState()), registry)
+  expect(reopened.getState()).toEqual(loaded.getState())
+  expect(reopened.undo()).toBe(false)
+  expect(reopened.redo()).toBe(false)
+  expect(store.undo()).toBe(true)
+  expect(reopened.getState()).toEqual(loaded.getState())
+})
+
+/** 拒绝错误文件，版本判断早于旧节点迁移，保留原文档的重做分支 */
+test('H5 拒绝坏 JSON、未来版本、未知类型、非法父链和坏拓扑', () => {
+  const { store, registry, operations, level } = session()
+  const block = createBlockNode({ parentId: level })
+  expect(operations.commitNewNode(block)).toBeNull()
+  const saved = store.getState()
+  expect(store.undo()).toBe(true)
+  expect(/** 解析截断的文件 */ () => openSceneFile('{', registry)).toThrow(SyntaxError)
+  for (const patch of [
+    { type: 'unknown' },
+    { parentId: block.id },
+    { topology: {} },
+    { blockVersion: 99 },
+  ]) {
+    const data = JSON.parse(serializeSceneFile(saved))
+    Object.assign(data.nodes[block.id], patch)
+    expect(
+      /** 每个候选均需通过完整校验 */ () => openSceneFile(JSON.stringify(data), registry),
+    ).toThrow()
+  }
+  expect(
+    /** 未来版本不得套用当前迁移 */ () =>
+      openSceneFile(
+        '{"schemaVersion":2,"nodes":{"bad":{"type":"primitive:box","topology":{}}}}',
+        registry,
+      ),
+  ).toThrow('版本')
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(saved)
 })
 
 /** 整边共墙、局部借墙与多边形闭合都以一次确认划分历史 */
@@ -1321,10 +1385,7 @@ test('S2-11 整件变换、L 形凹口、JSON 重开和逐次发布', () => {
     expect(resolveBlockSelection(current(), second)?.anchor).toEqual([1.5, 1, 2])
     expect(store.redo()).toBe(true)
     expect(store.getState()).toBe(moved)
-    const reopened = createSceneStore(
-      migrateBoxNodes(JSON.parse(JSON.stringify(store.getState()))),
-      registry,
-    )
+    const reopened = openSceneFile(serializeSceneFile(store.getState()), registry)
     const saved = reopened.getState().nodes[block.id] as BlockNode
     expect(saved).toEqual(current())
     expect(resolveBlockSelection(saved, second)?.anchor).toEqual([1.5, 1, 2])

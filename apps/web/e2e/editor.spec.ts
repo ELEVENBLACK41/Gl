@@ -1,7 +1,95 @@
 /** 验证双视口共用草稿与历史、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
 
+import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
+
+/** page 下载已确认的 Block，验证文件失败、取消与替换会话的历史边界 */
+test('H5 导出不含摆放草稿，导入失败或取消保留重做，成功后可继续编辑', async ({ page }) => {
+  await page.goto('/editor')
+  const split = page.getByRole('button', { name: 'Split' })
+  await split.click()
+  const tool = page.getByRole('button', { name: '放置 Box' })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const blocks = plan.locator('[data-plan-node-id^="box_"]')
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  const redo = page.getByRole('button', { name: '重做', exact: true })
+  await tool.click()
+  await plan.click({ position: { x: 248, y: 450 } })
+  const id = (await blocks.getAttribute('data-plan-node-id'))!
+  await tool.click()
+  const save = page.getByRole('button', { name: '导出 JSON' })
+  await save.focus()
+  await plan.hover({ position: { x: 248, y: 300 } })
+  const preview = plan.locator('[data-plan-placement-preview]')
+  await expect(preview).toBeVisible()
+  const download = page.waitForEvent('download')
+  await save.press('Enter')
+  const file = await download
+  await expect(preview).toBeVisible()
+  expect(file.suggestedFilename()).toBe('gl-scene.json')
+  const buffer = await readFile(await file.path())
+  const data = JSON.parse(buffer.toString())
+  expect(
+    Object.keys(data.nodes).filter(/** key 是节点 ID */ (key) => key.startsWith('box_')),
+  ).toEqual([id])
+  await page.keyboard.press('Escape')
+  await undo.click()
+  await expect(blocks).toHaveCount(0)
+  const load = page.getByRole('button', { name: '导入 JSON' })
+  /** contents 模拟从文件选择器打开同名文件 */
+  async function choose(contents: Buffer) {
+    const chooser = page.waitForEvent('filechooser')
+    await load.click()
+    await (await chooser).setFiles({
+      name: 'gl-scene.json',
+      mimeType: 'application/json',
+      buffer: contents,
+    })
+  }
+  const alert = page.getByRole('region', { name: '场景文件' }).getByRole('alert')
+  for (const [text, message] of [
+    ['{', 'JSON 格式错误'],
+    [JSON.stringify({ ...data, schemaVersion: 2 }), '版本不受支持'],
+    [
+      JSON.stringify({
+        ...data,
+        nodes: { ...data.nodes, [id]: { ...data.nodes[id], type: 'unknown' } },
+      }),
+      '未注册',
+    ],
+  ] as const) {
+    await choose(Buffer.from(text))
+    await expect(alert).toContainText(message)
+    await expect(blocks).toHaveCount(0)
+    await expect(redo).toBeEnabled()
+  }
+  page.once('dialog', /** dialog 是替换场景确认框 */ (dialog) => dialog.dismiss())
+  await choose(buffer)
+  await expect(load).toBeEnabled()
+  await expect(blocks).toHaveCount(0)
+  await expect(redo).toBeEnabled()
+  page.once('dialog', /** dialog 确认替换为导出的场景 */ (dialog) => dialog.accept())
+  await choose(buffer)
+  await expect(redo).toBeDisabled()
+  await expect(undo).toBeDisabled()
+  if (!(await plan.isVisible())) await split.click()
+  await expect(blocks).toHaveAttribute('data-plan-node-id', id)
+  await blocks.click()
+  await page.getByRole('button', { name: '编辑网格' }).click()
+  const mesh = page.getByRole('group', { name: '网格操作' })
+  await expect(mesh).toBeVisible()
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  const bounds = (await canvas.boundingBox())!
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 - 21)
+  await expect(mesh).toHaveAttribute('data-mesh-selected', 'top')
+  page.once('dialog', /** dialog 再次导入同一份文件 */ (dialog) => dialog.accept())
+  await choose(buffer)
+  await expect(mesh).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '编辑网格' })).toHaveCount(0)
+})
 
 /** page 保持 Build 面板展开，检查窄屏历史按钮与左侧两组控件不相交 */
 test('H2 窄屏历史按钮不会遮挡楼层和视图切换', async ({ page }) => {

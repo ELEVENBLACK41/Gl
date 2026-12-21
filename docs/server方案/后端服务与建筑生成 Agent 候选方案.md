@@ -8,7 +8,7 @@
 
 假设多个项目同时在线，同一园区也可能有多人编辑。用户可以手动移动一面墙，或让 Agent 生成一栋可继续编辑的楼。团队需要知道谁有权修改、某次修改是否保存，以及断线后应从哪个版本恢复。本方案以在线提交为前提，离线期间多人持续编辑及自动合并需要单独评估
 
-GL 已有节点注册、文档校验、多节点原子提交和 H1–H2 撤销重做。H3–H5 先验证 Block 复制粘贴、删除和手动 JSON 往返，再做墙、Room、门窗。门窗阶段复查通过后实施 H6 本地项目和 H7 保存可靠性。H7 后再评估是否立项，评估不阻塞 M4 真实资产和 V0。详见[执行顺序](../README.md#近期执行顺序)、[ADR 0002](../decisions/0002-defer-nest.md) 和 [ADR 0004](../decisions/0004-editor-delivery-order.md)
+GL 已有节点注册、文档校验、多节点原子提交和 H1–H2 撤销重做。H5 先验证手动 JSON 往返，再做墙、Room、门窗。门窗完成后暂停新增构件，一起实施 H3 复制粘贴和 H4 删除，阶段复查通过后实施 H6 本地项目和 H7 保存可靠性。H7 后再评估是否立项，评估不阻塞 M4 真实资产和 V0。详见[执行顺序](../README.md#近期执行顺序)、[ADR 0002](../decisions/0002-defer-nest.md) 和 [ADR 0004](../decisions/0004-editor-delivery-order.md)
 
 Pascal 的 E-001 允许核心在无浏览器环境运行，E-006 和 E-007 要求双视口交互一致、一次拖动对应一次提交。其场地工具分别处理轮廓预览和最终修改。GL 借鉴这条边界，让浏览器预览和服务端校验使用同一套语义节点；下文的权限、队列、服务划分和生成任务协议是 GL 的设计设想。[Pascal 固定版本架构规则](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/DECISIONS.md#architecture-invariants) · [Pascal 场地工具源码](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/components/tools/site/site-boundary-editor.tsx#L340-L369)
 
