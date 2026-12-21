@@ -1,12 +1,12 @@
-<!-- 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye -->
 
 # GL Space Editor
 
 3D 空间编辑器的基础工程。使用 pnpm workspace + Turborepo，按规划文档和 [Pascal Editor](https://github.com/pascalorg/editor#repository-architecture) 的模块职责划分目录。
 
-当前可在 `/editor` 编辑场地边界，在 2D 和 3D 中摆放、选中和移动 Box。分项实现、待验收项以及下一轮直墙计划见[文档索引](./docs/README.md)
+当前可在 `/editor` 编辑场地、绘墙、编辑 Block 网格并撤销重做。下一轮 H3 实现单个 Block 复制粘贴，随后做 H4 删除和 H5 手动 JSON 导入导出。详见[近期执行顺序](./docs/README.md#近期执行顺序)
 
-当前阶段冻结 Nest 业务开发，优先完成浏览器中的场景编辑、撤销重做、本地保存与预览。保留 API 和服务端基础设施目录，默认开发启动不运行它们；启用云端业务前再评估后端需求。
+H5 后依次推进独立墙、连接墙、Room 和门窗，阶段复查通过后再做 H6 本地项目和 H7 保存可靠性。Nest 业务开发仍冻结，H7 后按需评估 Server 方案，默认启动不依赖 API 或数据库
 
 ## 环境与启动
 
@@ -134,6 +134,6 @@ S3 SDK 和环境变量模板已准备，具体存储服务、客户端和上传�
 - Node 共享包输出到 `dist`；Web 共享包直接暴露源码，由 Next.js 编译。
 - Nest 默认监听自己的源码；修改服务端共享包后，需重启 API 进程以加载新的输出。
 
-Redis、消息队列、Worker、Kafka、React Native、Expo 和 contracts 包未纳入当前工程。场景文档已在浏览器会话内使用。通用操作历史、文件保存和云端业务仍待实现
+Redis、消息队列、Worker、Kafka、React Native、Expo 和 contracts 包未纳入当前工程。场景文档已在浏览器会话内使用。撤销重做已接入，文件保存与云端业务仍待实现
 
 当前工程范围见 [初始化决策](./docs/decisions/0001-scaffold.md)，当前阶段的后端策略见 [冻结 Nest 业务开发](./docs/decisions/0002-defer-nest.md)。
