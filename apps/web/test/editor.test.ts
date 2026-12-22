@@ -407,6 +407,40 @@ test('组件改宽时双视口共用一份拓扑，锚点同步且正式文档�
   expect(publish).not.toHaveBeenCalled()
 })
 
+test('推墙只发布一次，过期、回原位、切层和取消不写入', /** 两端共用同一位移，撤销恢复原墙 */ () => {
+  const { level, store, registry, operations, selection, upper } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 2.7 })
+  expect(store.addNode(wall).success).toBe(true)
+  const snapshot = store.getState()
+  const source = snapshot.nodes[wall.id]!
+  const drag = inspectNode(source, getSceneLevels(snapshot, registry, level), operations)!.resize!
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  drag.start('A', drag.end, 'move')
+  drag.end(0)
+  drag.start('B', drag.end, 'move')
+  drag.cancel()
+  drag.end(-2)
+  selection.level = upper
+  expect(operations.commitWallMove(snapshot, wall.id, 1)).toBe(false)
+  selection.level = level
+  expect(publish).not.toHaveBeenCalled()
+  drag.start('B', drag.end, 'move')
+  drag.end(-1)
+  const saved = store.getState()
+  expect(saved.nodes[wall.id]).toEqual({ ...source, start: [0, -1], end: [4, -1] })
+  expect(operations.commitWallMove(snapshot, wall.id, 1)).toBe(false)
+  expect(publish).toHaveBeenCalledTimes(1)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(snapshot)
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(saved)
+  expect(openSceneFile(serializeSceneFile(saved), registry).getState().nodes[wall.id]).toEqual(
+    saved.nodes[wall.id],
+  )
+  stop()
+})
+
 test('墙厚两侧共用同帧最终候选，取消无写入，松手只提交一次并支持历史和文件往返', /** 使用正式快照和宿主显示注册 */ () => {
   vi.useFakeTimers()
   vi.stubGlobal(

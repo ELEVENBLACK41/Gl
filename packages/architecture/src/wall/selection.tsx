@@ -91,49 +91,52 @@ export function getWallSelection(
 
 type Selection = NonNullable<ReturnType<typeof getWallSelection>>
 
-/** segment 保存实际量测段，heading 保持文字正向，pixelsPerMeter 固定屏幕间距，edge 是中心线到墙边的像素距离，gap 为标注间距 */
+/* 尺寸线、文字和刻度使用楼层米制坐标，由外层 SVG 一次缩放 */
+const dimensionGap = 0.54
+
+/** segment 保存实际量测段，heading 保持文字正向，edge 和 gap 为墙边距离与标注间距 */
 function dimension(
   segment: Selection['faces'][number],
   heading: number,
-  pixelsPerMeter: number,
   edge = 0,
-  gap = 32,
+  gap = dimensionGap,
 ) {
   const { center, angle, length, label, outward } = segment
   const flip = Math.cos(angle + heading) < 0
   const degrees = (angle * 180) / Math.PI + (flip ? 180 : 0)
   const side = flip ? -outward : outward
   const offset = edge + gap
-  const half = (length * pixelsPerMeter) / 2
+  const half = length / 2
   return (
     <g
       key={label}
       data-wall-dimension={label}
-      transform={`translate(${center.join(' ')}) rotate(${degrees}) scale(${1 / pixelsPerMeter})`}
-      strokeWidth={1}
+      transform={`translate(${center.join(' ')}) rotate(${degrees})`}
+      strokeWidth={0.013}
       fill="none"
     >
       <path d={`M${-half} ${side * offset}H${half}`} />
       {[-half, half].map(
-        /** x 为实际量测端点的投影位置，延长线和斜刻度保留固定像素长度 */
+        /** x 为量测两端的局部坐标，延长线从墙面外侧开始 */
         (x) => (
           <path
             key={x}
-            d={`M${x} ${side * (edge + 5)}V${side * (offset + 8)}M${x - 6} ${side * offset + 6}l12 -12`}
+            d={`M${x} ${side * (edge + 0.075)}V${side * (offset + 0.08)}M${x - 0.065} ${side * offset + 0.065}l0.13 -0.13`}
           />
         ),
       )}
+      {/* 字号按厘米书写，避免浏览器对亚像素字号取整，读数跟随图纸缩放 */}
       <text
-        x={0}
-        y={side * (offset - 11)}
+        transform={`translate(0 ${side * (offset + 0.15)}) scale(0.01)`}
         dominantBaseline="central"
         textAnchor="middle"
         fill="var(--editor-wall-dimension)"
         stroke="var(--background)"
-        strokeWidth={3}
+        strokeWidth={3.5}
         paintOrder="stroke"
-        fontSize={12}
-        fontWeight={600}
+        textRendering="geometricPrecision"
+        fontSize={20}
+        fontWeight={500}
       >
         {label && `${label} `}
         {length.toFixed(2)} m
@@ -142,47 +145,22 @@ function dimension(
   )
 }
 
-/** selection 提供选中轮廓，relation 标记连接端，pixelsPerMeter 固定标注比例，heading 和 viewport 用于正向排字与边缘避让，invalid 提示非法候选 */
+/** selection 提供选中轮廓，relation 标记连接端，heading 只保持文字正向，invalid 提示非法候选 */
 export function WallPlanSelection({
   selection,
   relation,
-  pixelsPerMeter,
   heading,
-  viewport,
   invalid,
 }: {
   selection: Selection
   relation: ReturnType<typeof getWallIndependence>
-  pixelsPerMeter: number
   heading: number
-  viewport: { center: readonly [number, number]; width: number; height: number }
   invalid?: boolean
 }) {
   const id = useId()
-  const spacing = 10 / pixelsPerMeter
+  const spacing = 0.14
   const { wall, path, angle, length, center } = selection
   const degrees = (angle * 180) / Math.PI
-  const flip = Math.cos(angle + heading) < 0
-  const edge = (wall.thickness * pixelsPerMeter) / 2
-  const offset = edge + 32
-  /* 沿屏幕法向试放标注，默认放下侧，靠近边缘时把整条尺寸线翻到另一侧 */
-  const [x, y] = viewport.center
-  const direction = angle + heading + (flip ? Math.PI : 0)
-  const nx = -Math.sin(direction)
-  const ny = Math.cos(direction)
-  const marginX = 8 + Math.abs(ny) * 24
-  const marginY = 8 + Math.abs(nx) * 24
-  /** side 为屏幕墙轴的两侧，station 为标注中心沿轴的位置，distance 是距轴的像素距离 */
-  function clearance(side: number, station = 0, distance = offset) {
-    const sx = x + station * ny + side * nx * distance
-    const sy = y - station * nx + side * ny * distance
-    return Math.min(
-      Math.min(sx, viewport.width - sx) - marginX,
-      Math.min(sy, viewport.height - sy) - marginY,
-    )
-  }
-  const below = clearance(1)
-  const side = below < 0 && clearance(-1) > below ? -1 : 1
 
   /** 分段密集时错开相邻标注，避免两段长度叠在同一行 */
   function faceDimensions() {
@@ -190,30 +168,15 @@ export function WallPlanSelection({
     let previousSide = 0
     let row = 0
     return selection.faces.map(
-      /** face 的标签位置沿原墙方向投影到屏幕像素 */
+      /** face 的标签位置按原墙方向量取，不随视口移动换侧 */
       (face) => {
         const station =
-          ((face.center[0] - center[0]) * Math.cos(angle) +
-            (face.center[1] - center[1]) * Math.sin(angle)) *
-          pixelsPerMeter
-        row = face.outward === previousSide && station - previousStation < 72 ? row + 1 : 0
+          (face.center[0] - center[0]) * Math.cos(angle) +
+          (face.center[1] - center[1]) * Math.sin(angle)
+        row = face.outward === previousSide && station - previousStation < 1.1 ? row + 1 : 0
         previousStation = station
         previousSide = face.outward
-        const outward = flip ? -face.outward : face.outward
-        const along = flip ? -station : station
-        const gap = 32 + row * 20
-        /* 贴边时跨过墙厚另起一行，保留原墙面编号和真实端点 */
-        const room = clearance(outward, along, gap + edge)
-        if (room < 0 && clearance(-outward, along, gap + edge + 28) > room) {
-          return dimension(
-            { ...face, outward: -face.outward },
-            heading,
-            pixelsPerMeter,
-            0,
-            gap + 2 * edge + 28,
-          )
-        }
-        return dimension(face, heading, pixelsPerMeter, 0, gap)
+        return dimension(face, heading, 0, dimensionGap + row * 0.32)
       },
     )
   }
@@ -232,16 +195,10 @@ export function WallPlanSelection({
           patternTransform={`rotate(${degrees - 45})`}
         >
           <rect width={spacing} height={spacing} fill="var(--background)" stroke="none" />
-          <path d={`M${spacing / 2} 0V${spacing}`} strokeWidth={2 / pixelsPerMeter} />
+          <path d={`M${spacing / 2} 0V${spacing}`} strokeWidth={0.02} />
         </pattern>
       </defs>
-      <path
-        d={path}
-        fill={`url(#${id})`}
-        fillRule="evenodd"
-        strokeWidth={3}
-        vectorEffect="non-scaling-stroke"
-      />
+      <path d={path} fill={`url(#${id})`} fillRule="evenodd" strokeWidth={0.03} />
       {(['start', 'end'] as const).map(
         /** end 按有向墙轴区分起终点，蓝色表示已连接，橙色表示自由端 */
         (end) => (
@@ -249,15 +206,14 @@ export function WallPlanSelection({
             key={end}
             cx={wall[end][0]}
             cy={wall[end][1]}
-            r={4 / pixelsPerMeter}
+            r={0.05}
             fill={
               relation[`${end}Connected`]
                 ? 'var(--editor-wall-plan-selection)'
                 : 'var(--editor-wall-endpoint)'
             }
             stroke="var(--background)"
-            strokeWidth={2}
-            vectorEffect="non-scaling-stroke"
+            strokeWidth={0.02}
           />
         ),
       )}
@@ -269,12 +225,11 @@ export function WallPlanSelection({
               center,
               angle,
               length,
-              outward: flip ? -side : side,
+              outward: 1,
               label: relation.connected ? '中心线' : '',
             },
             heading,
-            pixelsPerMeter,
-            edge,
+            wall.thickness / 2,
           )}
     </g>
   )

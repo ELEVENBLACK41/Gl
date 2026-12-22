@@ -6,26 +6,29 @@ import { useLayoutEffect, useSyncExternalStore } from 'react'
 import { createStore } from 'zustand/vanilla'
 
 export type ResizeFace = 'A' | 'B'
+type Action = 'resize' | 'move'
 type Display = { node: SceneSnapshot['nodes'][string]; reason?: string; conflictId?: string }
 
 /** initial 为正式显示，prepare 在按下时锁定面并准备本次测量，confirm 用抓取面和松手总位移复核提交 */
 export function createFaceResize<T extends Display>(
   initial: T,
-  prepare: (face: ResizeFace) => (distance: number) => T,
-  confirm: (face: ResizeFace, distance: number) => void,
+  prepare: (face: ResizeFace, action: Action) => (distance: number) => T,
+  confirm: (face: ResizeFace, distance: number, action: Action) => void,
 ) {
-  const store = createStore<T & { face?: ResizeFace }>(/** 初始不占用手势 */ () => initial)
+  const store = createStore<T & { face?: ResizeFace; action?: Action }>(
+    /** 初始不占用手势 */ () => initial,
+  )
   let active:
-    | { face: ResizeFace; release: () => void; evaluate: (distance: number) => T }
+    | { face: ResizeFace; action: Action; release: () => void; evaluate: (distance: number) => T }
     | undefined
   let frame: number | undefined
   let latest: (() => number | null) | undefined
 
-  /** face 与 release 分别锁定抓取侧和指针释放入口，另一视口不能抢占 */
-  function start(face: ResizeFace, release: () => void) {
+  /** face、release 和 action 分别锁定抓取侧、指针释放入口和操作，另一视口不能抢占 */
+  function start(face: ResizeFace, release: () => void, action: Action = 'resize') {
     if (active) return false
-    active = { face, release, evaluate: prepare(face) }
-    store.setState({ ...initial, face }, true)
+    active = { face, action, release, evaluate: prepare(face, action) }
+    store.setState({ ...initial, face, action }, true)
     return true
   }
 
@@ -45,7 +48,7 @@ export function createFaceResize<T extends Display>(
           distance === null
             ? { ...initial, reason: '当前视角无法测量，请调整视角' }
             : active.evaluate(distance)
-        store.setState({ ...next, face: active.face }, true)
+        store.setState({ ...next, face: active.face, action: active.action }, true)
       },
     )
   }
@@ -53,13 +56,13 @@ export function createFaceResize<T extends Display>(
   /** distance 取松手时的最终测量，取消或无法投影时只清理预览和待执行帧 */
   function end(distance: number | null = null) {
     if (!active) return
-    const { face } = active
+    const { face, action } = active
     active = undefined
     if (frame !== undefined) cancelAnimationFrame(frame)
     frame = undefined
     latest = undefined
     store.setState(initial, true)
-    if (distance !== null) confirm(face, distance)
+    if (distance !== null) confirm(face, distance, action)
   }
 
   return {

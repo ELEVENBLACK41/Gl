@@ -1,7 +1,12 @@
 /** 为宿主注册的构件派生只读属性和可选的双视口标记，共用同一份正式数据 */
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
-import { createWallThicknessValidator, getWallIndependence, WallNodeSchema } from '@gl/architecture'
+import {
+  createWallMoveValidator,
+  createWallThicknessValidator,
+  getWallIndependence,
+  WallNodeSchema,
+} from '@gl/architecture'
 import { getWallSelection, WallPlanSelection, WallSceneSelection } from '@gl/architecture/render'
 import type { SceneSnapshot } from '@gl/core'
 import {
@@ -9,7 +14,7 @@ import {
   type FaceResize,
   FaceResizeHandles,
   NodePropertyGroup,
-  projectDrawingPoint,
+  type projectDrawingPoint,
 } from '@gl/editor-web'
 import { type BlockNode, getBlockDisplayBounds } from '@gl/nodes'
 import { type ReactNode, useSyncExternalStore } from 'react'
@@ -89,10 +94,12 @@ type WallDisplay = {
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   reason?: string
   conflictId?: string
+  action?: ReturnType<FaceResize['getSnapshot']>['action']
+  distance?: number
   stroke?: string
 }
 
-/** source 提供本次调厚的唯一显示结果，render 只刷新当前视口的墙或读数 */
+/** source 提供本次调厚或平移的唯一显示结果，render 只刷新当前视口的墙或读数 */
 function WallPreview({
   source,
   render,
@@ -115,44 +122,59 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
   if (!selection) return
   const initial: WallDisplay = { node, selection }
   const { normal } = selection
+  /** face 固定抓取面，move 决定沿法向平移还是对称调厚，两个视口共用一次准备 */
+  function prepare(face: 'A' | 'B', move: boolean) {
+    if (move) {
+      const validator = createWallMoveValidator(node.id, levels.snapshot, levels.registry)
+      return /** distance 沿 A 面法向为正 */ (distance: number) =>
+        validator.status === 'ready' ? validator.validate(distance) : validator
+    }
+    const validator = createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
+    return /** distance 投影回楼层坐标 */ (distance: number) =>
+      validator.status === 'ready'
+        ? validator.validate(face, [normal[0] * distance, normal[1] * distance])
+        : validator
+  }
+
   const resize = relation.independent
     ? createFaceResize(
         initial,
-        /** face 按下时固定，整次手势共用快照、起点与独立墙校验器 */
-        (face) => {
-          const validator = createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
-          /** distance 为沿墙体 A 面法向的总位移，不叠加上一帧厚度 */
+        /** face 与 action 按下时固定，整次手势共用快照和起点 */
+        (face, action) => {
+          const validate = prepare(face, action === 'move')
+          /** distance 为沿墙体 A 面法向的总位移，不叠加上一帧变化 */
           return (distance) => {
-            if (validator.status !== 'ready') return { ...initial, reason: validator.reason }
-            const result = validator.validate(face, [normal[0] * distance, normal[1] * distance])
+            const result = validate(distance)
             if (result.status === 'unchanged') return initial
             if (result.status === 'invalid') return { ...initial, reason: result.reason }
-            const candidate = { ...wall, thickness: result.candidate.thickness }
             const conflictId = result.status === 'conflict' ? result.nodeId : undefined
             return {
               node: result.candidate,
-              selection: getWallSelection(candidate)!,
+              selection: getWallSelection(result.candidate)!,
+              distance: action === 'move' ? distance : undefined,
               conflictId,
               reason: conflictId
-                ? `与同层构件重叠（ID 尾号 ${conflictId.slice(-8)}），请向内回拖`
+                ? `与同层构件重叠（ID 尾号 ${conflictId.slice(-8)}），请回拖`
                 : undefined,
               stroke: conflictId ? 'var(--editor-site-invalid)' : undefined,
             }
           }
         },
-        /** face 和 distance 沿用预览的法向约定，确认时重新检查正式墙 */
-        (face, distance) =>
-          operations.commitWallThickness(levels.snapshot, node.id, face, [
-            normal[0] * distance,
-            normal[1] * distance,
-          ]),
+        /** face 和 distance 沿用预览法向，action 指定松手复核的操作 */
+        (face, distance, action) =>
+          action === 'move'
+            ? operations.commitWallMove(levels.snapshot, node.id, distance)
+            : operations.commitWallThickness(levels.snapshot, node.id, face, [
+                normal[0] * distance,
+                normal[1] * distance,
+              ]),
       )
     : undefined
 
   /** render 从同一份候选读取墙体、尺寸及限制，连接墙只显示正式状态 */
   function display(render: (current: WallDisplay) => ReactNode) {
     return resize ? (
-      /** 局部订阅调厚预览 */
+      /** 局部订阅侧面编辑预览 */
       <WallPreview source={resize} render={render} />
     ) : (
       render(initial)
@@ -175,14 +197,22 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       ),
     ),
     feedback: display(
-      /** reason 和 conflictId 来自本次占用和几何检查 */ ({ selection, reason, conflictId }) => (
+      /** reason 和 conflictId 来自本次占用和几何检查 */ ({
+        selection,
+        reason,
+        conflictId,
+        action,
+        distance = 0,
+      }) => (
         <span
           data-conflict-node-id={conflictId}
           className={reason ? 'text-destructive' : undefined}
         >
           {reason && selection === initial.selection
             ? reason
-            : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
+            : action === 'move'
+              ? `墙体平移 ${Math.abs(distance).toFixed(3)} m · ${reason ?? '松手确认'}`
+              : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
         </span>
       ),
     ),
@@ -197,14 +227,8 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               relation={relation}
               invalid={!!reason}
               heading={view.heading}
-              viewport={{
-                center: projectDrawingPoint(selection.center, view),
-                width: view.width,
-                height: view.height,
-              }}
-              pixelsPerMeter={view.pixelsPerMeter}
             />
-            {/* 平面两侧调厚圆点 */}
+            {/* 平面两侧调厚圆点和平移箭头 */}
             {resize && (
               <FaceResizeHandles
                 source={resize}
@@ -228,7 +252,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               selection={selection}
               color={reason ? palette.invalidColor : palette.resize.ring}
             />
-            {/* 三维两侧调厚圆点 */}
+            {/* 三维两侧调厚圆点和平移箭头 */}
             {resize && (
               <FaceResizeHandles
                 source={resize}

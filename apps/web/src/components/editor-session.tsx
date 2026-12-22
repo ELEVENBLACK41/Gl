@@ -468,6 +468,7 @@ function EditableSite({
                         renderers={planRenderers}
                         hoveredNodeId={levelSelection.hoveredNodeId}
                         selectedNodeId={levelSelection.selectedNodeId}
+                        customOutline={!!inspection?.plan}
                         hiddenNodeId={placement.replacedNodeId}
                       />
                       {/* 当前构件提供的平面选中标记 */}

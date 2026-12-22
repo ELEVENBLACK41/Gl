@@ -1,6 +1,6 @@
 /**
  * 2D 平面渲染器，按宿主注册的几何生成能力绘制构件轮廓
- * 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+ * 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import type {
   FloorPlanGeometryBuilder,
@@ -63,7 +63,7 @@ export const PlanNodeGeometry = memo(
 export const PlanSceneRenderer = memo(
   /*
    * 用 renderers 显示 nodes 的平面轮廓，footprints 提供楼层派生轮廓，hoveredNodeId 和 selectedNodeId 对应共用选择状态
-   * hiddenNodeId 在移动候选接管显示时隐藏原构件，selectedStroke 提供选中构件的预览反馈色
+   * hiddenNodeId 在移动候选接管显示时隐藏原构件，selectedStroke 提供预览反馈色，customOutline 由构件自行绘制选中轮廓
    */
   function PlanSceneRenderer({
     nodes,
@@ -72,6 +72,7 @@ export const PlanSceneRenderer = memo(
     hoveredNodeId,
     selectedNodeId,
     selectedStroke,
+    customOutline,
     meshPreview,
     hiddenNodeId,
   }: {
@@ -81,6 +82,7 @@ export const PlanSceneRenderer = memo(
     hoveredNodeId: string | null
     selectedNodeId: string | null
     selectedStroke?: string
+    customOutline?: boolean
     meshPreview?: MeshPreviewSource
     hiddenNodeId?: string | null
   }) {
@@ -107,6 +109,7 @@ export const PlanSceneRenderer = memo(
               display={node.id === hiddenNodeId ? 'none' : undefined}
               className="cursor-pointer"
               stroke={feedback ?? stroke}
+              strokeOpacity={selected && customOutline ? 0 : undefined}
               strokeWidth={selected ? 3 : hovered ? 2 : 1.5}
             >
               {/* 由公共绘制组件显示构件注册的楼层轮廓 */}

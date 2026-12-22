@@ -315,12 +315,13 @@ test('S3-1a 平面长度标注与三维属性面板同步选墙', async ({ page 
   await expect(info.locator('dl')).toBeHidden()
   await expect(marker).toBeVisible()
   await info.getByRole('button', { name: '展开构件属性' }).click()
-  /* 平移到下边缘时标注翻到墙上方，第一次 Esc 只取消平移 */
+  /* 移到下边缘时尺寸跟随墙体被裁剪，第一次 Esc 只取消平移 */
   await page.mouse.move(660, 270)
   await page.mouse.down()
   await page.mouse.move(660, 703, { steps: 8 })
-  await expect(marker.locator('text')).toBeInViewport({ ratio: 1 })
+  await expect(marker.locator('text')).not.toBeInViewport()
   await page.keyboard.press('Escape')
+  await expect(marker.locator('text')).toBeInViewport({ ratio: 1 })
   await page.mouse.up()
   await expect(info).toHaveAttribute('data-inspector-node-id', id)
   const canvas = scene.locator('canvas').first()
@@ -332,6 +333,9 @@ test('S3-1a 平面长度标注与三维属性面板同步选墙', async ({ page 
   await expect(info).toHaveCount(0)
   await canvas.click({ position: { x: 245, y: 335 } })
   await expect(info).toHaveAttribute('data-inspector-node-id', backId)
+  /* 推墙箭头移到墙顶，原来被箭头占据的位置应直接命中前墙 */
+  await expect(scene.locator('[data-resize-face="A"]')).toBeVisible()
+  await expect(scene.locator('[data-move-face="A"]')).toBeVisible()
   await canvas.click({ position: { x: 245, y: 375 } })
   await expect(scene.locator('[data-inspector-node-id]')).toHaveAttribute('data-inspector-node-id', id)
   await expect(marker).toHaveAttribute('data-wall-selection', id)
@@ -357,6 +361,107 @@ test('S3-1a 平面长度标注与三维属性面板同步选墙', async ({ page 
   await page.getByRole('button', { name: '撤销', exact: true }).click()
   await page.getByRole('button', { name: '撤销', exact: true }).click()
   await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled()
+})
+
+/** page 绘制斜墙并缩远，测量可见图元，透明命中区单独保留 */
+test('S3-3 平面尺线、长度、圆点和箭头随墙等比缩小', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await plan.click({ position: { x: 140, y: 414 } })
+  await plan.click({ position: { x: 355, y: 486 } })
+  await page.keyboard.press('Escape')
+  await plan.click({ position: { x: 212, y: 438 } })
+  const wall = plan.locator('[data-plan-node-id]')
+  await expect(wall).toHaveAttribute('stroke-opacity', '0')
+  const parts = [
+    plan.locator('[data-wall-selection] > path'),
+    plan.locator('[data-wall-dimension] path').first(),
+    plan.locator('[data-wall-dimension] text'),
+    plan.locator('[data-wall-selection] circle').first(),
+    plan.locator('g:has(> [data-resize-face="A"]) > circle').first(),
+    plan.locator('g:has(> [data-move-face="A"]) > path'),
+  ]
+  /** 读取屏幕包围盒，长度字体按浏览器字形取整留出偏差 */
+  async function widths() {
+    return Promise.all(
+      parts.map(
+        /** part 只量可见 SVG 图元，不含底层拾取路径的固定像素描边 */
+        (part) => part.evaluate(/** element 读取布局后的图形宽度 */ (element) => element.getBoundingClientRect().width),
+      ),
+    )
+  }
+  const before = await widths()
+  await plan.hover({ position: { x: 280, y: 450 } })
+  await page.mouse.wheel(0, 380)
+  await expect.poll(/** 等待视口采用缩放结果 */ async () => (await widths())[0]!).toBeLessThan(before[0]! * 0.6)
+  const after = await widths()
+  const ratio = after[0]! / before[0]!
+  for (const [index, width] of before.entries()) {
+    expect(width).toBeGreaterThan(0)
+    expect(Math.abs(after[index]! - width * ratio), `图元 ${index} 的宽度从 ${width} 缩到 ${after[index]}`).toBeLessThan(1.5)
+  }
+})
+
+/** page 在分屏中依次从平面和三维推墙，验证投影方向、取消与一步撤销 */
+test('S3-3 双侧箭头平移原墙，圆点保持调厚语义', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const x of [140, 355]) await plan.click({ position: { x, y: 450 } })
+  await page.keyboard.press('Escape')
+  await plan.click({ position: { x: 220, y: 450 } })
+  const path = plan.locator('[data-plan-node-id] path')
+  const original = (await path.getAttribute('d'))!
+  const thickness = scene.locator('[data-inspector-node-id] dd').nth(2)
+  const status = page.getByRole('status').filter({ hasText: '墙体平移' })
+  /** view 是当前视口，face 选择箭头，沿两侧箭头的投影连线向外拖动 */
+  async function push(view: typeof plan, face: string) {
+    const arrow = view.locator(`[data-move-face="${face}"]`)
+    await expect(arrow).toBeVisible()
+    const other = (await view.locator(`[data-move-face="${face === 'A' ? 'B' : 'A'}"]`).boundingBox())!
+    const rect = (await arrow.boundingBox())!
+    const x = rect.x + rect.width / 2
+    const y = rect.y + rect.height / 2
+    const dx = x - other.x - other.width / 2
+    const dy = y - other.y - other.height / 2
+    const scale = 24 / Math.hypot(dx, dy)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx * scale, y + dy * scale, { steps: 3 })
+    await expect(status).toContainText('松手确认')
+    await expect(path).not.toHaveAttribute('d', original)
+  }
+  await expect(plan.locator('[data-move-face]')).toHaveCount(2)
+  await expect(scene.locator('[data-move-face]')).toHaveCount(2)
+  await expect(scene.locator('[data-move-face="B"]')).toBeVisible()
+  await push(plan, 'A')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', original)
+  for (const view of [plan, scene]) {
+    await push(view, view === plan ? 'A' : 'B')
+    await page.mouse.up()
+    await expect(status).toHaveCount(0)
+    await expect(path).not.toHaveAttribute('d', original)
+    await expect(thickness).toHaveText('0.20 m')
+    const bounds = (await path.boundingBox())!
+    expect(Math.sign(bounds.y + bounds.height / 2 - (await plan.boundingBox())!.y - 450)).toBe(
+      view === plan ? 1 : -1,
+    )
+    await page.getByRole('button', { name: '撤销', exact: true }).click()
+    await expect(path).toHaveAttribute('d', original)
+    await plan.click({ position: { x: 220, y: 450 } })
+  }
 })
 
 /** page 用两个真实视口交替拖动，核对原墙、跨侧候选和结束时的历史 */
@@ -501,6 +606,9 @@ test('S3-2b 贴面圆盘只穿过宿主本身，前墙遮挡时让出拾取', as
   await expect(handles).toHaveCount(2)
   await expect(handles.first()).toBeHidden()
   await expect(handles.last()).toBeHidden()
+  /* 前墙只挡住后墙中部的圆点，顶部两支箭头仍在视线内 */
+  await expect(scene.locator('[data-move-face="A"]')).toBeVisible()
+  await expect(scene.locator('[data-move-face="B"]')).toBeVisible()
   await scene.locator('canvas').first().click({ position: { x: 247, y: 379 } })
   await expect(marker).not.toHaveAttribute('data-wall-selection', back)
   await expect(handles.first()).toBeVisible()
@@ -526,19 +634,21 @@ test('S3-1a 直角墙按真实内外角标注，中心线保持 3 m', async ({ p
   const labels = plan.locator('[data-wall-dimension] text')
   await expect(labels).toHaveCount(2)
   await expect(page.locator('[data-resize-face]')).toHaveCount(0)
+  await expect(page.locator('[data-move-face]')).toHaveCount(0)
   const values = await panel.locator('dd').allTextContents()
   expect(values.slice(3).sort()).toEqual(['2.80 m', '3.20 m'])
   await expect(labels).toHaveText([`A ${values[3]}`, `B ${values[4]}`])
   const inner = await labels.filter({ hasText: '2.80 m' }).boundingBox()
   const outer = await labels.filter({ hasText: '3.20 m' }).boundingBox()
   expect(inner!.y).toBeLessThan(outer!.y)
-  /* 下移到外侧不足以容纳尺线时，两侧读数仍可见 */
+  /* 下移到外侧不足以容纳尺线时，内侧仍可见，外侧不翻到内侧 */
   await page.mouse.move(660, 270)
   await page.mouse.down()
   await page.mouse.move(660, 635, { steps: 8 })
   await page.mouse.up()
   await expect(labels).toHaveCount(2)
-  for (const label of await labels.all()) await expect(label).toBeInViewport({ ratio: 1 })
+  await expect(labels.filter({ hasText: '2.80 m' })).toBeInViewport({ ratio: 1 })
+  await expect(labels.filter({ hasText: '3.20 m' })).not.toBeInViewport()
 })
 
 /* page 在同一个分屏平面图内绘制外框与两条对角线，分别命中交点两侧 */

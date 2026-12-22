@@ -1,5 +1,5 @@
 /** 在同层直墙的有限中心线上查找接点，供独立性判定、接角轮廓和绘墙提交共用 */
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -45,7 +45,8 @@ export function getWallIndependence(
   const connectedWallIds: string[] = []
   for (const node of nodesByLevel.get(wall.parentId) ?? []) {
     if (node.id === wall.id || node.type !== WallNodeSchema.shape.type.value) continue
-    const other = WallNodeSchema.parse(node)
+    /* 楼层索引来自已校验快照，拖动时先按范围筛选，避免每帧重新解析全部墙 */
+    const other = node as WallNode
     if (!axis || !wallRangesOverlap(wall, other)) continue
     const neighbor = createAxis(other)
     if (!neighbor) continue

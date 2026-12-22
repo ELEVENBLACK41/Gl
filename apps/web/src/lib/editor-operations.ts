@@ -1,7 +1,11 @@
 /** 从最新正式快照复核编辑意图，确认后只发布一次 */
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
-import { createWallPolygonValidator, createWallThicknessValidator } from '@gl/architecture'
+import {
+  createWallMoveValidator,
+  createWallPolygonValidator,
+  createWallThicknessValidator,
+} from '@gl/architecture'
 import {
   checkFloorPlacement,
   type createSceneStore,
@@ -300,7 +304,20 @@ export function createEditorOperations(
     )
   }
 
+  /** snapshot 和 wallId 锁定原墙，distance 为最终法向位移，两个端点只发布一次 */
+  function commitWallMove(snapshot: SceneSnapshot, wallId: string, distance: number) {
+    const current = sceneStore.getState()
+    if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
+    const validator = createWallMoveValidator(wallId, current, registry)
+    if (validator.status !== 'ready') return false
+    const result = validator.validate(distance)
+    if (result.status !== 'clear') return false
+    const { start, end } = result.candidate
+    return sceneStore.updateNode(wallId, { start, end })
+  }
+
   return {
+    commitWallMove,
     commitWallThickness,
     commitBlockRotation,
     commitBlockTranslation,

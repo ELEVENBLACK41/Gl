@@ -1,4 +1,4 @@
-/** 验证独立墙按原墙轴对称调厚，候选与同层占用复核不发布文档 */
+/** 验证独立墙对称调厚和法向平移，候选与同层占用复核不发布文档 */
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import { createSceneStore, type FloorPlanPoint, NodeRegistry } from '@gl/core'
@@ -12,7 +12,12 @@ import {
   siteDefinition,
 } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
-import { createWallNode, createWallThicknessValidator, wallDefinition } from '../src/index.js'
+import {
+  createWallMoveValidator,
+  createWallNode,
+  createWallThicknessValidator,
+  wallDefinition,
+} from '../src/index.js'
 
 /** start、end 是本层墙轴，保留与默认层高不同的旧墙高度和扩展字段 */
 function scene(start: FloorPlanPoint = [0, 0], end: FloorPlanPoint = [4, 0]) {
@@ -46,6 +51,48 @@ function scene(start: FloorPlanPoint = [0, 0], end: FloorPlanPoint = [4, 0]) {
   }
   return { store, registry, wall, level, upper: levels[1]!.id, prepare }
 }
+
+test('斜墙按有符号法向整体平移，往返起点无变化', /** 斜边长度为 5 m */ () => {
+  const { store, registry, wall } = scene([0, 0], [3, 4])
+  const move = createWallMoveValidator(wall.id, store.getState(), registry)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  expect(move.validate(5)).toMatchObject({
+    status: 'clear',
+    candidate: { ...wall, start: [-4, 3], end: [-1, 7] },
+  })
+  expect(move.validate(-5)).toMatchObject({
+    status: 'clear',
+    candidate: { ...wall, start: [4, -3], end: [7, 1] },
+  })
+  expect(move.validate(0).status).toBe('unchanged')
+  expect(move.validate(Number.NaN).status).toBe('invalid')
+  expect(store.getState().nodes[wall.id]).toEqual(wall)
+})
+
+test('竖墙沿屏幕切向拖动不产生微小平移', /** 24 像素切向投影在直角处残留余弦舍入误差 */ () => {
+  const { store, registry, wall } = scene([0, 0], [0, 4])
+  const move = createWallMoveValidator(wall.id, store.getState(), registry)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  expect(move.validate((24 * Math.cos(Math.PI / 2)) / 20).status).toBe('unchanged')
+})
+
+test('平移允许贴面与跨层重合，阻止同层穿入和新增共线接点', /** 墙右端对准邻墙左端 */ () => {
+  const { store, registry, wall, level, upper } = scene()
+  const obstacle = createBlockNode({ parentId: level, position: [2, 0, -1.6] })
+  expect(
+    store.addNodes([
+      obstacle,
+      createBlockNode({ parentId: upper, position: [2, 0, 1] }),
+      createWallNode({ parentId: level, start: [4, 2], end: [6, 2], height: 3 }),
+    ]).success,
+  ).toBe(true)
+  const move = createWallMoveValidator(wall.id, store.getState(), registry)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  expect(move.validate(1).status).toBe('clear')
+  expect(move.validate(-1).status).toBe('clear')
+  expect(move.validate(-1.01)).toMatchObject({ status: 'conflict', nodeId: obstacle.id })
+  expect(move.validate(2).status).toBe('invalid')
+})
 
 test('A/B 面按起点总位移调厚，切向移动不改厚，所有测量零发布', /** 每次基于 0.20 m 原墙 */ () => {
   const { store, wall, prepare } = scene()
