@@ -4,7 +4,7 @@
 
 3D 空间编辑器的基础工程。使用 pnpm workspace + Turborepo，按规划文档和 [Pascal Editor](https://github.com/pascalorg/editor#repository-architecture) 的模块职责划分目录。
 
-当前可在 `/editor` 编辑场地、绘墙、编辑 Block 网格并撤销重做。在 Build → 场景文件可手动导入导出 JSON。已支持选墙查看中心线与墙面净长，下一轮做 S3-2a 独立直墙调厚的候选计算与校验。新墙沿用创建时层高，墙高编辑推迟至 M6 门窗验收后。H3 复制粘贴和 H4 删除一起留到 Room 和门窗完成后的阶段复查。详见[近期执行顺序](./docs/README.md#近期执行顺序)
+当前可在 `/editor` 编辑场地、绘墙、编辑 Block 网格并撤销重做。在 Build → 场景文件可手动导入导出 JSON。已支持选墙查看中心线与墙面净长，独立直墙调厚已完成候选校验，尚未开放拖动。新墙沿用创建时层高，墙高编辑推迟至 M6 门窗验收后。H3 复制粘贴和 H4 删除一起留到 Room 和门窗完成后的阶段复查。详见[近期执行顺序](./docs/README.md#近期执行顺序)
 
 H5 后依次推进独立墙、连接墙、Room 和门窗，阶段复查通过后再做 H6 本地项目和 H7 保存可靠性。Nest 业务开发仍冻结，H7 后按需评估 Server 方案，默认启动不依赖 API 或数据库
 
