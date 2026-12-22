@@ -69,6 +69,73 @@ test('斜墙按有符号法向整体平移，往返起点无变化', /** 斜边�
   expect(store.getState().nodes[wall.id]).toEqual(wall)
 })
 
+test('墙心移动按同层角点显示参考线并吸附，吸附后的共线接点不能提交', /** 参考墙从 [4,2] 延伸至 [6,2] */ () => {
+  const { store, registry, wall, level } = scene()
+  expect(
+    store.addNode(createWallNode({ parentId: level, start: [4, 2], end: [6, 2], height: 3 }))
+      .success,
+  ).toBe(true)
+  const move = createWallMoveValidator(wall.id, store.getState(), registry)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  const reference = move.validateAt([2.04, 4], 'reference')
+  expect(reference).toMatchObject({
+    status: 'clear',
+    candidate: { end: [4.04, 4] },
+    alignment: { offset: [0, 0], guides: [expect.objectContaining({ axis: 'x' })] },
+  })
+  const aligned = move.validateAt([2.04, 4], 'snap')
+  expect(aligned).toMatchObject({
+    status: 'clear',
+    candidate: { start: [0, 4], end: [4, 4] },
+    volume: { position: [2, 0, 4] },
+  })
+  expect(move.validateAt([1.96, 2.03], 'reference').status).toBe('clear')
+  expect(move.validateAt([1.96, 2.03], 'snap')).toMatchObject({
+    status: 'invalid',
+    candidate: { end: [4, 2] },
+    reason: expect.stringContaining('接点'),
+  })
+})
+
+test('墙心靠近原位时对齐仍须拦截共线接点', /** 比较精确原位与不足一微米的指针误差 */ () => {
+  const { store, registry, wall, level } = scene()
+  const neighbor = createWallNode({ parentId: level, start: [4.04, 0], end: [6.04, 0], height: 3 })
+  expect(store.addNode(neighbor).success).toBe(true)
+  const move = createWallMoveValidator(wall.id, store.getState(), registry)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  for (const x of [2, 1.9999995]) {
+    expect(move.validateAt([x, 0], 'snap')).toMatchObject({
+      status: 'invalid',
+      reason: expect.stringContaining('接点'),
+      candidate: { end: [4.04, 0] },
+      center: [2.04, 0],
+    })
+  }
+})
+
+test('吸附结果接近原位时确认不抹去最终位移', /** 旧场景微量重叠，吸附移开后恰好不再冲突 */ () => {
+  const { store, registry, wall, level } = scene()
+  expect(
+    store.addNodes([
+      createWallNode({
+        parentId: level,
+        start: [0.2, 0.1999988],
+        end: [3.8, 0.1999988],
+        height: 3,
+      }),
+      createWallNode({ parentId: level, start: [4, -0.2000005], end: [6, -0.2000005], height: 3 }),
+    ]).success,
+  ).toBe(true)
+  const move = createWallMoveValidator(wall.id, store.getState(), registry)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  const preview = move.validateAt([2, -0.01], 'snap')
+  expect(preview.status).toBe('clear')
+  expect(move.validateAt(preview.center)).toMatchObject({
+    status: 'clear',
+    candidate: preview.candidate,
+  })
+})
+
 test('竖墙沿屏幕切向拖动不产生微小平移', /** 24 像素切向投影在直角处残留余弦舍入误差 */ () => {
   const { store, registry, wall } = scene([0, 0], [0, 4])
   const move = createWallMoveValidator(wall.id, store.getState(), registry)
@@ -92,6 +159,12 @@ test('平移允许贴面与跨层重合，阻止同层穿入和新增共线接�
   expect(move.validate(-1).status).toBe('clear')
   expect(move.validate(-1.01)).toMatchObject({ status: 'conflict', nodeId: obstacle.id })
   expect(move.validate(2).status).toBe('invalid')
+  expect(move.validateAt([2.5, 1]).status).toBe('clear')
+  expect(move.validateAt([2.5, -1.01])).toMatchObject({ status: 'conflict', nodeId: obstacle.id })
+  expect(move.validateAt([8, 2])).toMatchObject({
+    status: 'invalid',
+    reason: expect.stringContaining('接点'),
+  })
 })
 
 test('A/B 面按起点总位移调厚，切向移动不改厚，所有测量零发布', /** 每次基于 0.20 m 原墙 */ () => {

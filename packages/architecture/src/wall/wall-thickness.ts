@@ -2,7 +2,7 @@
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, NodeRegistry, SceneSnapshot } from '@gl/core'
-import { prepareWallEdit } from './wall-edit.js'
+import { prepareWallEdit, type WallEditResult } from './wall-edit.js'
 
 /**
  * wallId 指向 snapshot 内的正式原墙，registry 与该快照共用
@@ -22,7 +22,7 @@ export function createWallThicknessValidator(
   } = edit
 
   /** face 为抓取面，delta 为自按下起在楼层局部 XZ 的总位移，沿 A 面法向为正 */
-  function validate(face: 'A' | 'B', delta: FloorPlanPoint) {
+  function validate(face: 'A' | 'B', delta: FloorPlanPoint): WallEditResult {
     const x = delta[0] * nx
     const z = delta[1] * nz
     const change = (face === 'A' ? 2 : -2) * (x + z)

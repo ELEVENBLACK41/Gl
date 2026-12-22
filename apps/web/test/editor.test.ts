@@ -407,6 +407,54 @@ test('组件改宽时双视口共用一份拓扑，锚点同步且正式文档�
   expect(publish).not.toHaveBeenCalled()
 })
 
+test('菜单自由平移按墙心定位，保持扩展数据，回原位和过期不发布', /** 使用斜墙同时验证切向与法向位移 */ () => {
+  const { level, store, registry, operations, selection, upper } = session()
+  const wall = {
+    ...createWallNode({ parentId: level, start: [0, 0], end: [3, 4], height: 2.7 }),
+    finish: 'oak',
+  }
+  expect(store.addNode(wall).success).toBe(true)
+  const snapshot = store.getState()
+  const move = operations.prepareWallMove(snapshot, wall.id)!
+  expect(move.node.position).toEqual([1.5, 0, 2])
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  const preview = move.evaluateMove([3.75, 1])
+  expect(preview.result.status).toBe('clear')
+  const expected = { ...wall, start: [2.25, -1], end: [5.25, 3] }
+  expect(preview.candidate).toMatchObject(expected)
+  expect(move.commit(move.evaluateMove([1.5, 2]).candidate)).toBeNull()
+  selection.level = upper
+  expect(move.commit(preview.candidate)).not.toBeNull()
+  expect(publish).not.toHaveBeenCalled()
+  selection.level = level
+  expect(move.commit(preview.candidate)).toBeNull()
+  expect(store.getState().nodes[wall.id]).toEqual(expected)
+  expect(move.commit(move.node)).not.toBeNull()
+  expect(publish).toHaveBeenCalledTimes(1)
+  const saved = store.getState()
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(snapshot)
+  expect(store.redo()).toBe(true)
+  expect(openSceneFile(serializeSceneFile(saved), registry).getState().nodes[wall.id]).toEqual(
+    expected,
+  )
+  stop()
+})
+
+test('墙角点吸附同步两端和三维锚点，确认不重复吸附', /** 只对齐 X，保留没有匹配的 Z */ () => {
+  const { level, store, operations } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 2.7 })
+  const other = createWallNode({ parentId: level, start: [4, 2], end: [6, 2], height: 3 })
+  expect(store.addNodes([wall, other]).success).toBe(true)
+  const move = operations.prepareWallMove(store.getState(), wall.id)!
+  const preview = move.evaluateMove([2.04, 4.23], 'snap')
+  expect(preview.candidate.position).toEqual([2, 0, 4.23])
+  expect(preview.result).toMatchObject({ status: 'clear', volume: { position: [2, 0, 4.23] } })
+  expect(move.commit(preview.candidate)).toBeNull()
+  expect(store.getState().nodes[wall.id]).toEqual({ ...wall, start: [0, 4.23], end: [4, 4.23] })
+})
+
 test('推墙只发布一次，过期、回原位、切层和取消不写入', /** 两端共用同一位移，撤销恢复原墙 */ () => {
   const { level, store, registry, operations, selection, upper } = session()
   const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 2.7 })

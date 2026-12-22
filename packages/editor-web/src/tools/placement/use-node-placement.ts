@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 /** 摆放协调器，管理构件新建与移动的草稿、吸附和确认
  *  主要负责构件得hover和选中状态，鼠标当前悬停在哪个构件，当前选中了哪个构件，2D，3D同步hoverh和选中状态
  *
@@ -55,6 +55,8 @@ interface EvaluatedPlacement {
 }
 
 export interface PlacementGesture {
+  /** 由领域根据楼层落点生成非 position 型构件的移动候选及占用结果 */
+  evaluateMove?: (point: PlanPoint, alignmentMode?: FloorAlignmentMode) => EvaluatedPlacement
   cancelDrag?: () => void
   rotation?: {
     start: PlanPoint
@@ -273,13 +275,14 @@ export function useNodePlacement(
     }
     const resolvedPoint =
       draft.snapProfile && snapping.mode === 'grid' ? snapPointToGrid(point, snapping.step) : point
-    const candidate = positionNode(draft.node, resolvedPoint)
-    const movingNodeId = draft.intent === 'move' ? draft.node.id : undefined
     const alignmentMode = draft.snapProfile
       ? snapping.mode === 'lines'
         ? 'snap'
         : 'reference'
       : undefined
+    if (draft.evaluateMove) return draft.evaluateMove(resolvedPoint, alignmentMode)
+    const candidate = positionNode(draft.node, resolvedPoint)
+    const movingNodeId = draft.intent === 'move' ? draft.node.id : undefined
     const result = validatePlacement(candidate, movingNodeId, alignmentMode)
     const [dx, dz] = 'alignment' in result ? (result.alignment?.offset ?? [0, 0]) : [0, 0]
     return {

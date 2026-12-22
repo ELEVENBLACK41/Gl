@@ -43,19 +43,47 @@ function getPlanNodeId(target: EventTarget | null) {
     : null
 }
 
-/* 以 viewport 为坐标原点，将 menu 居中放在 node 的屏幕上沿 */
-function getPlanActionPosition(node: DOMRect, menu: DOMRect, viewport: DOMRect) {
-  return {
-    left: node.left + (node.width - menu.width) / 2 - viewport.left,
-    top: node.top - viewport.top - menu.height - 12,
+/**
+ * anchor 是构件提供的屏幕锚点，缺省时从 content 内按 nodeId 查找轮廓上沿
+ * viewport 提供坐标原点，menu 只避开与自身相交的手柄，越界由视口裁剪
+ */
+function getPlanActionPosition(
+  content: SVGGElement,
+  nodeId: string,
+  viewport: Element,
+  menu: HTMLElement,
+  anchor?: PlanPoint,
+): PlanPoint | undefined {
+  const id = CSS.escape(nodeId)
+  const frame = viewport.getBoundingClientRect()
+  if (!anchor) {
+    const node = content.querySelector(`[data-plan-node-id="${id}"]`)
+    if (!node) return
+    const bounds = node.getBoundingClientRect()
+    return [bounds.left + bounds.width / 2 - frame.left, bounds.top - frame.top - 12]
   }
+
+  const [x, y] = anchor
+  let bottom = frame.top + y - 32
+  const center = frame.left + x
+  const { width, height } = menu.getBoundingClientRect()
+  const handles = Array.from(
+    content.querySelectorAll(`[data-plan-action-bounds="${id}"]`),
+    /** handle 只标记独立的交互命中区，不计入尺寸和墙身 */ (handle) =>
+      handle.getBoundingClientRect(),
+  ).sort(/** 从下往上依次让出空间 */ (a, b) => b.bottom - a.bottom)
+  for (const rect of handles) {
+    if (rect.left >= center + width / 2 || rect.right <= center - width / 2) continue
+    if (rect.top < bottom && rect.bottom > bottom - height) bottom = rect.top - 2
+  }
+  return [x, bottom - frame.top]
 }
 
 /*
  * 用 boundary 显示米制平面，drag 提供双视口共用的选择、草稿和提交手势
  * scopeId 标识工作范围，reference 将 navigation 的局部取景转换到场地坐标
  * layoutRevision、planPointer 的变化会取消旧短按，renderFloor 和 nodeSelection 提供构件显示及命中
- * selectionActions 让操作内容跟踪对应构件的平面轮廓
+ * selectionActions 提供可选楼层锚点，缺省时跟踪构件的平面轮廓
  * resizing 在任一视口拖动侧面时冻结平面取景
  */
 export function Editor2D({
@@ -88,7 +116,7 @@ export function Editor2D({
     onHover: (nodeId: string | null) => void
     onSelect: (nodeId: string | null) => void
   }
-  selectionActions?: { nodeId: string; content: ReactNode }
+  selectionActions?: { nodeId: string; anchor?: PlanPoint; content: ReactNode }
   resizing?: boolean
   planPointer?: PlanPointer
   handles?: FloorHandles
@@ -115,22 +143,28 @@ export function Editor2D({
     () => {
       const menu = actionsRef.current
       const viewport = svgRef.current?.parentElement
-      if (!menu || !viewport || !selectionActions) return
-      const node = contentRef.current?.querySelector(
-        `[data-plan-node-id="${CSS.escape(selectionActions.nodeId)}"]`,
+      const content = contentRef.current
+      if (!menu || !viewport || !content || !selectionActions) return
+      const { anchor, nodeId } = selectionActions
+      const point = getPlanActionPosition(
+        content,
+        nodeId,
+        viewport,
+        menu,
+        anchor &&
+          projectDrawingPoint(anchor, {
+            ...size,
+            pixelsPerMeter,
+            heading: pose.heading,
+            center: pose.center,
+          }),
       )
-      const anchor =
-        node &&
-        getPlanActionPosition(
-          node.getBoundingClientRect(),
-          menu.getBoundingClientRect(),
-          viewport.getBoundingClientRect(),
-        )
-      menu.style.left = anchor ? `${anchor.left}px` : ''
-      menu.style.top = anchor ? `${anchor.top}px` : ''
-      menu.style.visibility = anchor ? 'visible' : 'hidden'
+      menu.style.visibility = point ? 'visible' : 'hidden'
+      if (!point) return
+      menu.style.left = `${point[0]}px`
+      menu.style.top = `${point[1]}px`
     },
-    [selectionActions, renderFloor, pose, size, layoutRevision],
+    [selectionActions, renderFloor, pose, size, pixelsPerMeter, layoutRevision],
   )
 
   /* point 为原始工作面交点，二维取景采用等比缩放，旋转不改变像素距离 */
@@ -279,7 +313,7 @@ export function Editor2D({
       {handles && <FloorTransformHandles handles={handles} reference={reference} canvas={canvas} />}
       {/* 构件操作跟随平面轮廓，由视口裁剪越界部分 */}
       {selectionActions && (
-        <div ref={actionsRef} className="absolute z-20 w-max">
+        <div ref={actionsRef} className="absolute z-20 w-max -translate-x-1/2 -translate-y-full">
           {selectionActions.content}
         </div>
       )}

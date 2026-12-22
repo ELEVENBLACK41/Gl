@@ -165,7 +165,7 @@ export function EditorViewports({
   const [singleView, setSingleView] = useState<ViewMode>('3d')
   const [firstView, setFirstView] = useState<ViewMode>('2d')
   const [split, setSplit] = useState(false)
-  const [active, setActive] = useState<ViewMode>('3d')
+  const [active, setActive] = useState<ViewMode>()
   const views = { '2d': plan, '3d': scene }
   /* 每次布局更新只解析一次，隐藏视口不创建第二份菜单 */
   const owner =
@@ -192,7 +192,7 @@ export function EditorViewports({
   /* 切换分屏，单视图保留上次选择的模式 */
   function toggleSplit() {
     onLayoutChange?.(split ? singleView : 'split')
-    if (!split) setActive(singleView)
+    if (!split) setActive(undefined)
     setSplit(
       /* open 是当前分屏状态 */
       (open) => !open,
@@ -277,8 +277,13 @@ export function EditorViewports({
           <section
             key={mode}
             data-editor-viewport={mode}
-            onPointerEnter={/* 鼠标进入时，通用菜单跟随当前视口 */ () => setActive(mode)}
-            onPointerDownCapture={/* 触控也更新操作归属 */ () => setActive(mode)}
+            onPointerEnter={
+              /** 只在跨入视口时切换菜单，触控由按下事件接管 */
+              (event) => {
+                if (split && event.pointerType === 'mouse') setActive(mode)
+              }
+            }
+            onPointerDownCapture={/** 触控和画笔按下时也能选择操作侧 */ () => setActive(mode)}
             onFocusCapture={/* 键盘进入视口时同步菜单归属 */ () => setActive(mode)}
             aria-label={`${mode.toUpperCase()} 视图`}
             hidden={!split && mode !== singleView}

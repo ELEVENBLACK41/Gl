@@ -3,7 +3,7 @@
  *  类似于组件 组件是共用得只不过参数是不同得
  *
  */
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import type { NodeDefinition } from '@gl/core'
 import { LevelNodeSchema, validateParentType } from '@gl/nodes'
@@ -25,6 +25,8 @@ export const wallDefinition = {
   schema: WallNodeSchema,
   floorplan: buildWallPlanGeometry, /* 墙体在 2D 平面中的表达方式 */
   placementLevel: 'parent',
+  /* 菜单移动使用与 Block 共用的结构类网格和对齐线 */
+  snapProfile: 'structural',
   buildFloorPlans: buildJoinedWallPlans,
   /* node 提供高度和楼层，接角墙沿正式 footprint 拉伸，独立直墙保留长方体快速路径 */
   getFloorPlacementVolume(node, footprint) {

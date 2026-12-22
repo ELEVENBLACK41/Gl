@@ -17,6 +17,7 @@ import {
   type projectDrawingPoint,
 } from '@gl/editor-web'
 import { type BlockNode, getBlockDisplayBounds } from '@gl/nodes'
+import type { PlanPoint } from '@gl/viewer-web'
 import { type ReactNode, useSyncExternalStore } from 'react'
 import type { useSitePalette } from '../hooks/use-site-palette'
 import type { createEditorOperations } from './editor-operations'
@@ -27,9 +28,12 @@ type Palette = NonNullable<ReturnType<typeof useSitePalette>>
 interface NodeInspection {
   title: string
   content: ReactNode
+  /** 构件提供楼层局部锚点，交由平面视口投影 */
+  planActionAnchor?: PlanPoint
   plan?: (view: Parameters<typeof projectDrawingPoint>[1]) => ReactNode
   scene?: (palette: Palette) => ReactNode
   outline?: (palette: Palette) => string
+  wallMove?: { snapshot: SceneSnapshot; disabledReason?: string }
   resize?: FaceResize
   feedback?: ReactNode
 }
@@ -183,6 +187,15 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
 
   return {
     resize,
+    planActionAnchor: selection.center,
+    wallMove: {
+      snapshot: levels.snapshot,
+      disabledReason: relation.independent
+        ? undefined
+        : relation.hasAttachments
+          ? '挂载墙暂不支持移动'
+          : '连接墙暂不支持独立移动',
+    },
     /** palette 区分墙的冷色轮廓和其他构件的选中色 */
     outline: (palette) => palette.wallOutlineColor,
     title: relation.independent ? '独立墙' : relation.connected ? '连接墙' : '挂载墙',

@@ -3,6 +3,9 @@
 
 import {
   checkFloorPlacement,
+  type FloorAlignmentMode,
+  type FloorPlacementResult,
+  type FloorPlanPoint,
   getFloorContext,
   type NodeRegistry,
   type SceneSnapshot,
@@ -10,6 +13,16 @@ import {
 import { getWallGeometry } from './geometry.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 import { getWallIndependence } from './wall-junctions.js'
+
+type WallPlacement = Exclude<FloorPlacementResult, { status: 'unsupported' }> & {
+  candidate: WallNode
+}
+
+/** 侧面手柄还允许无变化或生成候选前的几何错误 */
+export type WallEditResult =
+  | WallPlacement
+  | { status: 'unchanged' }
+  | { status: 'invalid'; reason: string }
 
 /** wallId 指定 snapshot 中的原墙，registry 提供与快照配套的楼层查询 */
 export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registry: NodeRegistry) {
@@ -29,24 +42,25 @@ export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registr
       reason: relation.hasAttachments ? '挂载构件的墙暂不支持编辑' : '连接墙暂不支持独立编辑',
     }
 
-  /** candidate 继承原墙身份，检查时只排除本次替换的原墙 */
-  function check(candidate: WallNode) {
-    const placement = checkFloorPlacement(candidate, snapshot, registry, { movingNodeId: wallId })
+  /** candidate 继承原墙身份，alignmentMode 控制参考线和吸附，查询排除自身 */
+  function check(candidate: WallNode, alignmentMode?: FloorAlignmentMode): WallPlacement {
+    const placement = checkFloorPlacement(candidate, snapshot, registry, {
+      movingNodeId: wallId,
+      alignmentMode,
+    })
     if (placement.status === 'unsupported')
-      return { status: 'invalid' as const, reason: '无法计算墙体占用范围' }
-    if (placement.status === 'invalid') return placement
-    /* 冲突候选仍可供两侧显示，只有 clear 表示通过本次占用检查 */
-    if (placement.status === 'conflict')
-      return {
-        status: placement.status,
-        nodeId: placement.nodeId,
-        approximate: placement.approximate,
-        candidate,
-      }
-    return { status: placement.status, candidate }
+      return { status: 'invalid', reason: '无法计算墙体占用范围', candidate }
+    return { ...placement, candidate }
   }
 
-  return { status: 'ready' as const, wall, normal: geometry.normal, nodesByLevel, check }
+  return {
+    status: 'ready' as const,
+    wall,
+    center: geometry.center,
+    normal: geometry.normal,
+    nodesByLevel,
+    check,
+  }
 }
 
 /** wallId 绑定按下时的目标，snapshot 和 registry 决定同层墙网及碰撞范围 */
@@ -57,25 +71,52 @@ export function createWallMoveValidator(
 ) {
   const edit = prepareWallEdit(wallId, snapshot, registry)
   if (edit.status !== 'ready') return edit
-  const { wall, normal, nodesByLevel, check } = edit
+  const { wall, center, normal, nodesByLevel, check } = edit
 
-  /** distance 是沿 A 面法向的有符号总位移，B 面外拉为负，两端始终使用同一偏移 */
-  function validate(distance: number) {
-    /* 与 Pascal 推墙一致，忽略切向投影残差和小于一微米的回原位误差 */
-    if (Math.abs(distance) < 1e-6) return { status: 'unchanged' as const }
-    const dx = normal[0] * distance
-    const dz = normal[1] * distance
-    const candidate: WallNode = {
+  /** dx、dz 从起始墙轴量取，两端始终使用同一偏移，回原位保留正式节点身份 */
+  function movedWall(dx: number, dz: number): WallNode {
+    if (dx === 0 && dz === 0) return wall
+    return {
       ...wall,
       start: [wall.start[0] + dx, wall.start[1] + dz],
       end: [wall.end[0] + dx, wall.end[1] + dz],
     }
-    const result = check(candidate)
+  }
+
+  /** dx、dz 为初始位移，alignmentMode 由摆放会话选择，接点只检查最终墙轴 */
+  function translate(dx: number, dz: number, alignmentMode?: FloorAlignmentMode): WallPlacement {
+    const result = check(movedWall(dx, dz), alignmentMode)
+    if (result.status === 'invalid') return result
+    /* core 已用吸附后的占用体校验碰撞，墙端和预览必须应用同一偏移 */
+    const [x, z] = result.alignment?.offset ?? [0, 0]
+    if (x || z) result.candidate = movedWall(dx + x, dz + z)
     /* 共线端点刚好相接时墙带可无面积重叠，仍不能隐式加入墙网 */
-    if (result.status === 'clear' && !getWallIndependence(candidate, nodesByLevel).independent)
-      return { status: 'invalid' as const, reason: '平移暂不支持形成新接点' }
+    if (
+      result.status === 'clear' &&
+      result.candidate !== wall &&
+      !getWallIndependence(result.candidate, nodesByLevel).independent
+    )
+      return { ...result, status: 'invalid', reason: '平移暂不支持形成新接点' }
     return result
   }
 
-  return { status: 'ready' as const, validate }
+  /** distance 是沿 A 面法向的有符号总位移，B 面外拉为负 */
+  function validate(distance: number): WallEditResult {
+    /* 与 Pascal 推墙一致，忽略切向投影残差和小于一微米的回原位误差 */
+    if (Math.abs(distance) < 1e-6) return { status: 'unchanged' as const }
+    return translate(normal[0] * distance, normal[1] * distance)
+  }
+
+  /** point 为网格或原始墙心，alignmentMode 指定角点吸附或仅显示距离参考 */
+  function validateAt(
+    point: FloorPlanPoint,
+    alignmentMode?: FloorAlignmentMode,
+  ): WallPlacement & { center: FloorPlanPoint } {
+    /* 菜单保留精确落点，不能把吸附后的小位移当成手柄的投影残差 */
+    const result = translate(point[0] - center[0], point[1] - center[1], alignmentMode)
+    const [dx, dz] = 'alignment' in result ? (result.alignment?.offset ?? [0, 0]) : [0, 0]
+    return { ...result, center: [point[0] + dx, point[1] + dz] }
+  }
+
+  return { status: 'ready' as const, center, validate, validateAt }
 }

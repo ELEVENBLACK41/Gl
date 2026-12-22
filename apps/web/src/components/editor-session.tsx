@@ -245,7 +245,12 @@ function EditableSite({
     commitTranslation,
     commitScale,
     commitComponentRotation,
-  } = useEditorNodeActions(nodeActions, selectedNode, { moveTarget, toolSession, operations })
+  } = useEditorNodeActions(nodeActions, selectedNode, {
+    moveTarget,
+    wallMove: inspection?.wallMove,
+    toolSession,
+    operations,
+  })
   const componentIds = useMemo(
     /* 正式拓扑变化时按组件种类核对 ID，保留仍存在的选择 */
     () => {
@@ -393,14 +398,25 @@ function EditableSite({
   }
 
   const meshPreview = createMeshPreview()
+  /** 自由移动只在冲突对象切换时刷新宿主，连续落点由两侧预览自行订阅 */
+  function getMoveConflict() {
+    const draft = placement.preview.getState().draft
+    const result = draft?.placement?.result
+    return draft?.evaluateMove && result?.status === 'conflict' ? result.nodeId : null
+  }
+  const moveConflict = useSyncExternalStore(
+    placement.preview.subscribe,
+    getMoveConflict,
+    getMoveConflict,
+  )
   const selectedPreview = meshPreview ?? inspection?.resize
   const meshMenu = meshPreview && menu ? { ...menu, feedbackSource: meshPreview } : undefined
   const levelSelection = {
     mesh: meshPreview?.getSnapshot().mesh,
     meshPreview: selectedPreview,
-    hoveredNodeId: resizing ? (conflictId ?? null) : hoveredNodeId,
+    hoveredNodeId: resizing ? (conflictId ?? null) : (moveConflict ?? hoveredNodeId),
     selectedNodeId: selectionEnabled ? selectedNodeId : null,
-    hoverColor: resizing ? palette?.invalidColor : palette?.nodeHoverColor,
+    hoverColor: resizing || moveConflict ? palette?.invalidColor : palette?.nodeHoverColor,
     hiddenHoverColor: palette?.hiddenHoverColor,
     hiddenSelectionColor: palette?.hiddenSelectionColor,
     selectionColor: mesh
@@ -429,7 +445,7 @@ function EditableSite({
         isEditing={dragging}
         feedback={resizing ? inspection?.feedback : meshMenu ? null : toolSession.feedback}
         snapping={mesh ? toolSession.meshSnapping : placement.snapping}
-        selectionActions={meshMenu ?? menu}
+        selectionActions={resizing ? undefined : (meshMenu ?? menu)}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
         onLayoutChange={clearViewportInput}
         plan={
@@ -452,7 +468,11 @@ function EditableSite({
                 }
                 selectionActions={
                   actions && selectedNode
-                    ? { nodeId: selectedNode.id, content: actions }
+                    ? {
+                        nodeId: selectedNode.id,
+                        anchor: inspection?.planActionAnchor,
+                        content: actions,
+                      }
                     : undefined
                 }
                 planPointer={planPointer}

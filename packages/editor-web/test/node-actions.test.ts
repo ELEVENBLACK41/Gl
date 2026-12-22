@@ -1,5 +1,5 @@
 /** 验证动作插件隔离、模式、卸载和单一视口归属 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import { expect, test, vi } from 'vitest'
 import {
@@ -103,7 +103,7 @@ test('拒绝重复插件、冲突策略和同一菜单中的重复动作', () =>
   expect(registry.resolve(block).actions).toHaveLength(1)
 })
 
-/* 单视口不向隐藏侧挂载，分屏优先专属策略，没有指定时跟随当前侧 */
+/** 单视口只用当前侧，分屏优先鼠标所在侧，只有未指定活动侧时才采用插件偏好 */
 test('按分屏偏好、当前侧、可用锚点和按钮权限解析唯一菜单', () => {
   const menu = {
     views: ['2d', '3d'] as const,
@@ -112,11 +112,14 @@ test('按分屏偏好、当前侧、可用锚点和按钮权限解析唯一菜�
   expect(resolveActionView(menu, '2d')?.view).toBe('2d')
   expect(resolveActionView(menu, '3d')?.view).toBe('3d')
   const specific = { ...menu, splitView: '3d' as const }
-  expect(resolveActionView(specific, '2d')?.view).toBe('3d')
+  expect(resolveActionView(specific, '2d')?.view).toBe('2d')
+  expect(resolveActionView(specific, undefined)?.view).toBe('3d')
   expect(resolveActionView(specific, '3d', '2d')?.view).toBe('2d')
   expect(resolveActionView({ ...specific, views: ['2d'] }, '3d')?.actions).toHaveLength(1)
   const mesh = { ...menu, actions: [{ ...action('face'), views: ['3d'] as const }] }
   expect(resolveActionView(mesh, '2d')?.view).toBe('3d')
+  const flat = { ...specific, actions: [{ ...action('curve'), views: ['2d'] as const }] }
+  expect(resolveActionView(flat, '3d')?.view).toBe('2d')
   expect(resolveActionView(mesh, '2d', '2d')).toBeUndefined()
   expect(resolveActionView({ ...menu, actions: [] }, '2d')).toBeUndefined()
 })

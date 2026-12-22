@@ -1,6 +1,7 @@
-/** Web 宿主安装通用移动与 Block 专属操作，按编辑器会话隔离注册表 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/** Web 宿主安装通用移动、直墙与 Block 操作，按编辑器会话隔离注册表 */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
+import { wallDefinition } from '@gl/architecture'
 import type { SceneSnapshot } from '@gl/core'
 import {
   type ActionView,
@@ -34,6 +35,7 @@ import type { PlanPoint } from '@gl/viewer-web'
 import { useSyncExternalStore } from 'react'
 import type { createEditorOperations } from './editor-operations'
 import type { MeshState } from './mesh-preview'
+import type { InspectNode } from './node-inspection'
 import { planRenderers, sceneRenderers } from './scene-renderers'
 
 type SceneNode = SceneSnapshot['nodes'][string]
@@ -52,6 +54,7 @@ type Tools = Pick<
 interface ActionContext {
   node: SceneNode
   moveTarget?: FloorMoveTarget
+  wallMove?: NonNullable<ReturnType<InspectNode>>['wallMove']
   toolSession: Tools
   operations: ReturnType<typeof createEditorOperations>
 }
@@ -104,28 +107,57 @@ interface SelectionPolicy extends NodeActionPolicy {
 
 export type EditorNodeActionPlugin = NodeActionPlugin<ActionContext, SelectionPolicy>
 
+/** run 启动当前构件的摆放会话，disabledReason 由选中目标的编辑限制提供 */
+function moveAction(run: () => void, disabledReason?: string): NodeAction {
+  return {
+    id: 'move',
+    label: '移动',
+    tooltip: 'Move',
+    icon: (
+      /* 四向箭头标识整体移动 */
+      <MoveIcon aria-hidden="true" />
+    ),
+    disabledReason,
+    run,
+  }
+}
+
 const floorMove: EditorNodeActionPlugin = {
   id: 'floor-move',
   /* moveTarget 已由节点注册能力和当前楼层占用体解析 */
   actions({ moveTarget, toolSession, operations }) {
     if (!moveTarget) return []
     return [
-      {
-        id: 'move',
-        label: '移动',
-        tooltip: 'Move',
-        icon: (
-          /* 四向箭头标识整体移动 */
-          <MoveIcon aria-hidden="true" />
-        ),
-        /* 确认时复核最新快照 */
-        run: () =>
+      moveAction(
+        /** 确认时复核最新快照 */
+        () =>
           toolSession.startPlacement(
             moveTarget.node,
             /* candidate 只提交平移后的坐标 */
             (candidate) => operations.commitNodeMove(moveTarget, candidate.position),
           ),
-      },
+      ),
+    ]
+  },
+}
+
+const wallActions: EditorNodeActionPlugin = {
+  id: 'wall',
+  type: wallDefinition.type,
+  policy: { splitView: 'active' },
+  /** wallMove 与手柄共用独立性判定，node 指定目标，operations 生成工具会话所需的墙心和取点规则 */
+  actions({ wallMove, node, operations, toolSession }) {
+    if (!wallMove) return []
+    return [
+      moveAction(
+        /** 只在进入工具时准备一次墙网，沿用通用摆放会话 */
+        () => {
+          const move = operations.prepareWallMove(wallMove.snapshot, node.id)
+          if (move)
+            toolSession.startPlacement(move.node, move.commit, { evaluateMove: move.evaluateMove })
+        },
+        wallMove.disabledReason,
+      ),
     ]
   },
 }
@@ -279,6 +311,7 @@ const blockActions: EditorNodeActionPlugin = {
 export function createEditorNodeActions() {
   const registry = createNodeActionRegistry<ActionContext, SelectionPolicy>()
   registry.register(floorMove)
+  registry.register(wallActions)
   registry.register(blockActions)
   return registry
 }

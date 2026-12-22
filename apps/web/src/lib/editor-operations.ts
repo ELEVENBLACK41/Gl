@@ -304,19 +304,49 @@ export function createEditorOperations(
     )
   }
 
-  /** snapshot 和 wallId 锁定原墙，distance 为最终法向位移，两个端点只发布一次 */
-  function commitWallMove(snapshot: SceneSnapshot, wallId: string, distance: number) {
+  /** snapshot 和 wallId 固定手势来源，position 只作为摆放工具的临时墙心锚点 */
+  function prepareWallMove(snapshot: SceneSnapshot, wallId: string) {
+    const validator = createWallMoveValidator(wallId, snapshot, registry)
+    if (validator.status !== 'ready') return
+    const [x, z] = validator.center
+    const node: PlacementNode = { ...snapshot.nodes[wallId]!, position: [x, 0, z] }
+    return {
+      node,
+      /** point 已按网格模式处理，alignmentMode 决定对齐线是否修正墙心 */
+      evaluateMove(point: PlanPoint, alignmentMode?: FloorAlignmentMode) {
+        const result = validator.validateAt(point, alignmentMode)
+        const candidate: PlacementNode = {
+          ...result.candidate,
+          position: [result.center[0], 0, result.center[1]],
+        }
+        return { candidate, result }
+      },
+      /** candidate 来自最后一次取点，只用锚点复核，不把草稿字段写入文档 */
+      commit(candidate: PlacementNode) {
+        const [targetX, , targetZ] = candidate.position
+        return commitWallMove(snapshot, wallId, [targetX, targetZ])
+          ? null
+          : '墙体或楼层已变化，请取消后重新移动'
+      },
+    }
+  }
+
+  /** snapshot 和 wallId 锁定原墙，target 是法向位移或楼层墙心落点，两个端点只发布一次 */
+  function commitWallMove(snapshot: SceneSnapshot, wallId: string, target: number | PlanPoint) {
     const current = sceneStore.getState()
     if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
     const validator = createWallMoveValidator(wallId, current, registry)
     if (validator.status !== 'ready') return false
-    const result = validator.validate(distance)
+    const result =
+      typeof target === 'number' ? validator.validate(target) : validator.validateAt(target)
     if (result.status !== 'clear') return false
+    if (result.candidate === current.nodes[wallId]) return true
     const { start, end } = result.candidate
     return sceneStore.updateNode(wallId, { start, end })
   }
 
   return {
+    prepareWallMove,
     commitWallMove,
     commitWallThickness,
     commitBlockRotation,

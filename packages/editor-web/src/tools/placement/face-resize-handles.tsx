@@ -117,6 +117,7 @@ export function FaceResizeHandles({
                 r={dotHit}
                 aria-label={label}
                 data-resize-face={face}
+                data-plan-action-bounds={state.node.id}
                 fill="transparent"
                 className="touch-none cursor-grab active:cursor-grabbing"
                 onPointerDown={/** event 从圆点开始调厚 */ (event) => beginPlan(event, 'resize')}
@@ -141,6 +142,7 @@ export function FaceResizeHandles({
                 r={arrowHit}
                 aria-label={moveLabel}
                 data-move-face={face}
+                data-plan-action-bounds={state.node.id}
                 fill="transparent"
                 className="touch-none cursor-grab active:cursor-grabbing"
                 onPointerDown={/** event 从箭头开始平移 */ (event) => beginPlan(event, 'move')}

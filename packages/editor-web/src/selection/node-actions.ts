@@ -1,5 +1,5 @@
 /** 每个编辑器独立注册操作插件，按构件类型组合通用动作和专属动作 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import type { ReactNode } from 'react'
 
@@ -21,6 +21,7 @@ export interface NodeAction {
 }
 
 export interface NodeActionPolicy {
+  /** 分屏尚未收到视口输入时的首选侧，专属动作通过 views 限制 */
   splitView?: ActionView | 'active'
   inheritActions?: boolean
 }
@@ -35,18 +36,19 @@ export interface NodeActionPlugin<Context, Policy extends NodeActionPolicy = Nod
   actions: (context: Context) => readonly NodeAction[]
 }
 
-/* menu 声明锚点和动作支持的视口，active 是最近操作侧，single 为空表示分屏 */
+/** menu 声明可用视口，active 跟随鼠标或键盘焦点，single 限定单视口 */
 export function resolveActionView(
   menu: {
     splitView?: NodeActionPolicy['splitView']
     views: readonly ActionView[]
     actions: readonly NodeAction[]
   },
-  active: ActionView,
+  active: ActionView | undefined,
   single?: ActionView,
 ) {
   const preferred =
-    single ?? (menu.splitView && menu.splitView !== 'active' ? menu.splitView : active)
+    single ?? active ?? (menu.splitView === 'active' ? undefined : menu.splitView) ?? menu.views[0]
+  if (!preferred) return
   const choices = single
     ? [single]
     : [preferred, ...menu.views.filter(/* 不重复检查偏好视口 */ (view) => view !== preferred)]

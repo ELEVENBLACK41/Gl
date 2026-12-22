@@ -395,16 +395,174 @@ test('S3-3 平面尺线、长度、圆点和箭头随墙等比缩小', async ({ 
       ),
     )
   }
+  /** 以斜墙两端的实际屏幕中点为准，缩放时菜单保持固定间距 */
+  async function checkMenuAnchor() {
+    const ends = plan.locator('[data-wall-selection] circle')
+    const first = (await ends.first().boundingBox())!
+    const last = (await ends.last().boundingBox())!
+    const menu = (await page.getByRole('group', { name: '构件操作' }).boundingBox())!
+    const x = (first.x + last.x + first.width) / 2
+    const y = (first.y + last.y + first.height) / 2
+    expect(Math.abs(menu.x + menu.width / 2 - x)).toBeLessThan(1)
+    expect(Math.abs(menu.y + menu.height + 32 - y)).toBeLessThan(1)
+  }
   const before = await widths()
+  await checkMenuAnchor()
+  /* 放大到手柄伸出默认间距，菜单仍应露出箭头的命中区域 */
+  await plan.hover({ position: { x: 248, y: 450 } })
+  await page.mouse.wheel(0, -480)
+  await expect.poll(/** 等待视口实际放大 */ async () => (await widths())[0]!).toBeGreaterThan(before[0]! * 2)
+  const menu = (await page.getByRole('group', { name: '构件操作' }).boundingBox())!
+  const arrow = (await plan.locator('[data-move-face="B"]').boundingBox())!
+  expect(menu.y + menu.height).toBeLessThan(arrow.y)
+  await page.mouse.wheel(0, 480)
+  await expect.poll(/** 恢复原缩放档位 */ async () => (await widths())[0]!).toBeCloseTo(before[0]!, 0)
   await plan.hover({ position: { x: 280, y: 450 } })
   await page.mouse.wheel(0, 380)
   await expect.poll(/** 等待视口采用缩放结果 */ async () => (await widths())[0]!).toBeLessThan(before[0]! * 0.6)
+  await checkMenuAnchor()
   const after = await widths()
   const ratio = after[0]! / before[0]!
   for (const [index, width] of before.entries()) {
     expect(width).toBeGreaterThan(0)
     expect(Math.abs(after[index]! - width * ratio), `图元 ${index} 的宽度从 ${width} 缩到 ${after[index]}`).toBeLessThan(1.5)
   }
+})
+
+/** page 放大陡斜墙，侧向错开的箭头不应把菜单推离墙心 */
+test('2D 操作栏只为相交手柄让位，靠边保留原始锚点', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await plan.click({ position: { x: 213, y: 361 } })
+  await plan.click({ position: { x: 283, y: 539 } })
+  await page.keyboard.press('Escape')
+  await plan.click({ position: { x: 230, y: 406 } })
+  const menu = page.getByRole('group', { name: '构件操作' })
+  const wall = plan.locator('[data-wall-selection] > path')
+  await expect(menu).toBeVisible()
+  await plan.hover({ position: { x: 247, y: 450 } })
+  await page.mouse.wheel(0, -715)
+  await expect.poll(/** 等待投影放大 */ async () => (await wall.boundingBox())!.height).toBeGreaterThan(700)
+  const body = (await wall.boundingBox())!
+  const bar = (await menu.boundingBox())!
+  expect(Math.abs(bar.y + bar.height + 32 - body.y - body.height / 2)).toBeLessThan(1)
+  /* 平移到上边缘，墙仍部分可见，菜单不翻到下方或贴住视口 */
+  await plan.hover({ position: { x: 60, y: 650 } })
+  await page.mouse.down()
+  await page.mouse.move(body.x - 50, 215, { steps: 5 })
+  await page.mouse.up()
+  await expect(wall).toBeInViewport()
+  await expect(menu).not.toBeInViewport()
+})
+
+/** page 从平面和三维菜单分别进入自由移动，两侧共用候选并保留原墙身份 */
+test('S3-3 菜单移动按墙心自由取点，冲突可重选，取消和撤销恢复原墙', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  for (const y of [450, 380]) {
+    await tool.click()
+    for (const x of [140, 355]) await plan.click({ position: { x, y } })
+    await page.keyboard.press('Escape')
+  }
+  await plan.click({ position: { x: 200, y: 450 } })
+  const marker = plan.locator('[data-wall-selection]')
+  const id = (await marker.getAttribute('data-wall-selection'))!
+  const path = plan.locator(`[data-plan-node-id="${id}"] path`)
+  const original = (await path.getAttribute('d'))!
+  const move = page.getByRole('button', { name: '移动', exact: true })
+  const preview = plan.locator('[data-plan-placement-preview]')
+  await expect(move).toHaveCount(1)
+  const planMove = page.getByLabel('2D 视图', { exact: true }).locator('[data-action="move"]')
+  await expect(planMove).toBeVisible()
+  const canvas = scene.locator('canvas').first()
+  await canvas.hover({ position: { x: 195, y: 400 } })
+  await expect(scene.locator('[data-action="move"]')).toBeVisible()
+  await expect(planMove).toHaveCount(0)
+  await expect(move).toHaveCount(1)
+  await expect(marker).toHaveAttribute('data-wall-selection', id)
+  await plan.hover({ position: { x: 240, y: 260 } })
+  await expect(planMove).toBeVisible()
+  await expect(scene.locator('[data-action="move"]')).toHaveCount(0)
+  /* 平移相机将墙完全移出画布，菜单留在原锚点并随视口裁剪 */
+  await page.mouse.move(700, 260)
+  await page.mouse.down()
+  await page.mouse.move(700, 790, { steps: 6 })
+  await expect(planMove).not.toBeInViewport()
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(planMove).toBeVisible()
+  await move.click()
+  await expect(move).toHaveCount(0)
+  await expect(page.locator('[data-move-face]')).toHaveCount(0)
+  const snapping = page.getByRole('group', { name: '摆放吸附' })
+  await expect(snapping.getByRole('button', { name: '网格吸附' })).toBeVisible()
+  await expect(snapping.getByRole('button', { name: '网格步长 0.5 米' })).toBeVisible()
+  await plan.hover({ position: { x: 292, y: 503 } })
+  const outline = preview.locator('path')
+  await expect(outline).toBeVisible()
+  const halfMeter = (await outline.getAttribute('d'))!
+  await page.keyboard.press('Control')
+  await expect(snapping.getByRole('button', { name: '网格步长 0.25 米' })).toBeVisible()
+  await expect(outline).not.toHaveAttribute('d', halfMeter)
+  await plan.click({ position: { x: 290, y: 380 } })
+  await expect(preview).toHaveAttribute('data-plan-placement-preview', 'invalid')
+  await expect(page.getByText('与同层构件重叠', { exact: true })).toBeVisible()
+  const obstacle = plan.locator(`[data-plan-node-id]:not([data-plan-node-id="${id}"])`)
+  await expect(obstacle).toHaveAttribute('stroke', 'var(--editor-node-hover)')
+  await plan.hover({ position: { x: 303, y: 504 } })
+  await expect(obstacle).not.toHaveAttribute('stroke', 'var(--editor-node-hover)')
+  await expect(preview).toHaveAttribute('data-plan-placement-preview', 'valid')
+  await page.keyboard.press('Escape')
+  await expect(path).toHaveAttribute('d', original)
+  await expect(marker).toHaveAttribute('data-wall-selection', id)
+  await expect(preview).toHaveCount(0)
+  await expect(snapping).toHaveCount(0)
+
+  /* 墙心靠近另一段墙的延长线，切换吸附时重新评估当前指针 */
+  await move.click()
+  await expect(snapping.getByRole('button', { name: '网格步长 0.25 米' })).toBeVisible()
+  const near = { x: 249, y: 504 }
+  await plan.hover({ position: near })
+  await page.keyboard.press('Shift')
+  await expect(snapping.getByRole('button', { name: '对齐线' })).toBeVisible()
+  const guide = plan.locator('line[stroke="var(--editor-alignment-line)"]')
+  await expect(guide).toHaveCount(1)
+  const distance = (await guide.locator('..').locator('text').textContent())!
+  await expect(scene.getByText(distance, { exact: true })).toBeVisible()
+  const aligned = (await outline.getAttribute('d'))!
+  await page.keyboard.press('Shift')
+  await expect(snapping.getByRole('button', { name: '关闭吸附' })).toBeVisible()
+  await expect(outline).not.toHaveAttribute('d', aligned)
+  await expect(guide).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(guide).toHaveCount(0)
+
+  /* 三维菜单启动，在平面确认一个偏离网格的双轴落点 */
+  await canvas.click({ position: { x: 195, y: 400 } })
+  await expect(scene.locator('[data-action="move"]')).toBeVisible()
+  await move.click()
+  await canvas.hover({ position: { x: 308, y: 504 } })
+  await expect(preview).toHaveAttribute('data-plan-placement-preview', 'valid')
+  const point = { x: 303, y: 504 }
+  await plan.click({ position: point })
+  await expect(marker).toHaveAttribute('data-wall-selection', id)
+  await expect(path).not.toHaveAttribute('d', original)
+  const frame = (await plan.boundingBox())!
+  const bounds = (await path.boundingBox())!
+  expect(Math.abs(bounds.x + bounds.width / 2 - frame.x - point.x)).toBeLessThan(1)
+  expect(Math.abs(bounds.y + bounds.height / 2 - frame.y - point.y)).toBeLessThan(1)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(path).toHaveAttribute('d', original)
 })
 
 /** page 在分屏中依次从平面和三维推墙，验证投影方向、取消与一步撤销 */
@@ -635,6 +793,7 @@ test('S3-1a 直角墙按真实内外角标注，中心线保持 3 m', async ({ p
   await expect(labels).toHaveCount(2)
   await expect(page.locator('[data-resize-face]')).toHaveCount(0)
   await expect(page.locator('[data-move-face]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '移动', exact: true })).toBeDisabled()
   const values = await panel.locator('dd').allTextContents()
   expect(values.slice(3).sort()).toEqual(['2.80 m', '3.20 m'])
   await expect(labels).toHaveText([`A ${values[3]}`, `B ${values[4]}`])
@@ -1117,10 +1276,12 @@ test('Block 网格会话切换点边面模式，完成、Esc、切层和换目�
   const menu = page.getByRole('group', { name: '网格操作' })
   const done = menu.getByRole('button', { name: '完成网格编辑' })
   await first.click()
+  const flat = page.getByLabel('2D 视图', { exact: true })
+  await expect(flat.getByRole('button', { name: '编辑网格' })).toBeVisible()
+  await expect(edit).toHaveCount(1)
+  await scene.locator('canvas').first().hover({ position: { x: 110, y: 470 } })
   await expect(scene.getByRole('button', { name: '编辑网格' })).toBeVisible()
-  await expect(
-    page.getByLabel('2D 视图', { exact: true }).getByRole('group', { name: '构件操作' }),
-  ).toHaveCount(0)
+  await expect(flat.getByRole('group', { name: '构件操作' })).toHaveCount(0)
   /* name 是按钮的无障碍名称，hint 是悬停展示的英文操作名 */
   async function checkHint(name:string,hint:string) {
     const button=scene.getByRole('button',{name,exact:true})
@@ -1135,6 +1296,10 @@ test('Block 网格会话切换点边面模式，完成、Esc、切层和换目�
   await page.keyboard.press('Enter')
   await expect(menu.getByRole('button', { name: '面', exact: true })).toBeFocused()
   await expect(menu).toHaveCount(1)
+  /* 只有三维支持网格组件，鼠标回到二维也不能把菜单带走 */
+  await plan.hover({ position: { x: 210, y: 325 } })
+  await expect(scene.getByRole('group', { name: '网格操作' })).toBeVisible()
+  await expect(flat.getByRole('group', { name: '网格操作' })).toHaveCount(0)
   await checkHint('点','Vertex')
   await checkHint('边','Edge')
   await checkHint('面','Face')
