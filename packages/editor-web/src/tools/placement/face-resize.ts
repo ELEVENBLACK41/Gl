@@ -2,12 +2,23 @@
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, SceneSnapshot } from '@gl/core'
+import type { PlanScreenDistance } from '@gl/viewer-web'
 import { useEffectEvent, useLayoutEffect, useSyncExternalStore } from 'react'
 import { createStore } from 'zustand/vanilla'
 import { listenForSnappingShortcuts } from '../snapping/snapping-shortcuts'
 import type { PlacementSnapping, useNodePlacement } from './use-node-placement'
 
-type EndpointPreview<T> = (point: FloorPlanPoint, snapping: PlacementSnapping, free: boolean) => T
+/** 先按同一套吸附规则确定落点，再按手势阶段生成预览或复核提交 */
+type EndpointDistance = () => PlanScreenDistance | undefined
+type EndpointPreview<T> = (
+  point: FloorPlanPoint,
+  snapping: PlacementSnapping,
+  free: boolean,
+  distance?: PlanScreenDistance,
+) => {
+  preview: () => T
+  confirm: () => void
+}
 
 export type ResizeFace = 'A' | 'B'
 type Endpoint = 'start' | 'end'
@@ -34,7 +45,9 @@ export function createFaceResize<T extends Display>(
       }
     | undefined
   let snapping: PlacementSnapping = { mode: 'grid', step: 0.5 }
-  let lastInput: { measure: () => FloorPlanPoint | null; free: boolean } | undefined
+  let lastInput:
+    | { measure: () => FloorPlanPoint | null; free: boolean; distance?: EndpointDistance }
+    | undefined
   let frame: number | undefined
   let latest: (() => T | null) | undefined
 
@@ -54,17 +67,30 @@ export function createFaceResize<T extends Display>(
     return true
   }
 
-  /** measure 提供楼层落点，free 表示本次输入不吸附 */
-  function moveEndpoint(measure: () => FloorPlanPoint | null, free: boolean) {
+  /** measure 提供楼层落点，free 临时关闭吸附，distance 提供视口命中 */
+  function moveEndpoint(
+    measure: () => FloorPlanPoint | null,
+    free: boolean,
+    distance?: EndpointDistance,
+  ) {
     if (active?.action !== 'endpoint') return
-    lastInput = { measure, free }
+    lastInput = { measure, free, distance }
     const { evaluate } = active
     schedule(
       /** 每帧只投影最新一次指针 */ () => {
         const point = measure()
-        return point && evaluate(point, snapping, free)
+        return point && evaluate(point, snapping, free, distance?.()).preview()
       },
     )
+  }
+
+  /** point 为松手时同步测得的楼层落点，free 和 distance 取释放时的吸附状态和视口命中，取消不复用旧帧 */
+  function endEndpoint(point: FloorPlanPoint | null, free: boolean, distance?: EndpointDistance) {
+    if (active?.action !== 'endpoint') return
+    const { evaluate } = active
+    const settings = snapping
+    end()
+    if (point) evaluate(point, settings, free, distance?.()).confirm()
   }
 
   /** measure 使用冻结的视口投影，帧内仅为最后一次指针输入计算射线 */
@@ -116,7 +142,7 @@ export function createFaceResize<T extends Display>(
     /** settings 跟随摆放档位，静止切换时从上一原始落点重算 */
     setSnapping(settings: PlacementSnapping) {
       snapping = settings
-      if (lastInput) moveEndpoint(lastInput.measure, lastInput.free)
+      if (lastInput) moveEndpoint(lastInput.measure, lastInput.free, lastInput.distance)
     },
     /** 只订阅端点手势的进入和退出 */
     editingEndpoint() {
@@ -124,6 +150,7 @@ export function createFaceResize<T extends Display>(
     },
     startEndpoint,
     moveEndpoint,
+    endEndpoint,
     move,
     end,
     subscribe: store.subscribe,

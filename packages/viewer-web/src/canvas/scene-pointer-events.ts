@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 /** 分发三维视口的指针事件，将悬停和短点击投影到工具参考面 */
 
 import {
@@ -6,7 +6,7 @@ import {
   type EventManager,
   type RootStore,
 } from '@react-three/fiber'
-import { type Object3D, Raycaster, Vector2, Vector4 } from 'three'
+import { type Camera, type Object3D, Raycaster, Vector2, Vector4 } from 'three'
 import { createPlanPointerProjection } from './plan-pointer-projection'
 import {
   type PlanPoint,
@@ -28,6 +28,60 @@ export interface ScenePointerOptions {
   reference: PlanReference
   planPointer?: PlanPointerHandlers
   onPointerMissed?: (event: MouseEvent) => void
+}
+
+/** getScene 提供正式网格，绘制与端点捕获共用竖边投影和墙面射线 */
+export function createSceneDistance(getScene: () => Object3D) {
+  const surfaceRay = new Raycaster()
+  const screen = new Vector2()
+  const base = new Vector4()
+  const top = new Vector4()
+
+  /** 将 reference 上的候选投影到 frame，计算到本次 event 的 CSS 像素距离 */
+  return function distanceFrom(
+    event: Pick<MouseEvent, 'clientX' | 'clientY'>,
+    frame: { bounds: DOMRect; camera: Camera },
+    reference: PlanReference,
+  ) {
+    const { bounds, camera } = frame
+    /* candidate 为楼层端点，height 指定可命中的竖边高度，零高度用于草稿首点 */
+    function measure(candidate: PlanPoint, height = 0) {
+      base.set(...planToWorld(reference, candidate), 1)
+      top.copy(base)
+      top.y += height
+      base.applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix)
+      top.applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix)
+
+      return measureScreenSegment(base, top, bounds, event)
+    }
+    /* accepts 提供活动层候选 ID，正式构件网格的 name 对应文档 ID，使用最近的真实表面交点 */
+    measure.pickSurface = (accepts: (nodeId: string) => boolean) => {
+      const meshes: Object3D[] = []
+      getScene().traverseVisible(
+        /* object 仅收集当前工具认可的具名构件网格 */
+        (object) => {
+          if (object.type === 'Mesh' && accepts(object.name)) meshes.push(object)
+        },
+      )
+      screen.set(
+        (2 * (event.clientX - bounds.left)) / bounds.width - 1,
+        1 - (2 * (event.clientY - bounds.top)) / bounds.height,
+      )
+      surfaceRay.setFromCamera(screen, camera)
+      const hit = surfaceRay.intersectObjects(meshes, false).find(
+        /* 射线可能穿过相机近裁面之前的墙，沿命中顺序选择视锥内的墙面 */
+        ({ point }) => {
+          base
+            .set(point.x, point.y, point.z, 1)
+            .applyMatrix4(camera.matrixWorldInverse)
+            .applyMatrix4(camera.projectionMatrix)
+          return Math.abs(base.z) <= base.w
+        },
+      )
+      return hit ? { nodeId: hit.object.name, point: worldToPlan(reference, hit.point) } : null
+    }
+    return measure
+  }
 }
 
 /* 为 store 适配命中和投影，readOptions 提供参考面，acceptClick 提供视口手势的判定结果 */
@@ -58,56 +112,7 @@ export function createScenePointerEvents(
     return { bounds, camera }
   }
 
-  const surfaceRay = new Raycaster()
-  const screen = new Vector2()
-  const base = new Vector4()
-  const top = new Vector4()
-
-  /* 将 reference 上的候选投影到 frame，计算到本次 event 的 CSS 像素距离 */
-  function distanceFrom(
-    event: MouseEvent,
-    frame: NonNullable<ReturnType<typeof pointerFrame>>,
-    reference: PlanReference,
-  ) {
-    const { bounds, camera } = frame
-    /* candidate 为楼层端点，height 指定可命中的竖边高度，零高度用于草稿首点 */
-    function measure(candidate: PlanPoint, height = 0) {
-      base.set(...planToWorld(reference, candidate), 1)
-      top.copy(base)
-      top.y += height
-      base.applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix)
-      top.applyMatrix4(camera.matrixWorldInverse).applyMatrix4(camera.projectionMatrix)
-
-      return measureScreenSegment(base, top, bounds, event)
-    }
-    /* accepts 提供活动层候选 ID，正式构件网格的 name 对应文档 ID，使用最近的真实表面交点 */
-    measure.pickSurface = (accepts: (nodeId: string) => boolean) => {
-      const meshes: Object3D[] = []
-      store.getState().scene.traverseVisible(
-        /* object 仅收集当前工具认可的具名构件网格 */
-        (object) => {
-          if (object.type === 'Mesh' && accepts(object.name)) meshes.push(object)
-        },
-      )
-      screen.set(
-        (2 * (event.clientX - bounds.left)) / bounds.width - 1,
-        1 - (2 * (event.clientY - bounds.top)) / bounds.height,
-      )
-      surfaceRay.setFromCamera(screen, camera)
-      const hit = surfaceRay.intersectObjects(meshes, false).find(
-        /* 射线可能穿过相机近裁面之前的墙，沿命中顺序选择视锥内的墙面 */
-        ({ point }) => {
-          base
-            .set(point.x, point.y, point.z, 1)
-            .applyMatrix4(camera.matrixWorldInverse)
-            .applyMatrix4(camera.projectionMatrix)
-          return Math.abs(base.z) <= base.w
-        },
-      )
-      return hit ? { nodeId: hit.object.name, point: worldToPlan(reference, hit.point) } : null
-    }
-    return measure
-  }
+  const distanceFrom = createSceneDistance(/** 获取当前场景 */ () => store.getState().scene)
 
   /* 将通过手势判定的 event 交给当前平面工具或 R3F 命中分发 */
   function click(event: Event) {

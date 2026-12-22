@@ -2,6 +2,7 @@
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import {
+  createWallEndpointValidator,
   createWallMoveValidator,
   createWallPolygonValidator,
   createWallThicknessValidator,
@@ -304,6 +305,27 @@ export function createEditorOperations(
     )
   }
 
+  /** snapshot 锁定手势来源，wallId 与 endpoint 指定活动端，point 是最终落点，join 表示命中了正式墙 */
+  function commitWallEndpoint(
+    snapshot: SceneSnapshot,
+    wallId: string,
+    endpoint: 'start' | 'end',
+    point: PlanPoint,
+    join = false,
+  ) {
+    const current = sceneStore.getState()
+    if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
+    const validator = createWallEndpointValidator(wallId, endpoint, current, registry)
+    if (validator.status !== 'ready') return false
+    const result = validator.validate(point, join)
+    if (result.status !== 'clear') return false
+    if ('changes' in result) {
+      const { additions, replacements } = result.changes()
+      return sceneStore.applyNodeChanges(additions, replacements).success
+    }
+    return sceneStore.updateNode(wallId, { [endpoint]: result.candidate[endpoint] })
+  }
+
   /** snapshot 和 wallId 固定手势来源，position 只作为摆放工具的临时墙心锚点 */
   function prepareWallMove(snapshot: SceneSnapshot, wallId: string) {
     const validator = createWallMoveValidator(wallId, snapshot, registry)
@@ -348,6 +370,7 @@ export function createEditorOperations(
   return {
     prepareWallMove,
     commitWallMove,
+    commitWallEndpoint,
     commitWallThickness,
     commitBlockRotation,
     commitBlockTranslation,

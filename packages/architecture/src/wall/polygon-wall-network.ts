@@ -1,5 +1,5 @@
 /** 统一三种画法的重叠检查、新旧墙分段与占用复核，规划 Polygon 闭合 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -81,8 +81,12 @@ function wallBounds(segment: WallSegment, thickness: number, footprint?: FloorPl
   })
 }
 
-/* 比较已有 wall 和草稿 segment，平行穿透直接拒绝，斜墙平端相交时待接角后复核 */
-function overlapsWall(wall: WallSegment & { thickness: number }, segment: WallSegment) {
+/** 比较已有 wall 和厚度为 thickness 的草稿 segment，平行穿透直接拒绝，斜墙平端相交时待接角后复核 */
+function overlapsWall(
+  wall: WallSegment & { thickness: number },
+  segment: WallSegment,
+  thickness: number,
+) {
   const dx = wall.end[0] - wall.start[0]
   const dz = wall.end[1] - wall.start[1]
   const length = Math.hypot(dx, dz)
@@ -102,7 +106,7 @@ function overlapsWall(wall: WallSegment & { thickness: number }, segment: WallSe
   if (Math.abs(offset) <= 1e-8 && Math.abs(endOffset) <= 1e-8) return axialOverlap > 1e-8
 
   /* 草稿在原墙轴向最多外扩半个墙厚，法向两侧都无交集时也无需构造占用体 */
-  const half = defaultWallThickness / 2
+  const half = thickness / 2
   const reach = wall.thickness / 2 + half
   if (min >= length + half || max <= -half) return false
   if (Math.min(offset, endOffset) >= reach || Math.max(offset, endOffset) <= -reach) return false
@@ -120,7 +124,7 @@ function overlapsWall(wall: WallSegment & { thickness: number }, segment: WallSe
     }
   }
   const first = wallBounds(wall, wall.thickness)
-  const second = wallBounds(segment, defaultWallThickness)
+  const second = wallBounds(segment, thickness)
   if (!first || !second || !overlapsFloorVolumes(first, second)) return false
   return oblique ? 'check-plan' : true
 }
@@ -144,12 +148,14 @@ function containedInSource(
   return true
 }
 
-/* nodes 提供正式快照，levelId 限定工作层，placement 提供绘制层高与同层构件的占用能力 */
+/** nodes 提供正式快照，levelId 限定工作层，placement 提供候选墙高、厚度与同层构件的占用能力 */
 export function createWallPolygonValidator(
   nodes: Iterable<Readonly<BaseNode>>,
   levelId: string | null,
-  placement?: { registry: NodeRegistry; height: number },
+  placement?: { registry: NodeRegistry; height: number; thickness?: number },
 ) {
+  /* 单端编辑沿用原墙厚度，新画墙仍使用默认尺寸 */
+  const thickness = placement?.thickness ?? defaultWallThickness
   const walls = new Map<string, WallNode>()
   const obstacles: ReturnType<typeof getAxisAlignedBounds>[] = []
   for (const node of nodes) {
@@ -224,7 +230,7 @@ export function createWallPolygonValidator(
         const id = `draft_${index++}`
         if (source) sources.set(id, source)
         return WallNodeSchema.parse({
-          thickness: defaultWallThickness,
+          thickness,
           ...input,
           id,
           type: wallDefinition.type,
@@ -313,7 +319,7 @@ export function createWallPolygonValidator(
     if (!segments.length) return { kind: 'invalid' as const, reason: '墙段尺寸无效' }
     for (const [index, segment] of segments.entries()) {
       for (let i = 0; i < index; i++) {
-        if (overlapsWall({ ...segments[i]!, thickness: defaultWallThickness }, segment))
+        if (overlapsWall({ ...segments[i]!, thickness }, segment, thickness))
           return { kind: 'invalid' as const, reason: '草稿平行墙体重叠' }
       }
     }
@@ -338,7 +344,7 @@ export function createWallPolygonValidator(
     for (const wall of walls.values()) {
       /* 草稿与旧墙部分或全部重叠都会产生双层墙，独立的 T 接仍可通过 */
       for (const segment of segments) {
-        const overlap = overlapsWall(wall, segment)
+        const overlap = overlapsWall(wall, segment, thickness)
         if (overlap === true) return { kind: 'invalid' as const, reason: '墙段与已有墙重叠' }
         if (overlap === 'check-plan') pending.add(wall)
       }

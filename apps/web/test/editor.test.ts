@@ -489,7 +489,7 @@ test('推墙只发布一次，过期、回原位、切层和取消不写入', /*
   stop()
 })
 
-test('单端点每帧只计算最后一次输入，自由拖动仍检查冲突，结束不写文档', /** 使用正式墙和同层邻墙 */ () => {
+test('单端点每帧只计算最后一次输入，自由拖动仍检查冲突，取消不写文档', /** 使用正式墙和同层邻墙 */ () => {
   vi.useFakeTimers()
   vi.stubGlobal(
     'requestAnimationFrame',
@@ -536,10 +536,111 @@ test('单端点每帧只计算最后一次输入，自由拖动仍检查冲突�
     expect(drag.getSnapshot().node).toBe(snapshot.nodes[wall.id])
     expect(store.getState()).toBe(snapshot)
     expect(store.getHistoryState()).toBe(history)
+    drag.startEndpoint('end', drag.end)
+    drag.moveEndpoint(skipped, false)
+    drag.endEndpoint([6.03, 0], true)
+    expect(store.getState()).toBe(snapshot)
+    drag.startEndpoint('end', drag.end)
+    drag.moveEndpoint(skipped, false)
+    drag.endEndpoint([5.11, 1.01], true)
+    vi.advanceTimersByTime(16)
+    expect(skipped).not.toHaveBeenCalled()
+    expect(store.getState().nodes[wall.id]).toEqual({ ...wall, end: [5.11, 1.01] })
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(snapshot)
   } finally {
     vi.unstubAllGlobals()
     vi.useRealTimers()
   }
+})
+
+test('端点接入墙身一次发布，旧墙尺寸、固定端身份和分段经历史与 JSON 往返不变', /** 使用非网格端点和不同厚度 */ () => {
+  const { level, store, registry, operations, selection, upper } = session()
+  const wall = {
+    ...createWallNode({
+      parentId: level,
+      start: [0, 0],
+      end: [4.13, 0],
+      height: 2.7,
+      thickness: 0.36,
+    }),
+    finish: 'oak',
+  }
+  const host = createWallNode({
+    parentId: level,
+    start: [6, -2],
+    end: [6, 2],
+    height: 2.7,
+    thickness: 0.15,
+  })
+  expect(store.addNodes([wall, host]).success).toBe(true)
+  const snapshot = store.getState()
+  const drag = inspectNode(
+    snapshot.nodes[wall.id]!,
+    getSceneLevels(snapshot, registry, level),
+    operations,
+  )!.resize!
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  drag.startEndpoint('end', drag.end)
+  drag.endEndpoint(wall.end, false)
+  expect(operations.commitWallEndpoint(snapshot, wall.id, 'end', wall.start)).toBe(false)
+  expect(operations.commitWallEndpoint(snapshot, wall.id, 'end', [6, 1.995], true)).toBe(false)
+  selection.level = upper
+  expect(operations.commitWallEndpoint(snapshot, wall.id, 'end', host.start, true)).toBe(false)
+  selection.level = level
+  expect(publish).not.toHaveBeenCalled()
+  expect(operations.commitWallEndpoint(snapshot, wall.id, 'end', [6, 0], true)).toBe(true)
+  expect(operations.commitWallEndpoint(snapshot, wall.id, 'end', [5, 0])).toBe(false)
+  expect(publish).toHaveBeenCalledTimes(1)
+  const saved = store.getState()
+  expect(saved.nodes[wall.id]).toEqual({ ...wall, end: [6, 0] })
+  expect(saved.nodes[host.id]).toEqual({ ...host, end: [6, 0] })
+  const additions = Object.values(saved.nodes).filter(
+    /** 仅取拆分产生的新段 */ (node) => !snapshot.nodes[node.id],
+  )
+  expect(additions).toMatchObject([{ start: [6, 0], end: [6, 2], height: 2.7, thickness: 0.15 }])
+  expect(openSceneFile(serializeSceneFile(saved), registry).getState().nodes).toEqual(saved.nodes)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(snapshot)
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(saved)
+  stop()
+})
+
+test('拖起点跨墙接入时原 ID 跟随固定端，整组按原厚度复核和撤销', /** 中途墙与目标墙都要分段 */ () => {
+  const { level, store, operations } = session()
+  const wall = createWallNode({
+    parentId: level,
+    start: [4, 0],
+    end: [5, 0],
+    height: 3,
+    thickness: 0.4,
+  })
+  const middle = createWallNode({ parentId: level, start: [3, -2], end: [3, 2], height: 3 })
+  const host = createWallNode({ parentId: level, start: [0, -2], end: [0, 2], height: 3 })
+  expect(store.addNodes([wall, middle, host]).success).toBe(true)
+  const snapshot = store.getState()
+  const obstacle = createBlockNode({ parentId: level, position: [1.5, 0, 0.65] })
+  expect(store.addNode(obstacle).success).toBe(true)
+  const blocked = store.getState()
+  expect(operations.commitWallEndpoint(blocked, wall.id, 'start', [0, 0], true)).toBe(false)
+  expect(store.getState()).toBe(blocked)
+  expect(store.undo()).toBe(true)
+  expect(operations.commitWallEndpoint(snapshot, wall.id, 'start', [0, 0], true)).toBe(true)
+  const saved = store.getState()
+  expect(saved.nodes[wall.id]).toEqual({ ...wall, start: [3, 0] })
+  expect(saved.nodes[middle.id]).toEqual({ ...middle, end: [3, 0] })
+  expect(saved.nodes[host.id]).toEqual({ ...host, end: [0, 0] })
+  const additions = Object.values(saved.nodes).filter(
+    /** 只取新增的三段 */ (node) => !snapshot.nodes[node.id],
+  )
+  expect(additions).toHaveLength(3)
+  expect(additions).toContainEqual(
+    expect.objectContaining({ start: [0, 0], end: [3, 0], thickness: 0.4 }),
+  )
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(snapshot)
 })
 
 test('墙厚两侧共用同帧最终候选，取消无写入，松手只提交一次并支持历史和文件往返', /** 使用正式快照和宿主显示注册 */ () => {

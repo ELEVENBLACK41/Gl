@@ -10,7 +10,9 @@ import {
   type NodeRegistry,
   type SceneSnapshot,
 } from '@gl/core'
+import { createWallNode } from './create.js'
 import { getWallGeometry } from './geometry.js'
+import { createWallPolygonChanges, createWallPolygonValidator } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 import { getWallIndependence } from './wall-junctions.js'
 
@@ -69,6 +71,7 @@ export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registr
     wall,
     center: geometry.center,
     normal: geometry.normal,
+    nodesByLevel,
     checkJunction,
     check,
   }
@@ -134,14 +137,61 @@ export function createWallEndpointValidator(
 ) {
   const edit = prepareWallEdit(wallId, snapshot, registry)
   if (edit.status !== 'ready') return edit
-  const { wall, check, checkJunction } = edit
+  const { wall, check, checkJunction, nodesByLevel } = edit
+  let validateNetwork: ReturnType<typeof createWallPolygonValidator> | undefined
   const original = wall[endpoint]
 
-  /** point 是活动端的最终楼层坐标，禁用整墙对齐以保持另一端固定 */
-  function validate(point: FloorPlanPoint): WallEditResult {
+  /** point 为最终活动端，join 仅在命中正式墙时允许按绘墙规则规划接角和分段 */
+  function validate(
+    point: FloorPlanPoint,
+    join = false,
+  ): WallEditResult | ReturnType<typeof connect> {
     if (point[0] === original[0] && point[1] === original[1]) return { status: 'unchanged' }
     const candidate = { ...wall, [endpoint]: [point[0], point[1]] }
+    if (join && getWallIndependence(candidate, nodesByLevel)[`${endpoint}Connected`])
+      return connect(candidate)
     return checkJunction(check(candidate), '拖动端点')
+  }
+
+  /** candidate 保留原墙方向与尺寸，墙网中排除原件，避免与自身重叠 */
+  function connect(candidate: WallNode) {
+    validateNetwork ??= createWallPolygonValidator(
+      (nodesByLevel.get(wall.parentId) ?? []).filter(
+        /** node 是同层正式构件 */ (node) => node.id !== wall.id,
+      ),
+      wall.parentId,
+      { registry, height: wall.height, thickness: wall.thickness },
+    )
+    const plan = validateNetwork([candidate.start], candidate.end, 'line')
+    if (plan.kind === 'invalid')
+      return { status: 'invalid' as const, reason: plan.reason, candidate }
+    if (
+      plan.kind === 'append' ||
+      plan.splits.some(
+        /** host 的挂载关系不能随分段静默迁移 */ ({ wall: host }) =>
+          nodesByLevel.get(host.id)?.length,
+      )
+    )
+      return { status: 'invalid' as const, reason: '暂不支持拆分挂载构件的墙', candidate }
+    return {
+      status: 'clear' as const,
+      candidate,
+      splitCount: plan.splits.length + (plan.insertions.length > 1 ? 1 : 0),
+      /** 仅在确认时分配新 ID，保留固定端所在段的身份及扩展字段 */
+      changes() {
+        const parts = [...plan.insertions]
+        const fixed = endpoint === 'end' ? parts.shift()! : parts.pop()!
+        const changes = createWallPolygonChanges(
+          wall.parentId,
+          wall.height,
+          { ...plan, insertions: parts },
+          /** input 为分段尺寸，原宿主后段保留宿主厚度 */ (input) =>
+            createWallNode({ thickness: wall.thickness, ...input }),
+        )
+        changes.replacements.push({ ...wall, [endpoint]: [...fixed[endpoint]] })
+        return changes
+      },
+    }
   }
 
   return { status: 'ready' as const, validate }

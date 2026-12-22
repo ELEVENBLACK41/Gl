@@ -565,8 +565,8 @@ test('S3-3 菜单移动按墙心自由取点，冲突可重选，取消和撤销
   await expect(path).toHaveAttribute('d', original)
 })
 
-/** page 在分屏中交替拖动两端，验证跨视口候选和预览阶段的零提交 */
-test('S3-4b 双视口端点拖动共享预览，松手和取消还原', async ({ page }) => {
+/** page 在分屏中交替拖动两端，验证取消、独立落点与接墙分段的历史边界 */
+test('S3-4c 双视口端点共享预览，松手确认并一次撤销接墙', async ({ page }) => {
   await page.goto('/editor')
   await page.getByRole('button', { name: 'Split' }).click()
   const plan = page.getByRole('group', { name: '场地平面图' })
@@ -578,11 +578,20 @@ test('S3-4b 双视口端点拖动共享预览，松手和取消还原', async ({
   for (const x of [140, 355]) await plan.click({ position: { x, y: 380 } })
   await page.keyboard.press('Escape')
   const neighbor = (await plan.locator('[data-plan-node-id]').getAttribute('data-plan-node-id'))!
+  /* 在前墙出现前量取后墙端点的投影，后续从三维拖回同一处 */
+  await plan.click({ position: { x: 220, y: 380 } })
+  const sceneStart = scene.locator('[data-edit-endpoint="start"]')
+  await expect(sceneStart).toBeVisible()
+  const corner = (await sceneStart.boundingBox())!
+  const opposite = (await scene.locator('[data-edit-endpoint="end"]').boundingBox())!
   await tool.click()
   for (const x of [140, 355]) await plan.click({ position: { x, y: 450 } })
   await page.keyboard.press('Escape')
   await plan.click({ position: { x: 220, y: 450 } })
-  const path = plan.locator(`[data-plan-node-id]:not([data-plan-node-id="${neighbor}"]) path`)
+  const wallId = await plan
+    .locator(`[data-plan-node-id]:not([data-plan-node-id="${neighbor}"])`)
+    .getAttribute('data-plan-node-id')
+  const path = plan.locator(`[data-plan-node-id="${wallId}"] path`)
   const original = (await path.getAttribute('d'))!
   const status = page.getByRole('status').filter({ hasText: '端点预览' })
   for (const view of [plan, scene]) {
@@ -635,9 +644,53 @@ test('S3-4b 双视口端点拖动共享预览，松手和取消还原', async ({
     }
     await page.mouse.up()
     await expect(status).toHaveCount(0)
-    await expect(path).toHaveAttribute('d', original)
+    await expect(path).toHaveAttribute('d', view === plan ? original : snapped)
     await expect(page.locator('[data-edit-endpoint]')).toHaveCount(4)
   }
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  const redo = page.getByRole('button', { name: '重做', exact: true })
+  await undo.click()
+  await expect(path).toHaveAttribute('d', original)
+  await plan.click({ position: { x: 220, y: 450 } })
+  await sceneStart.hover()
+  await page.mouse.down()
+  await page.mouse.move(
+    corner.x + corner.width / 2 + (opposite.x - corner.x) / 4,
+    corner.y + corner.height / 2 - 8,
+  )
+  await expect(scene.getByText('On wall', { exact: true })).toBeVisible()
+  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2)
+  await expect(scene.getByText('Endpoint', { exact: true })).toBeVisible()
+  await page.mouse.up()
+  await expect(page.locator('[data-edit-endpoint]')).toHaveCount(0)
+  await expect(plan.locator('[data-plan-node-id]')).toHaveCount(2)
+  await undo.click()
+  await expect(path).toHaveAttribute('d', original)
+  await plan.click({ position: { x: 220, y: 450 } })
+  const host = plan.locator(`[data-plan-node-id="${neighbor}"] path`)
+  const bounds = (await host.boundingBox())!
+  const grip = (await plan.locator('[data-edit-endpoint="start"]').boundingBox())!
+  await page.mouse.move(grip.x + grip.width / 2 + 8, grip.y + grip.height / 2)
+  await page.mouse.down()
+  /* 从右缘抓取，指针距正式端点 10 px，补偿后的墙端距它 18 px */
+  await page.mouse.move(bounds.x - 10, bounds.y + bounds.height / 2)
+  await expect(plan.getByText('Endpoint', { exact: true })).toBeVisible({ timeout: 3000 })
+  for (const [ratio, label] of [[0, 'Endpoint'], [0.5, 'Midpoint'], [0.25, 'On wall']] as const) {
+    await page.mouse.move(bounds.x + bounds.width * ratio, bounds.y + bounds.height / 2)
+    await expect(plan.getByText(label, { exact: true })).toBeVisible()
+    await expect(scene.getByText(label, { exact: true })).toBeVisible()
+    await expect(status).toContainText('松手确认')
+    await expect(plan.locator('[data-plan-node-id]')).toHaveCount(2)
+  }
+  await page.mouse.up()
+  await expect(plan.locator('[data-plan-node-id]')).toHaveCount(3)
+  await expect(path).not.toHaveAttribute('d', original)
+  await expect(page.locator('[data-edit-endpoint]')).toHaveCount(0)
+  await undo.click()
+  await expect(plan.locator('[data-plan-node-id]')).toHaveCount(2)
+  await expect(path).toHaveAttribute('d', original)
+  await redo.click()
+  await expect(plan.locator('[data-plan-node-id]')).toHaveCount(3)
 })
 
 /** page 在分屏中依次从平面和三维推墙，验证投影方向、取消与一步撤销 */

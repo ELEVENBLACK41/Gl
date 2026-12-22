@@ -16,8 +16,9 @@ import {
 } from 'three'
 import { createAxisDrag } from './axis-drag'
 import type { DragPointer } from './drag-projection'
-import type { PlanPoint } from './plan-reference'
+import type { PlanPoint, PlanReference, PlanScreenDistance } from './plan-reference'
 import { createPlaneDrag } from './plane-drag'
+import { createSceneDistance } from './scene-pointer-events'
 import { ViewportOverlay } from './viewport-overlay'
 
 /** 可见圆盘不抢走本体射线，命中与捕获由独立的透明区域处理 */
@@ -240,10 +241,11 @@ export function AxisHandleOverlay({
   )
 }
 
-/** source 确定遮挡例外，point 和 peer 为楼层两端，color 为抓点颜色，active 保留捕获，children 使用按下时的平面测量器 */
+/** reference 定位正式墙，source 确定遮挡例外，point 和 peer 为楼层两端，color 为抓点颜色，active 保留捕获，children 使用按下时的平面测量器 */
 export function EndpointHandleOverlay({
   source,
   point,
+  reference,
   peer,
   color,
   active,
@@ -251,10 +253,16 @@ export function EndpointHandleOverlay({
 }: {
   source: HandleSource
   point: PlanPoint
+  reference: PlanReference
   peer: PlanPoint
   color: string
   active: boolean
-  children: (begin: (start: DragPointer) => (pointer: DragPointer) => PlanPoint | null) => ReactNode
+  children: (
+    begin: (start: DragPointer) => {
+      measure: (pointer: DragPointer) => PlanPoint | null
+      distance: (pointer: DragPointer) => PlanScreenDistance
+    },
+  ) => ReactNode
 }) {
   const root = useRef<Group>(null)
   const get = useThree(/** state 提供相机与画布 */ (state) => state.get)
@@ -293,17 +301,18 @@ export function EndpointHandleOverlay({
   /** start 冻结按下时的楼层方向、端点和抓取偏移 */
   function begin(start: DragPointer) {
     const { camera, gl } = get()
-    const drag = createPlaneDrag(
-      'xz',
-      root.current!.matrixWorld,
-      camera,
-      gl.domElement.getBoundingClientRect(),
-      start,
-    )
+    const frame = { camera: camera.clone(), bounds: gl.domElement.getBoundingClientRect() }
+    const distanceFrom = createSceneDistance(/** 只拾取当前楼层候选 */ () => get().scene)
+    const drag = createPlaneDrag('xz', root.current!.matrixWorld, camera, frame.bounds, start)
     /** pointer 投影为相对原端点的楼层位移 */
-    return (pointer: DragPointer): PlanPoint | null => {
+    function measure(pointer: DragPointer): PlanPoint | null {
       const delta = drag.measure(pointer)?.local
       return delta ? [point[0] + delta[0], point[1] + delta[2]] : null
+    }
+    return {
+      measure,
+      distance: /** pointer 沿用按下帧的相机 */ (pointer: DragPointer) =>
+        distanceFrom(pointer, frame, reference),
     }
   }
 

@@ -6,6 +6,8 @@ import {
   AxisHandleOverlay,
   EndpointHandleOverlay,
   type PlanPoint,
+  type PlanReference,
+  type PlanScreenDistance,
   usePointerDrag,
 } from '@gl/viewer-web'
 import { type PointerEvent as ReactPointerEvent, useSyncExternalStore } from 'react'
@@ -14,7 +16,7 @@ import type { FaceResize, ResizeFace } from './face-resize'
 type Pointer = Pick<PointerEvent, 'clientX' | 'clientY'>
 type Measure = (pointer: Pointer) => number | null
 
-/** source 为共用手势，endpoints 提供可拖动的两端，center、angle 确定局部轴，size 是实时厚度，height 指定三维锚点高度，plan 提供平面取景，colors 提供三维手柄颜色 */
+/** source 为共用手势，endpoints 提供可拖动的两端，center、angle 确定局部轴，size 是实时厚度，height 指定三维锚点高度，reference 定位三维工作面，plan 提供平面取景，colors 提供三维手柄颜色 */
 export function FaceResizeHandles({
   source,
   center,
@@ -23,6 +25,7 @@ export function FaceResizeHandles({
   size,
   height,
   plan,
+  reference,
   colors,
 }: {
   source: FaceResize
@@ -32,8 +35,16 @@ export function FaceResizeHandles({
   size: number
   height: number
 } & (
-  | { plan: { heading: number; pixelsPerMeter: number }; colors?: never }
-  | { colors: { dot: string; ring: string }; plan?: never }
+  | {
+      plan: {
+        heading: number
+        pixelsPerMeter: number
+        distanceFrom: (pointer: Pointer) => PlanScreenDistance | undefined
+      }
+      reference?: never
+      colors?: never
+    }
+  | { colors: { dot: string; ring: string }; reference: PlanReference; plan?: never }
 )) {
   const capture = usePointerDrag(source)
   const state = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
@@ -93,15 +104,20 @@ export function FaceResizeHandles({
     if (!endpoints || state.face || (state.endpoint && key !== state.endpoint)) return null
     const point = endpoints[key]
     const label = key === 'start' ? '拖动起点' : '拖动终点'
-    /** event 锁定抓取元素，measure 把后续指针还原为楼层落点 */
+    /** event 锁定抓取元素，measure 还原楼层落点，distance 复用绘墙拾取 */
     function grab(
       event: ReactPointerEvent<SVGCircleElement | HTMLButtonElement>,
       measure: (pointer: Pointer) => PlanPoint | null,
+      distance: (pointer: Pointer) => PlanScreenDistance | undefined,
     ) {
       let last: Pointer = event.nativeEvent
       /** free 只影响端点吸附，静止切换时复用最后一次指针位置 */
       function update(free: boolean) {
-        source.moveEndpoint(/** 按帧投影 */ () => measure(last), free)
+        source.moveEndpoint(
+          /** 按帧投影 */ () => measure(last),
+          free,
+          /** 复用最后一次屏幕位置 */ () => distance(last),
+        )
       }
       /** keyEvent 在按住或释放 Alt 时刷新当前落点 */
       function changeFree(keyEvent: KeyboardEvent) {
@@ -122,15 +138,21 @@ export function FaceResizeHandles({
           last = pointer
           update(pointer.altKey)
         },
-        /** 松手或取消时归还快捷键并清除草稿 */ () => {
+        /** pointer 为空表示取消，否则使用冻结投影测量最终位置并归还快捷键 */ (pointer) => {
           window.removeEventListener('keydown', changeFree)
           window.removeEventListener('keyup', changeFree)
-          source.end()
+          if (pointer)
+            source.endEndpoint(
+              measure(pointer),
+              pointer.altKey,
+              /** 在松手帧重新拾取 */ () => distance(pointer),
+            )
+          else source.end()
         },
       )
     }
     if (plan) {
-      const { heading, pixelsPerMeter } = plan
+      const { heading, pixelsPerMeter, distanceFrom } = plan
       const radius = Math.min(
         Math.hypot(point[0] - center[0], point[1] - center[1]),
         Math.max(0.065, 10 / pixelsPerMeter),
@@ -158,6 +180,7 @@ export function FaceResizeHandles({
                   const dz = (pointer.clientY - clientY) / pixelsPerMeter
                   return [point[0] + dx * cos + dz * sin, point[1] + dz * cos - dx * sin]
                 },
+                distanceFrom,
               )
             }
           }
@@ -172,6 +195,7 @@ export function FaceResizeHandles({
         key={key}
         source={source}
         point={point}
+        reference={reference}
         peer={key === 'start' ? endpoints.end : endpoints.start}
         color={colors.dot}
         active={state.endpoint === key}
@@ -185,7 +209,12 @@ export function FaceResizeHandles({
               aria-label={label}
               data-edit-endpoint={key}
               className="size-5 touch-none cursor-grab rounded-full p-0 opacity-0 active:cursor-grabbing"
-              onPointerDown={/** event 固定按下位置 */ (event) => grab(event, project(event))}
+              onPointerDown={
+                /** event 固定按下位置 */ (event) => {
+                  const { measure, distance } = project(event)
+                  grab(event, measure, distance)
+                }
+              }
             />
           )
         }

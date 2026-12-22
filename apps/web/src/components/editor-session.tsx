@@ -485,7 +485,7 @@ function EditableSite({
                 planPointer={planPointer}
                 renderFloor={
                   /* 两个平面层都使用活动楼层的局部坐标 */
-                  ({ pixelsPerMeter, heading, center, width, height }) => (
+                  ({ pixelsPerMeter, heading, center, width, height, distanceFrom }) => (
                     <>
                       {/* 根据宿主注册绘制平面构件，沿用共享选择状态 */}
                       <PlanSceneRenderer
@@ -499,7 +499,14 @@ function EditableSite({
                         hiddenNodeId={placement.replacedNodeId}
                       />
                       {/* 当前构件提供的平面选中标记 */}
-                      {inspection?.plan?.({ pixelsPerMeter, heading, center, width, height })}
+                      {inspection?.plan?.({
+                        pixelsPerMeter,
+                        heading,
+                        center,
+                        width,
+                        height,
+                        distanceFrom,
+                      })}
                       {/* 从同一草稿读取平面候选以及吸附测量 */}
                       <PlanNodePlacementPreview
                         source={placement.preview}

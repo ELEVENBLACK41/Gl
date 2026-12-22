@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 /**
  * 此文件为 DrawToolCursor 组件及其状态管理的实现，提供绘制工具的光标显示和网格吸附功能。
  */
@@ -99,10 +99,10 @@ export function createDrawToolCursor(step: number, polygon = false) {
   let first: PlanPoint | undefined
   let distance: PlanScreenDistance | undefined
 
-  /* 按 step 吸附，targetsChanged 时复核原落点，从原始交点选最近的 14 像素内端点，同距时保留先遍历到的墙；未命中则沿用网格 */
-  function refresh(step: number, targetsChanged = false) {
+  /** grid 决定是否按 step 吸附，targetsChanged 时复核原落点，从原始交点选最近的 14 像素内端点，同距时保留先遍历到的墙；未命中则沿用网格 */
+  function refresh(step: number, targetsChanged = false, grid = true) {
     const previous = store.getState()
-    let point = rawPoint && snapPointToGrid(rawPoint, step)
+    let point = rawPoint && grid ? snapPointToGrid(rawPoint, step) : rawPoint
     let body: DrawingBody | null = null
     let bodyId: string | undefined
     let endpoint: DrawingEndpoint | null = null
@@ -133,7 +133,7 @@ export function createDrawToolCursor(step: number, polygon = false) {
         if (hit && target) {
           const projected = projectToSegmentInterior(hit.point, target.start, target.end)
           if (projected) {
-            point = snapAlongSegment(projected, target.start, target.end, step)
+            point = grid ? snapAlongSegment(projected, target.start, target.end, step) : projected
             if (point === target.start || point === target.end) {
               /* 沿墙档位落在端头时沿用正式端点及其方形标记 */
               endpoint =
@@ -225,17 +225,18 @@ export function createDrawToolCursor(step: number, polygon = false) {
     refresh(store.getState().step, true)
   }
 
-  /* view 指定输入来源，point 为原始楼层交点，保留它以便静止切档时重新吸附 */
+  /** view 指定输入来源，point 为原始楼层交点，screenDistance 提供拾取，snapping 沿用端点工具的档位 */
   function onMove(
     point: PlanPoint | null,
     view?: '2d' | '3d',
     screenDistance?: PlanScreenDistance,
+    snapping?: { step: number; grid: boolean },
   ) {
     if (!point && !screenDistance && view && owner !== view) return
     owner = point || screenDistance ? (view ?? '3d') : null
     rawPoint = point
     distance = screenDistance
-    refresh(store.getState().step)
+    refresh(snapping?.step ?? store.getState().step, false, snapping?.grid)
   }
 
   /* 格距和落点同步切换，onEscape 交由绘制工具决定取消取点或退出 */
@@ -254,11 +255,12 @@ export function createDrawToolCursor(step: number, polygon = false) {
   return { polygon, store, onMove, listenForGridStep, setTargets }
 }
 
-/* source 提供吸附点，reference 定位工作面，preview 提供首角、可选固定点列和预览组件 */
+/** snapOnly 在楼层组内只显示接墙提示，source 提供吸附点，reference 定位工作面，preview 提供首角、可选固定点列和预览组件 */
 export function DrawToolCursor(
   props: {
     source: ReturnType<typeof createDrawToolCursor>
     endpointColor: string
+    snapOnly?: boolean
     icon: ReactNode
     color: string
     preview?: {
@@ -282,7 +284,7 @@ export function DrawToolCursor(
     | { pixelsPerMeter: number; heading: number; center: PlanPoint; width: number; height: number }
   ),
 ) {
-  const { source, icon, color, preview } = props
+  const { source, icon, color, preview, snapOnly } = props
   const { point, step, endpoint, midpoint, body, atFirst, error, candidate } = useStore(
     source.store,
   )
@@ -386,7 +388,7 @@ export function DrawToolCursor(
     if (sx + tagWidth + 8 <= width || sx > width) return 8
     return Math.max(-sx, -tagWidth - 8)
   }
-  const tag = (source.polygon || detail) && (
+  const tag = (snapOnly || source.polygon || detail) && (
     <span
       className="pointer-events-none inline-block whitespace-nowrap rounded-sm px-1 py-0.5 text-[10px] leading-none font-bold"
       style={labelStyle}
@@ -455,16 +457,20 @@ export function DrawToolCursor(
               </foreignObject>
             </g>
           )}
-          <path d={`M0 0 L${badgeX} ${badgeY}`} stroke="currentColor" />
-          <rect
-            x={badgeX - 18}
-            y={badgeY - 18}
-            width="36"
-            height="36"
-            rx="10"
-            className="fill-foreground"
-          />
-          <g transform={`translate(${badgeX - 9} ${badgeY - 9})`}>{icon}</g>
+          {!snapOnly && (
+            <>
+              <path d={`M0 0 L${badgeX} ${badgeY}`} stroke="currentColor" />
+              <rect
+                x={badgeX - 18}
+                y={badgeY - 18}
+                width="36"
+                height="36"
+                rx="10"
+                className="fill-foreground"
+              />
+              <g transform={`translate(${badgeX - 9} ${badgeY - 9})`}>{icon}</g>
+            </>
+          )}
         </g>
       </>
     )
@@ -473,10 +479,13 @@ export function DrawToolCursor(
   const [ox, oy, oz] = reference.origin
   return (
     <>
-      <group position={reference.origin} rotation={[0, reference.rotation, 0]}>
+      <group
+        position={snapOnly ? undefined : reference.origin}
+        rotation={[0, snapOnly ? 0 : reference.rotation, 0]}
+      >
         {draft}
         {/* 共享局部渐隐网格 */}
-        <PlacementGrid position={[x, 0, z]} step={step} color={gridColor} />
+        {!snapOnly && <PlacementGrid position={[x, 0, z]} step={step} color={gridColor} />}
         <group position={[x, 0, z]}>
           <mesh
             visible={!isEndpoint && !midpoint}
@@ -552,18 +561,20 @@ export function DrawToolCursor(
         </PlanOverlay>
       )}
       {/* 徽标在引线上端再抬高 36 像素，俯视时以短线保留落点与徽标的间隔 */}
-      <PlanOverlay
-        point={point}
-        reference={{ origin: [ox, oy + stemHeight, oz], rotation: reference.rotation }}
-      >
-        <span
-          className="pointer-events-none relative flex size-[36px] -translate-y-[36px] items-center justify-center rounded-xl bg-foreground shadow-md after:absolute after:top-full after:h-[18px] after:w-px after:bg-current"
-          style={{ color }}
-          aria-hidden="true"
+      {!snapOnly && (
+        <PlanOverlay
+          point={point}
+          reference={{ origin: [ox, oy + stemHeight, oz], rotation: reference.rotation }}
         >
-          {icon}
-        </span>
-      </PlanOverlay>
+          <span
+            className="pointer-events-none relative flex size-[36px] -translate-y-[36px] items-center justify-center rounded-xl bg-foreground shadow-md after:absolute after:top-full after:h-[18px] after:w-px after:bg-current"
+            style={{ color }}
+            aria-hidden="true"
+          >
+            {icon}
+          </span>
+        </PlanOverlay>
+      )}
     </>
   )
 }

@@ -106,6 +106,7 @@ export function Editor2D({
   reference: PlanReference
   navigation: PlanNavigation
   renderFloor?: (view: {
+    distanceFrom: (pointer: PointerPosition) => PlanScreenDistance | undefined
     pixelsPerMeter: number
     heading: number
     center: PlanPoint
@@ -304,7 +305,16 @@ export function Editor2D({
           {/* 将活动楼层的局部构件坐标放到场地平面，保持与三维参考一致 */}
           {renderFloor && (
             <g transform={floorTransform}>
-              {renderFloor({ pixelsPerMeter, heading: pose.heading, center: pose.center, ...size })}
+              {renderFloor({
+                distanceFrom: /** pointer 使用实际落点拾取，不含手柄抓取偏移 */ (pointer) => {
+                  const point = canvas.projectToFloor(pointer)
+                  return point ? distanceFrom(point, pointer) : undefined
+                },
+                pixelsPerMeter,
+                heading: pose.heading,
+                center: pose.center,
+                ...size,
+              })}
             </g>
           )}
         </SiteBoundaryEditor2D>
