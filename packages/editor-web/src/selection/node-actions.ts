@@ -21,7 +21,7 @@ export interface NodeAction {
 }
 
 export interface NodeActionPolicy {
-  /** 分屏尚未收到视口输入时的首选侧，专属动作通过 views 限制 */
+  /** 分屏优先指定侧，active 或未指定时跟随当前侧，专属动作通过 views 限制 */
   splitView?: ActionView | 'active'
   inheritActions?: boolean
 }
@@ -47,7 +47,7 @@ export function resolveActionView(
   single?: ActionView,
 ) {
   const preferred =
-    single ?? active ?? (menu.splitView === 'active' ? undefined : menu.splitView) ?? menu.views[0]
+    single ?? (menu.splitView === 'active' ? undefined : menu.splitView) ?? active ?? menu.views[0]
   if (!preferred) return
   const choices = single
     ? [single]

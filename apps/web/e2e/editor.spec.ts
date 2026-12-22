@@ -1277,10 +1277,14 @@ test('Block 网格会话切换点边面模式，完成、Esc、切层和换目�
   const done = menu.getByRole('button', { name: '完成网格编辑' })
   await first.click()
   const flat = page.getByLabel('2D 视图', { exact: true })
-  await expect(flat.getByRole('button', { name: '编辑网格' })).toBeVisible()
+  /* 在平面选中 Block 后跨区悬停，整体操作栏始终只有三维这一份 */
+  const objectMenu = scene.getByRole('group', { name: '构件操作' })
+  await expect(objectMenu.getByRole('button', { name: '编辑网格' })).toBeVisible()
   await expect(edit).toHaveCount(1)
   await scene.locator('canvas').first().hover({ position: { x: 110, y: 470 } })
-  await expect(scene.getByRole('button', { name: '编辑网格' })).toBeVisible()
+  await expect(objectMenu).toBeVisible()
+  await plan.hover({ position: { x: 210, y: 325 } })
+  await expect(objectMenu.getByRole('button', { name: '移动' })).toBeVisible()
   await expect(flat.getByRole('group', { name: '构件操作' })).toHaveCount(0)
   /* name 是按钮的无障碍名称，hint 是悬停展示的英文操作名 */
   async function checkHint(name:string,hint:string) {
