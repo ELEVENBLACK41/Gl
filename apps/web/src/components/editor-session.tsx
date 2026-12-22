@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、历史命令、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -48,6 +48,7 @@ import {
   getFloorMoveTarget,
   NodeInspector,
   PlanNodePlacementPreview,
+  useFaceResize,
   useToolSession,
 } from '@gl/editor-web'
 import { migrateBoxNodes, SiteNodeSchema } from '@gl/nodes'
@@ -231,6 +232,11 @@ function EditableSite({
     [selectionEnabled, selectedNode, levels],
   )
   const {
+    resizing,
+    invalid: resizeInvalid,
+    conflictId,
+  } = useFaceResize(inspection?.resize, layoutRevision)
+  const {
     menu,
     handles,
     topology,
@@ -386,16 +392,21 @@ function EditableSite({
   }
 
   const meshPreview = createMeshPreview()
+  const selectedPreview = meshPreview ?? inspection?.resize
   const meshMenu = meshPreview && menu ? { ...menu, feedbackSource: meshPreview } : undefined
   const levelSelection = {
     mesh: meshPreview?.getSnapshot().mesh,
-    meshPreview,
-    hoveredNodeId,
+    meshPreview: selectedPreview,
+    hoveredNodeId: resizing ? (conflictId ?? null) : hoveredNodeId,
     selectedNodeId: selectionEnabled ? selectedNodeId : null,
-    hoverColor: palette?.nodeHoverColor,
+    hoverColor: resizing ? palette?.invalidColor : palette?.nodeHoverColor,
     hiddenHoverColor: palette?.hiddenHoverColor,
     hiddenSelectionColor: palette?.hiddenSelectionColor,
-    selectionColor: mesh ? undefined : palette?.nodeSelectionColor,
+    selectionColor: mesh
+      ? undefined
+      : resizeInvalid
+        ? palette?.invalidColor
+        : palette && (inspection?.outline?.(palette) ?? palette.nodeSelectionColor),
     onHover: selectionEnabled && !meshMode ? hoverFromScene : undefined,
     onSelect: selectionEnabled ? selectLevelNode : undefined,
   }
@@ -415,7 +426,7 @@ function EditableSite({
       <EditorViewports
         history={toolSession.history}
         isEditing={dragging}
-        feedback={meshMenu ? null : toolSession.feedback}
+        feedback={resizing ? inspection?.feedback : meshMenu ? null : toolSession.feedback}
         snapping={mesh ? toolSession.meshSnapping : placement.snapping}
         selectionActions={meshMenu ?? menu}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
@@ -425,6 +436,7 @@ function EditableSite({
             <>
               {/* 场地平面图 二维画布 ，共享选边和角点草稿 */}
               <Editor2D
+                resizing={resizing}
                 handles={handles}
                 scopeId={activeLevelId}
                 layoutRevision={layoutRevision}
@@ -450,10 +462,10 @@ function EditableSite({
                       {/* 根据宿主注册绘制平面构件，沿用共享选择状态 */}
                       <PlanSceneRenderer
                         nodes={levelNodes}
-                        meshPreview={meshPreview}
+                        meshPreview={selectedPreview}
                         footprints={footprints}
                         renderers={planRenderers}
-                        hoveredNodeId={hoveredNodeId}
+                        hoveredNodeId={levelSelection.hoveredNodeId}
                         selectedNodeId={levelSelection.selectedNodeId}
                         hiddenNodeId={placement.replacedNodeId}
                       />
@@ -493,6 +505,7 @@ function EditableSite({
             <WallMaterialProvider palette={palette}>
               {/* 3D 编辑层，组装楼层构件、场地手柄和工具预览 */}
               <Editor3D
+                resizing={resizing}
                 handles={handles}
                 referenceOrigin={referenceOrigin}
                 referenceRotation={referenceRotation}
@@ -517,7 +530,7 @@ function EditableSite({
                   ...levelSelection,
                   overlay: actions,
                 }}
-                selectionDecoration={palette && inspection?.scene?.(palette.nodeSelectionColor)}
+                selectionDecoration={palette && inspection?.scene?.(palette)}
                 placement={placement}
                 cursor={drawingCursor}
                 drag={drag}

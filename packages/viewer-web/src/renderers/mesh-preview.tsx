@@ -1,5 +1,5 @@
-/** 在当前构件的渲染边界订阅网格预览，保持楼层和其他构件的正式输入稳定 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/** 在当前构件的渲染边界订阅本体或网格预览，保持其他构件的正式输入稳定 */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import type { SceneSnapshot } from '@gl/core'
 import { type ReactNode, useSyncExternalStore } from 'react'
@@ -7,7 +7,7 @@ import type { MeshSelection } from './mesh-picking'
 
 interface MeshDisplay {
   node: SceneSnapshot['nodes'][string]
-  mesh: MeshSelection
+  mesh?: MeshSelection
   stroke?: string
 }
 

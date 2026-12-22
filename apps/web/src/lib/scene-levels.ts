@@ -1,5 +1,5 @@
 /** 从正式场景推导工作层、楼栋坐标和可见楼层 */
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import { getFloorContext, type NodeRegistry, type SceneSnapshot } from '@gl/core'
 import type { LevelLayer } from '@gl/editor-web'
@@ -102,6 +102,8 @@ export function getSceneLevels(
     activeLevel && visibleBuilding ? getLevelHeight(activeLevel, visibleBuilding.levels) : undefined
 
   return {
+    snapshot,
+    registry,
     activeLevelId,
     activeLevel,
     levelHeight,

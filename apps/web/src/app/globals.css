@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 /** 定义编辑器主题与面板样式变量 */
 
 @import "@gl/ui-web/styles.css";
@@ -69,9 +69,12 @@
   /* 构建的点击颜色 */
   --editor-node-selection: #ffb937;
   --editor-wall-plan-selection: #397eff;
+  --editor-wall-outline: #a9d7ff;
   --editor-inspector-accent: #397eff;
   --editor-wall-dimension: #255fda;
   --editor-wall-endpoint: #ff882e;
+  --editor-resize-dot: #6864d6;
+  --editor-resize-ring: #a5b4fc;
   /* 三维对齐辅助线与距离标签 */
   --editor-alignment-line: #727bf0;
   --editor-snap-endpoint: #078c43;
@@ -92,9 +95,12 @@
   --editor-node-hover: #7bb8fa;
   --editor-node-selection: #bcdcff;
   --editor-wall-plan-selection: #80b5ff;
+  --editor-wall-outline: #c3e3ff;
   --editor-inspector-accent: #80b5ff;
   --editor-wall-dimension: #a8ceff;
   --editor-wall-endpoint: #ffad69;
+  --editor-resize-dot: #938cf5;
+  --editor-resize-ring: #c6d1ff;
   --editor-alignment-line: #a2aaff;
   --editor-snap-endpoint: #4ee58c;
 }

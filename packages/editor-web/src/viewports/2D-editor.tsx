@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 /** 组装场地和楼层图层，分发绘制、选中与场地拖动手势 */
 
 'use client'
@@ -56,6 +56,7 @@ function getPlanActionPosition(node: DOMRect, menu: DOMRect, viewport: DOMRect) 
  * scopeId 标识工作范围，reference 将 navigation 的局部取景转换到场地坐标
  * layoutRevision、planPointer 的变化会取消旧短按，renderFloor 和 nodeSelection 提供构件显示及命中
  * selectionActions 让操作内容跟踪对应构件的平面轮廓
+ * resizing 在任一视口拖动侧面时冻结平面取景
  */
 export function Editor2D({
   scopeId,
@@ -66,6 +67,7 @@ export function Editor2D({
   renderFloor,
   nodeSelection,
   selectionActions,
+  resizing,
   planPointer,
   handles,
   drag,
@@ -87,6 +89,7 @@ export function Editor2D({
     onSelect: (nodeId: string | null) => void
   }
   selectionActions?: { nodeId: string; content: ReactNode }
+  resizing?: boolean
   planPointer?: PlanPointer
   handles?: FloorHandles
   drag: SiteBoundaryDrag
@@ -95,7 +98,7 @@ export function Editor2D({
   const viewState = drag.getViewState('2d')
   const actionsRef = useRef<HTMLDivElement>(null)
   const hoverPosition = useRef<PointerPosition | null>(null)
-  const isEditing = draft !== null || !!handles?.captured
+  const isEditing = draft !== null || !!handles?.captured || !!resizing
   const canvas = useViewer2D({
     reference,
     navigation,

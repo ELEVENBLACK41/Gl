@@ -1,5 +1,5 @@
 /** 从正式墙带派生选中斜线、端点和三维竖向虚线，所有标记均不参与拾取 */
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon } from '@gl/core'
 import type {} from '@react-three/fiber'
@@ -75,6 +75,7 @@ export function getWallSelection(
   }
   return {
     wall,
+    normal: geometry.normal,
     length: geometry.length,
     sideA,
     sideB,
@@ -141,19 +142,21 @@ function dimension(
   )
 }
 
-/** selection 提供选中轮廓，relation 标记连接端，pixelsPerMeter 固定标注比例，heading 和 viewport 用于正向排字与边缘避让 */
+/** selection 提供选中轮廓，relation 标记连接端，pixelsPerMeter 固定标注比例，heading 和 viewport 用于正向排字与边缘避让，invalid 提示非法候选 */
 export function WallPlanSelection({
   selection,
   relation,
   pixelsPerMeter,
   heading,
   viewport,
+  invalid,
 }: {
   selection: Selection
   relation: ReturnType<typeof getWallIndependence>
   pixelsPerMeter: number
   heading: number
   viewport: { center: readonly [number, number]; width: number; height: number }
+  invalid?: boolean
 }) {
   const id = useId()
   const spacing = 10 / pixelsPerMeter
@@ -218,7 +221,7 @@ export function WallPlanSelection({
     <g
       pointerEvents="none"
       data-wall-selection={wall.id}
-      stroke="var(--editor-wall-plan-selection)"
+      stroke={invalid ? 'var(--editor-site-invalid)' : 'var(--editor-wall-plan-selection)'}
     >
       <defs>
         <pattern

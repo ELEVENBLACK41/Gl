@@ -1,5 +1,5 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import { createWallNode, wallDefinition } from '@gl/architecture'
 import {
@@ -34,7 +34,7 @@ import { createMeshPreviewSource, type MeshState } from '../src/lib/mesh-preview
 import { openSceneFile, serializeSceneFile } from '../src/lib/scene-file'
 import { getSceneLevels } from '../src/lib/scene-levels'
 import { createEditorSceneRegistry, sceneDefinitions } from '../src/lib/scene-registry'
-import { planRenderers, sceneRenderers } from '../src/lib/scene-renderers'
+import { inspectNode, planRenderers, sceneRenderers } from '../src/lib/scene-renderers'
 
 /* 创建与实际编辑器相同的独立文档和活动楼层 */
 function session() {
@@ -405,6 +405,75 @@ test('组件改宽时双视口共用一份拓扑，锚点同步且正式文档�
   expect(preview.getSnapshot()).toBe(bad)
   expect(createMeshPreviewSource(input, display)?.getSnapshot().candidate).toBeDefined()
   expect(publish).not.toHaveBeenCalled()
+})
+
+test('墙厚两侧共用同帧最终候选，冲突可回拖，退出后零发布', /** 使用正式快照和宿主显示注册 */ () => {
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'requestAnimationFrame',
+    /** callback 由测试时钟驱动 */ (callback: () => void) => setTimeout(callback, 16),
+  )
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  try {
+    const { level, store, registry } = session()
+    const wall = createWallNode({ parentId: level, start: [0, 0], end: [3, 4], height: 2.7 })
+    const neighbor = createWallNode({
+      parentId: level,
+      start: [0.2, -0.15],
+      end: [3.2, 3.85],
+      height: 3,
+    })
+    expect(store.addNodes([wall, neighbor]).success).toBe(true)
+    const snapshot = store.getState()
+    const source = snapshot.nodes[wall.id]!
+    const resize = inspectNode(source, getSceneLevels(snapshot, registry, level))!.resize!
+    const history = store.getHistoryState()
+    const published = vi.fn()
+    const stop = store.subscribe(published)
+    expect(resize.start('B', resize.end)).toBe(true)
+    expect(resize.start('A', vi.fn())).toBe(false)
+    const plan = vi.fn(resize.getSnapshot)
+    const scene = vi.fn(resize.getSnapshot)
+    const offPlan = resize.subscribe(plan)
+    const offScene = resize.subscribe(scene)
+    const measure = vi.fn(/** i 为本帧输入序号 */ (i: number) => -i / 100)
+    for (let i = 1; i <= 6; i++) resize.move(/** 延迟投影 */ () => measure(i))
+    expect(resize.getSnapshot().node).toBe(source)
+    vi.advanceTimersByTime(16)
+    expect(measure).toHaveBeenCalledExactlyOnceWith(6)
+    expect(plan).toHaveBeenCalledTimes(1)
+    expect(scene).toHaveBeenCalledTimes(1)
+    expect(plan.mock.results[0]!.value).toBe(scene.mock.results[0]!.value)
+    expect(resize.getSnapshot()).toMatchObject({
+      face: 'B',
+      reason: expect.stringContaining('与同层构件重叠'),
+      conflictId: neighbor.id,
+      node: { id: wall.id, thickness: expect.closeTo(0.32, 10) },
+    })
+    resize.move(/** 回到贴面位置 */ () => -0.05)
+    vi.advanceTimersByTime(16)
+    expect(resize.phase()).toBe('dragging')
+    expect(resize.blocker()).toBeUndefined()
+    expect(resize.getSnapshot().node.thickness).toBeCloseTo(0.3)
+    resize.move(/** 视角不可解 */ () => null)
+    vi.advanceTimersByTime(16)
+    expect(resize.phase()).toBe('invalid')
+    expect(resize.getSnapshot().node).toBe(source)
+    resize.move(/** 取消时尚未消费的测量 */ () => -0.4)
+    resize.cancel()
+    vi.advanceTimersByTime(16)
+    expect(resize.getSnapshot().node).toBe(source)
+    expect(resize.phase()).toBe('idle')
+    expect(store.getState()).toBe(snapshot)
+    expect(store.getHistoryState()).toBe(history)
+    expect(published).not.toHaveBeenCalled()
+    offScene()
+    offPlan()
+    stop()
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
 })
 
 /** 模拟同一帧的连续测量。两个视口和提示都只读取最后一次测量，取消和卸载不会刷新旧手势 */

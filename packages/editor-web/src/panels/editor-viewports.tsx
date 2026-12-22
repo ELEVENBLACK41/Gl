@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 /** 双视口编辑器，支持 2D 平面和 3D 场景的组合布局 */
 
 'use client'
@@ -145,7 +145,7 @@ export function EditorViewports({
   plan: (menu: ReactNode) => ReactNode
   scene: (menu: ReactNode) => ReactNode
   isEditing: boolean
-  feedback?: string | null
+  feedback?: ReactNode
   selectionActions?: NodeMenu & {
     splitView: NodeActionPolicy['splitView']
     views: readonly ViewMode[]
@@ -276,6 +276,7 @@ export function EditorViewports({
         (mode) => (
           <section
             key={mode}
+            data-editor-viewport={mode}
             onPointerEnter={/* 鼠标进入时，通用菜单跟随当前视口 */ () => setActive(mode)}
             onPointerDownCapture={/* 触控也更新操作归属 */ () => setActive(mode)}
             onFocusCapture={/* 键盘进入视口时同步菜单归属 */ () => setActive(mode)}

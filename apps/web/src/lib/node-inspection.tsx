@@ -1,19 +1,31 @@
 /** 为宿主注册的构件派生只读属性和可选的双视口标记，共用同一份正式数据 */
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
-import { getWallIndependence, WallNodeSchema } from '@gl/architecture'
+import { createWallThicknessValidator, getWallIndependence, WallNodeSchema } from '@gl/architecture'
 import { getWallSelection, WallPlanSelection, WallSceneSelection } from '@gl/architecture/render'
 import type { SceneSnapshot } from '@gl/core'
-import { NodePropertyGroup, projectDrawingPoint } from '@gl/editor-web'
+import {
+  createFaceResize,
+  type FaceResize,
+  FaceResizeHandles,
+  NodePropertyGroup,
+  projectDrawingPoint,
+} from '@gl/editor-web'
 import { type BlockNode, getBlockDisplayBounds } from '@gl/nodes'
-import type { ReactNode } from 'react'
+import { type ReactNode, useSyncExternalStore } from 'react'
+import type { useSitePalette } from '../hooks/use-site-palette'
 import type { getSceneLevels } from './scene-levels'
+
+type Palette = NonNullable<ReturnType<typeof useSitePalette>>
 
 interface NodeInspection {
   title: string
   content: ReactNode
   plan?: (view: Parameters<typeof projectDrawingPoint>[1]) => ReactNode
-  scene?: (color: string) => ReactNode
+  scene?: (palette: Palette) => ReactNode
+  outline?: (palette: Palette) => string
+  resize?: FaceResize
+  feedback?: ReactNode
 }
 
 export type InspectNode = (
@@ -21,13 +33,15 @@ export type InspectNode = (
   levels: ReturnType<typeof getSceneLevels>,
 ) => NodeInspection | undefined
 
-/** selection 来自正式墙轴，relation 给出连接和挂载限制 */
+/** selection 来自正式墙或当前候选，relation 给出连接和挂载限制，preview 时与拖动提示共用毫米精度 */
 function WallSelectionInfo({
   selection,
   relation,
+  preview,
 }: {
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   relation: ReturnType<typeof getWallIndependence>
+  preview: boolean
 }) {
   const { wall, length } = selection
   return (
@@ -38,7 +52,7 @@ function WallSelectionInfo({
         fields={{
           高度: `${wall.height.toFixed(2)} m`,
           中心线长度: `${length.toFixed(2)} m`,
-          厚度: `${wall.thickness.toFixed(2)} m`,
+          厚度: `${wall.thickness.toFixed(preview ? 3 : 2)} m`,
         }}
       />
       {selection.faces.length ? (
@@ -68,7 +82,26 @@ function WallSelectionInfo({
   )
 }
 
-/** 从 node 和同一快照的 levels 计算一次墙带与连接关系，视口变化只更新投影 */
+type WallDisplay = {
+  node: SceneSnapshot['nodes'][string]
+  selection: NonNullable<ReturnType<typeof getWallSelection>>
+  reason?: string
+  conflictId?: string
+  stroke?: string
+}
+
+/** source 提供本次调厚的唯一显示结果，render 只刷新当前视口的墙或读数 */
+function WallPreview({
+  source,
+  render,
+}: {
+  source: ReturnType<typeof createFaceResize<WallDisplay>>
+  render: (display: WallDisplay) => ReactNode
+}) {
+  return render(useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot))
+}
+
+/** 从 node 和同一快照的 levels 计算正式轮廓，拖动期间不重新扫描整层接点 */
 export const inspectWall: InspectNode = (node, levels) => {
   const wall = WallNodeSchema.parse(node)
   const relation = getWallIndependence(wall, levels.nodesByLevel)
@@ -78,32 +111,131 @@ export const inspectWall: InspectNode = (node, levels) => {
     relation.connectedWallIds,
   )
   if (!selection) return
+  const initial: WallDisplay = { node, selection }
+  const { normal } = selection
+  const resize = relation.independent
+    ? createFaceResize(
+        initial,
+        /** face 按下时固定，整次手势共用快照、起点与独立墙校验器 */
+        (face) => {
+          const validator = createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
+          /** distance 为沿墙体 A 面法向的总位移，不叠加上一帧厚度 */
+          return (distance) => {
+            if (validator.status !== 'ready') return { ...initial, reason: validator.reason }
+            const result = validator.validate(face, [normal[0] * distance, normal[1] * distance])
+            if (result.status === 'unchanged') return initial
+            if (result.status === 'invalid') return { ...initial, reason: result.reason }
+            const candidate = { ...wall, thickness: result.candidate.thickness }
+            const conflictId = result.status === 'conflict' ? result.nodeId : undefined
+            return {
+              node: result.candidate,
+              selection: getWallSelection(candidate)!,
+              conflictId,
+              reason: conflictId
+                ? `与同层构件重叠（ID 尾号 ${conflictId.slice(-8)}），请向内回拖`
+                : undefined,
+              stroke: conflictId ? 'var(--editor-site-invalid)' : undefined,
+            }
+          }
+        },
+      )
+    : undefined
+
+  /** render 从同一份候选读取墙体、尺寸及限制，连接墙只显示正式状态 */
+  function display(render: (current: WallDisplay) => ReactNode) {
+    return resize ? (
+      /** 局部订阅调厚预览 */
+      <WallPreview source={resize} render={render} />
+    ) : (
+      render(initial)
+    )
+  }
+
   return {
+    resize,
+    /** palette 区分墙的冷色轮廓和其他构件的选中色 */
+    outline: (palette) => palette.wallOutlineColor,
     title: relation.independent ? '独立墙' : relation.connected ? '连接墙' : '挂载墙',
-    content: (
-      /** 墙体专属尺寸和限制 */
-      <WallSelectionInfo selection={selection} relation={relation} />
+    content: display(
+      /** selection 与画布同帧更新 */ ({ selection }) => (
+        /** 墙体专属尺寸和限制 */
+        <WallSelectionInfo
+          selection={selection}
+          relation={relation}
+          preview={selection !== initial.selection}
+        />
+      ),
+    ),
+    feedback: display(
+      /** reason 和 conflictId 来自本次占用和几何检查 */ ({ selection, reason, conflictId }) => (
+        <span
+          data-conflict-node-id={conflictId}
+          className={reason ? 'text-destructive' : undefined}
+        >
+          {reason && selection === initial.selection
+            ? reason
+            : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手恢复'}`}
+        </span>
+      ),
     ),
     /** view 提供本帧平面比例、朝向和可见区域 */
-    plan: (view) => (
-      /** 墙带斜线、端点和长度标注 */
-      <WallPlanSelection
-        selection={selection}
-        relation={relation}
-        heading={view.heading}
-        viewport={{
-          center: projectDrawingPoint(selection.center, view),
-          width: view.width,
-          height: view.height,
-        }}
-        pixelsPerMeter={view.pixelsPerMeter}
-      />
-    ),
-    /** color 为根主题提供的三维选中色 */
-    scene: (color) => (
-      /** 墙端竖向虚线 */
-      <WallSceneSelection selection={selection} color={color} />
-    ),
+    plan: (view) =>
+      display(
+        /** selection 提供同一墙带与手柄位置 */ ({ selection, reason }) => (
+          <>
+            {/* 墙带斜线、端点和长度标注 */}
+            <WallPlanSelection
+              selection={selection}
+              relation={relation}
+              invalid={!!reason}
+              heading={view.heading}
+              viewport={{
+                center: projectDrawingPoint(selection.center, view),
+                width: view.width,
+                height: view.height,
+              }}
+              pixelsPerMeter={view.pixelsPerMeter}
+            />
+            {/* 平面两侧调厚圆点 */}
+            {resize && (
+              <FaceResizeHandles
+                source={resize}
+                center={selection.center}
+                angle={selection.angle}
+                size={selection.wall.thickness}
+                height={wall.height / 2}
+                plan={view}
+              />
+            )}
+          </>
+        ),
+      ),
+    /** palette 提供当前主题的端棱和贴面手柄颜色 */
+    scene: (palette) =>
+      display(
+        /** selection 同时控制端棱和侧面圆点 */ ({ selection, reason }) => (
+          <>
+            {/* 墙端竖向虚线 */}
+            <WallSceneSelection
+              selection={selection}
+              color={reason ? palette.invalidColor : palette.resize.ring}
+            />
+            {/* 三维两侧调厚圆点 */}
+            {resize && (
+              <FaceResizeHandles
+                source={resize}
+                center={selection.center}
+                angle={selection.angle}
+                size={selection.wall.thickness}
+                height={wall.height / 2}
+                colors={
+                  reason ? { dot: palette.invalidColor, ring: palette.resize.ring } : palette.resize
+                }
+              />
+            )}
+          </>
+        ),
+      ),
   }
 }
 
