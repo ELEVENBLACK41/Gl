@@ -360,7 +360,7 @@ test('S3-1a 平面长度标注与三维属性面板同步选墙', async ({ page 
 })
 
 /** page 用两个真实视口交替拖动，核对原墙、跨侧候选和结束时的历史 */
-test('S3-2b 两侧圆点共用墙厚预览，松手、Esc 和失焦都恢复原墙', async ({ page }) => {
+test('S3-2c 两侧圆点松手确认墙厚，撤销、Esc 和失焦恢复原墙', async ({ page }) => {
   await page.goto('/editor')
   const split = page.getByRole('button', { name: 'Split' })
   await split.click()
@@ -397,6 +397,11 @@ test('S3-2b 两侧圆点共用墙厚预览，松手、Esc 和失焦都恢复原�
     await page.mouse.move(x, y + dy, { steps: 3 })
     return { x, y }
   }
+  /** 撤销会清空选中，按当前视口中的墙轴重新拾取，避开中点手柄 */
+  async function reselectWall() {
+    const bounds = (await path.boundingBox())!
+    await page.mouse.click(bounds.x + bounds.width / 3, bounds.y + bounds.height / 2)
+  }
   const start = await pull(a, 18)
   await expect(b).toHaveCount(0)
   await expect(tool).toBeEnabled()
@@ -406,7 +411,7 @@ test('S3-2b 两侧圆点共用墙厚预览，松手、Esc 和失焦都恢复原�
   await expect(scene.getByRole('button', { name: '2D' })).toBeEnabled()
   await expect(thickness).not.toHaveText('0.20 m')
   await expect(path).not.toHaveAttribute('d', original)
-  await expect(status).toContainText('松手恢复')
+  await expect(status).toContainText('松手确认')
   await page.mouse.move(start.x, start.y + 78)
   await expect(status).toContainText('与同层构件重叠')
   await expect(status.locator('[data-conflict-node-id]')).toHaveAttribute(
@@ -418,7 +423,7 @@ test('S3-2b 两侧圆点共用墙厚预览，松手、Esc 和失焦都恢复原�
     'var(--editor-node-hover)',
   )
   await page.mouse.move(start.x, start.y + 10)
-  await expect(status).toContainText('松手恢复')
+  await expect(status).toContainText('松手确认')
   await page.mouse.move(start.x, start.y - 12)
   await expect(status).toContainText('大于零')
   await page.keyboard.press('Escape')
@@ -427,9 +432,13 @@ test('S3-2b 两侧圆点共用墙厚预览，松手、Esc 和失焦都恢复原�
   await expect(path).toHaveAttribute('d', original)
   await pull(b, -18)
   await expect(path).not.toHaveAttribute('d', original)
-  await expect(status).toContainText('松手恢复')
+  await expect(status).toContainText('松手确认')
   await page.mouse.up()
+  await expect(status).toHaveCount(0)
+  await expect(path).not.toHaveAttribute('d', original)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
   await expect(path).toHaveAttribute('d', original)
+  await reselectWall()
   await expect(thickness).toHaveText('0.20 m')
   await pull(a, 14)
   await expect(path).not.toHaveAttribute('d', original)
@@ -451,7 +460,11 @@ test('S3-2b 两侧圆点共用墙厚预览，松手、Esc 和失焦都恢复原�
   await pull(a, 12)
   await expect(path).not.toHaveAttribute('d', original)
   await page.mouse.up()
+  await expect(status).toHaveCount(0)
+  await expect(path).not.toHaveAttribute('d', original)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
   await expect(path).toHaveAttribute('d', original)
+  await reselectWall()
   await pull(a, 12)
   await expect(path).not.toHaveAttribute('d', original)
   /* 保持鼠标捕获并用键盘切层，迟到的释放不应恢复旧预览 */

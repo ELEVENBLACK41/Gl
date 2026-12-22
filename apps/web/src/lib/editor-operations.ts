@@ -1,7 +1,7 @@
 /** 从最新正式快照复核编辑意图，确认后只发布一次 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
-import { createWallPolygonValidator } from '@gl/architecture'
+import { createWallPolygonValidator, createWallThicknessValidator } from '@gl/architecture'
 import {
   checkFloorPlacement,
   type createSceneStore,
@@ -282,7 +282,26 @@ export function createEditorOperations(
     return sceneStore.updateNode(node.id, { rotation }) ? null : '未能完成旋转'
   }
 
+  /** snapshot 锁定拖动起点，wallId 指定原墙，face 和 delta 表示抓取面与楼层内最终位移 */
+  function commitWallThickness(
+    snapshot: SceneSnapshot,
+    wallId: string,
+    face: 'A' | 'B',
+    delta: PlanPoint,
+  ) {
+    const current = sceneStore.getState()
+    if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
+    const validator = createWallThicknessValidator(wallId, current, registry)
+    if (validator.status !== 'ready') return false
+    const result = validator.validate(face, delta)
+    return (
+      result.status === 'clear' &&
+      sceneStore.updateNode(wallId, { thickness: result.candidate.thickness })
+    )
+  }
+
   return {
+    commitWallThickness,
     commitBlockRotation,
     commitBlockTranslation,
     commitBlockExtrusion,

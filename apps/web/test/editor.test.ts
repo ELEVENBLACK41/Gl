@@ -407,7 +407,7 @@ test('组件改宽时双视口共用一份拓扑，锚点同步且正式文档�
   expect(publish).not.toHaveBeenCalled()
 })
 
-test('墙厚两侧共用同帧最终候选，冲突可回拖，退出后零发布', /** 使用正式快照和宿主显示注册 */ () => {
+test('墙厚两侧共用同帧最终候选，取消无写入，松手只提交一次并支持历史和文件往返', /** 使用正式快照和宿主显示注册 */ () => {
   vi.useFakeTimers()
   vi.stubGlobal(
     'requestAnimationFrame',
@@ -415,7 +415,7 @@ test('墙厚两侧共用同帧最终候选，冲突可回拖，退出后零发�
   )
   vi.stubGlobal('cancelAnimationFrame', clearTimeout)
   try {
-    const { level, store, registry } = session()
+    const { level, store, registry, operations } = session()
     const wall = createWallNode({ parentId: level, start: [0, 0], end: [3, 4], height: 2.7 })
     const neighbor = createWallNode({
       parentId: level,
@@ -426,7 +426,8 @@ test('墙厚两侧共用同帧最终候选，冲突可回拖，退出后零发�
     expect(store.addNodes([wall, neighbor]).success).toBe(true)
     const snapshot = store.getState()
     const source = snapshot.nodes[wall.id]!
-    const resize = inspectNode(source, getSceneLevels(snapshot, registry, level))!.resize!
+    const resize = inspectNode(source, getSceneLevels(snapshot, registry, level), operations)!
+      .resize!
     const history = store.getHistoryState()
     const published = vi.fn()
     const stop = store.subscribe(published)
@@ -469,6 +470,29 @@ test('墙厚两侧共用同帧最终候选，冲突可回拖，退出后零发�
     expect(published).not.toHaveBeenCalled()
     offScene()
     offPlan()
+    resize.end(-0.05)
+    for (const distance of [0, -0.06, 0.2, null]) {
+      resize.start('B', resize.end)
+      resize.end(distance)
+    }
+    expect(published).not.toHaveBeenCalled()
+    expect(store.getHistoryState()).toBe(history)
+    resize.start('B', resize.end)
+    resize.move(/** 待绘制帧与最终释放点不同 */ () => -0.06)
+    resize.end(-0.05)
+    vi.advanceTimersByTime(16)
+    expect(published).toHaveBeenCalledTimes(1)
+    const saved = store.getState()
+    expect(saved.nodes[wall.id]).toEqual({ ...source, thickness: expect.closeTo(0.3, 10) })
+    resize.start('A', resize.end)
+    resize.end(0.01)
+    expect(published).toHaveBeenCalledTimes(1)
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(snapshot)
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(saved)
+    const reopened = openSceneFile(serializeSceneFile(saved), registry)
+    expect(reopened.getState().nodes[wall.id]).toEqual(saved.nodes[wall.id])
     stop()
   } finally {
     vi.unstubAllGlobals()

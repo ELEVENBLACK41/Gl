@@ -40,20 +40,25 @@ export function FaceResizeHandles({
     event.preventDefault()
     event.stopPropagation()
     const viewport = event.currentTarget.closest('[data-editor-viewport]')
+    if (!viewport) return
+    const { width, height } = viewport.getBoundingClientRect()
     let observer: ResizeObserver | undefined
     const accepted = capture(event.nativeEvent, event.currentTarget, {
       /** release 交给当前控制器，外部取消时释放原生捕获 */
       onStart: (release) => source.start(face, release),
       /** pointer 始终相对于手势起点求位移 */
       onMove: (pointer) => source.move(/** 仅测量被本帧采用的指针 */ () => measure(pointer)),
-      /** 释放或取消时恢复原墙，停止监测本次投影范围 */
-      onEnd() {
+      /** pointer 为空表示取消，松手时使用冻结的投影重新测量 */
+      onEnd(pointer) {
         observer?.disconnect()
-        source.end()
+        /* 松手可能早于尺寸变化通知，旧投影不能用于提交 */
+        const rect = pointer && viewport.getBoundingClientRect()
+        source.end(
+          pointer && rect?.width === width && rect.height === height ? measure(pointer) : null,
+        )
       },
     })
-    if (!accepted || !viewport) return
-    const { width, height } = viewport.getBoundingClientRect()
+    if (!accepted) return
     observer = new ResizeObserver(
       /** entry 覆盖窗口和侧栏引起的视口尺寸变化，原始投影失效后不再测量 */
       ([entry]) => {

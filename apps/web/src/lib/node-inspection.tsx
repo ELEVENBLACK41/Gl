@@ -14,6 +14,7 @@ import {
 import { type BlockNode, getBlockDisplayBounds } from '@gl/nodes'
 import { type ReactNode, useSyncExternalStore } from 'react'
 import type { useSitePalette } from '../hooks/use-site-palette'
+import type { createEditorOperations } from './editor-operations'
 import type { getSceneLevels } from './scene-levels'
 
 type Palette = NonNullable<ReturnType<typeof useSitePalette>>
@@ -31,6 +32,7 @@ interface NodeInspection {
 export type InspectNode = (
   node: SceneSnapshot['nodes'][string],
   levels: ReturnType<typeof getSceneLevels>,
+  operations: ReturnType<typeof createEditorOperations>,
 ) => NodeInspection | undefined
 
 /** selection 来自正式墙或当前候选，relation 给出连接和挂载限制，preview 时与拖动提示共用毫米精度 */
@@ -101,8 +103,8 @@ function WallPreview({
   return render(useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot))
 }
 
-/** 从 node 和同一快照的 levels 计算正式轮廓，拖动期间不重新扫描整层接点 */
-export const inspectWall: InspectNode = (node, levels) => {
+/** 从 node 和同一快照的 levels 计算正式轮廓，operations 只在松手时提交 */
+export const inspectWall: InspectNode = (node, levels, operations) => {
   const wall = WallNodeSchema.parse(node)
   const relation = getWallIndependence(wall, levels.nodesByLevel)
   const selection = getWallSelection(
@@ -138,6 +140,12 @@ export const inspectWall: InspectNode = (node, levels) => {
             }
           }
         },
+        /** face 和 distance 沿用预览的法向约定，确认时重新检查正式墙 */
+        (face, distance) =>
+          operations.commitWallThickness(levels.snapshot, node.id, face, [
+            normal[0] * distance,
+            normal[1] * distance,
+          ]),
       )
     : undefined
 
@@ -174,7 +182,7 @@ export const inspectWall: InspectNode = (node, levels) => {
         >
           {reason && selection === initial.selection
             ? reason
-            : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手恢复'}`}
+            : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
         </span>
       ),
     ),

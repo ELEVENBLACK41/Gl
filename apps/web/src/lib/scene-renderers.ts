@@ -1,5 +1,5 @@
 /** 按构件显示贡献组装双视口，数据注册表始终独立于 React */
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import { wallDisplay } from '@gl/architecture/render'
 import { blockDisplay } from '@gl/nodes/render'
@@ -20,10 +20,10 @@ const displays: NodeDisplay[] = [
   { ...blockDisplay, inspect: inspectBlock },
 ]
 
-/** 根据正式 node 查找可选的属性贡献，levels 与该节点来自同一快照 */
-export const inspectNode: InspectNode = (node, levels) => {
+/** 根据正式 node 查找可选的属性贡献，levels 与该节点来自同一快照，operations 负责确认编辑 */
+export const inspectNode: InspectNode = (node, levels, operations) => {
   const display = displays.find(/** type 对应构件定义 */ ({ type }) => type === node.type)
-  return display?.inspect?.(node, levels)
+  return display?.inspect?.(node, levels, operations)
 }
 
 export const sceneRenderers: ReadonlyMap<string, SceneNodeRenderer> = new Map(

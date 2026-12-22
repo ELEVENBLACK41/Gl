@@ -228,8 +228,9 @@ function EditableSite({
   const moveTarget = getFloorMoveTarget(selectedNode, registry)
   const inspection = useMemo(
     /** 按正式节点和楼层快照复用属性与选中标记，悬停与相机变化只更新投影 */
-    () => (selectionEnabled && selectedNode ? inspectNode(selectedNode, levels) : undefined),
-    [selectionEnabled, selectedNode, levels],
+    () =>
+      selectionEnabled && selectedNode ? inspectNode(selectedNode, levels, operations) : undefined,
+    [selectionEnabled, selectedNode, levels, operations],
   )
   const {
     resizing,

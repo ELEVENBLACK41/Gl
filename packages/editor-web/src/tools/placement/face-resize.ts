@@ -8,10 +8,11 @@ import { createStore } from 'zustand/vanilla'
 export type ResizeFace = 'A' | 'B'
 type Display = { node: SceneSnapshot['nodes'][string]; reason?: string; conflictId?: string }
 
-/** initial 为正式显示，prepare 在按下时锁定面并准备本次测量，参数为沿局部正法向的总位移 */
+/** initial 为正式显示，prepare 在按下时锁定面并准备本次测量，confirm 用抓取面和松手总位移复核提交 */
 export function createFaceResize<T extends Display>(
   initial: T,
   prepare: (face: ResizeFace) => (distance: number) => T,
+  confirm: (face: ResizeFace, distance: number) => void,
 ) {
   const store = createStore<T & { face?: ResizeFace }>(/** 初始不占用手势 */ () => initial)
   let active:
@@ -49,14 +50,16 @@ export function createFaceResize<T extends Display>(
     )
   }
 
-  /** S3-2b 只预览，释放或取消均恢复原件，不能让排队的帧重新覆盖正式显示 */
-  function end() {
+  /** distance 取松手时的最终测量，取消或无法投影时只清理预览和待执行帧 */
+  function end(distance: number | null = null) {
     if (!active) return
+    const { face } = active
     active = undefined
     if (frame !== undefined) cancelAnimationFrame(frame)
     frame = undefined
     latest = undefined
     store.setState(initial, true)
+    if (distance !== null) confirm(face, distance)
   }
 
   return {
