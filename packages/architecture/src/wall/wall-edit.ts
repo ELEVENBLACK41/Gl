@@ -1,4 +1,4 @@
-/** 为独立直墙的侧面编辑复用原墙、法向和同层占用检查，平移不改变墙轴方向 */
+/** 为独立直墙的调厚、平移和端点编辑复用原墙与同层占用检查 */
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -18,7 +18,7 @@ type WallPlacement = Exclude<FloorPlacementResult, { status: 'unsupported' }> & 
   candidate: WallNode
 }
 
-/** 侧面手柄还允许无变化或生成候选前的几何错误 */
+/** 墙体编辑还允许无变化或生成候选前的几何错误 */
 export type WallEditResult =
   | WallPlacement
   | { status: 'unchanged' }
@@ -53,12 +53,23 @@ export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registr
     return { ...placement, candidate }
   }
 
+  /** result 使用最终落点，action 用于提示共线相接等没有面积重叠的新接点 */
+  function checkJunction(result: WallPlacement, action: string): WallPlacement {
+    if (
+      result.status === 'clear' &&
+      result.candidate !== wall &&
+      !getWallIndependence(result.candidate, nodesByLevel).independent
+    )
+      return { ...result, status: 'invalid', reason: `${action}暂不支持形成新接点` }
+    return result
+  }
+
   return {
     status: 'ready' as const,
     wall,
     center: geometry.center,
     normal: geometry.normal,
-    nodesByLevel,
+    checkJunction,
     check,
   }
 }
@@ -71,7 +82,7 @@ export function createWallMoveValidator(
 ) {
   const edit = prepareWallEdit(wallId, snapshot, registry)
   if (edit.status !== 'ready') return edit
-  const { wall, center, normal, nodesByLevel, check } = edit
+  const { wall, center, normal, checkJunction, check } = edit
 
   /** dx、dz 从起始墙轴量取，两端始终使用同一偏移，回原位保留正式节点身份 */
   function movedWall(dx: number, dz: number): WallNode {
@@ -90,14 +101,7 @@ export function createWallMoveValidator(
     /* core 已用吸附后的占用体校验碰撞，墙端和预览必须应用同一偏移 */
     const [x, z] = result.alignment?.offset ?? [0, 0]
     if (x || z) result.candidate = movedWall(dx + x, dz + z)
-    /* 共线端点刚好相接时墙带可无面积重叠，仍不能隐式加入墙网 */
-    if (
-      result.status === 'clear' &&
-      result.candidate !== wall &&
-      !getWallIndependence(result.candidate, nodesByLevel).independent
-    )
-      return { ...result, status: 'invalid', reason: '平移暂不支持形成新接点' }
-    return result
+    return checkJunction(result, '平移')
   }
 
   /** distance 是沿 A 面法向的有符号总位移，B 面外拉为负 */
@@ -119,4 +123,26 @@ export function createWallMoveValidator(
   }
 
   return { status: 'ready' as const, center, validate, validateAt }
+}
+
+/** wallId 和 endpoint 绑定原墙与活动端，snapshot 和 registry 提供同层校验上下文 */
+export function createWallEndpointValidator(
+  wallId: string,
+  endpoint: 'start' | 'end',
+  snapshot: SceneSnapshot,
+  registry: NodeRegistry,
+) {
+  const edit = prepareWallEdit(wallId, snapshot, registry)
+  if (edit.status !== 'ready') return edit
+  const { wall, check, checkJunction } = edit
+  const original = wall[endpoint]
+
+  /** point 是活动端的最终楼层坐标，禁用整墙对齐以保持另一端固定 */
+  function validate(point: FloorPlanPoint): WallEditResult {
+    if (point[0] === original[0] && point[1] === original[1]) return { status: 'unchanged' }
+    const candidate = { ...wall, [endpoint]: [point[0], point[1]] }
+    return checkJunction(check(candidate), '拖动端点')
+  }
+
+  return { status: 'ready' as const, validate }
 }

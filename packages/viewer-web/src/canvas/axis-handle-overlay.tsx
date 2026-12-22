@@ -1,4 +1,4 @@
-/** 在局部 Z 轴两侧绘制贴面圆盘和立体箭头，分别投影命中区并检查遮挡 */
+/** 在局部空间绘制侧面和端点手柄，分别投影命中区并检查遮挡 */
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import { useThree } from '@react-three/fiber'
@@ -16,6 +16,8 @@ import {
 } from 'three'
 import { createAxisDrag } from './axis-drag'
 import type { DragPointer } from './drag-projection'
+import type { PlanPoint } from './plan-reference'
+import { createPlaneDrag } from './plane-drag'
 import { ViewportOverlay } from './viewport-overlay'
 
 /** 可见圆盘不抢走本体射线，命中与捕获由独立的透明区域处理 */
@@ -33,38 +35,13 @@ arrowShape.lineTo(-0.052, -0.015)
 arrowShape.closePath()
 const extrusion = { depth: 0.06, bevelEnabled: false }
 
-/** source 标识选中物，offset 确定局部位置和朝向，peer 提供另一组手柄的相对高度和偏移，active 表示抓取中，colors 提供主题色，arrow 区分立体箭头和圆盘，children 接收轴向测量器 */
-export function AxisHandleOverlay({
-  source,
-  offset,
-  peer,
-  active,
-  colors,
-  arrow = false,
-  children,
-}: {
-  source: { getSnapshot: () => { node: { id: string } } }
-  offset: number
-  peer: { y: number; offset: number }
-  active: boolean
-  colors: { dot: string; ring: string }
-  arrow?: boolean
-  children: (begin: (start: DragPointer) => (pointer: DragPointer) => number | null) => ReactNode
-}) {
-  const root = useRef<Group>(null)
-  const disc = useRef<Group>(null)
-  const hit = useRef<HTMLDivElement>(null)
-  const [hovered, setHovered] = useState(false)
-  const get = useThree(/** state 只提供画布当前相机与尺寸 */ (state) => state.get)
-  const [origin] = useState(/** 复用手柄投影向量 */ () => new Vector3())
-  const neighbor = useMemo(/** 复用另一组手柄的投影坐标 */ () => new Vector3(), [])
-  const color = hovered && !active ? colors.ring : colors.dot
-  const sideColor = useMemo(
-    /** 侧面沿用当前主题色，降低明度表现挤出深度 */
-    () => new Color(color).multiplyScalar(0.68),
-    [color],
-  )
-  const blocked = useMemo(
+type HandleSource = { getSnapshot: () => { node: { id: string } } }
+
+/** source 提供需排除的宿主，侧面与端点共用遮挡判定 */
+function useHandleOcclusion(source: HandleSource) {
+  const get = useThree(/** state 提供当前场景 */ (state) => state.get)
+  const [origin] = useState(/** 复用射线起点的投影 */ () => new Vector3())
+  return useMemo(
     /** 只在空闲时按相机变化复核其他构件，拖动不扫描场景，抓取后保持命中 */
     () => {
       const owner = source.getSnapshot().node.id
@@ -97,6 +74,40 @@ export function AxisHandleOverlay({
     },
     [source, get, origin],
   )
+}
+
+/** source 标识选中物，offset 确定局部位置和朝向，peer 提供另一组手柄的相对高度和偏移，active 表示抓取中，colors 提供主题色，arrow 区分立体箭头和圆盘，children 接收轴向测量器 */
+export function AxisHandleOverlay({
+  source,
+  offset,
+  peer,
+  active,
+  colors,
+  arrow = false,
+  children,
+}: {
+  source: HandleSource
+  offset: number
+  peer: { y: number; offset: number }
+  active: boolean
+  colors: { dot: string; ring: string }
+  arrow?: boolean
+  children: (begin: (start: DragPointer) => (pointer: DragPointer) => number | null) => ReactNode
+}) {
+  const root = useRef<Group>(null)
+  const disc = useRef<Group>(null)
+  const hit = useRef<HTMLDivElement>(null)
+  const [hovered, setHovered] = useState(false)
+  const get = useThree(/** state 只提供画布当前相机与尺寸 */ (state) => state.get)
+  const [origin] = useState(/** 复用手柄投影向量 */ () => new Vector3())
+  const neighbor = useMemo(/** 复用另一组手柄的投影坐标 */ () => new Vector3(), [])
+  const color = hovered && !active ? colors.ring : colors.dot
+  const sideColor = useMemo(
+    /** 侧面沿用当前主题色，降低明度表现挤出深度 */
+    () => new Color(color).multiplyScalar(0.68),
+    [color],
+  )
+  const blocked = useHandleOcclusion(source)
 
   /** camera 投影到 target，薄墙时仅将两块透明命中区分置在中线两侧 */
   function project(camera: Camera, target: Vector3) {
@@ -220,6 +231,107 @@ export function AxisHandleOverlay({
             className="absolute left-0 top-0 flex rounded-full"
             onPointerEnter={/** 悬停放大当前侧 */ () => setHovered(true)}
             onPointerLeave={/** 离开后恢复圆盘半径 */ () => setHovered(false)}
+          >
+            {children(begin)}
+          </div>
+        </div>
+      </ViewportOverlay>
+    </group>
+  )
+}
+
+/** source 确定遮挡例外，point 和 peer 为楼层两端，color 为抓点颜色，active 保留捕获，children 使用按下时的平面测量器 */
+export function EndpointHandleOverlay({
+  source,
+  point,
+  peer,
+  color,
+  active,
+  children,
+}: {
+  source: HandleSource
+  point: PlanPoint
+  peer: PlanPoint
+  color: string
+  active: boolean
+  children: (begin: (start: DragPointer) => (pointer: DragPointer) => PlanPoint | null) => ReactNode
+}) {
+  const root = useRef<Group>(null)
+  const get = useThree(/** state 提供相机与画布 */ (state) => state.get)
+  const blocked = useHandleOcclusion(source)
+
+  const marker = useRef<Group>(null)
+  const hit = useRef<HTMLDivElement>(null)
+  const [opposite] = useState(/** 复用另一端的投影向量 */ () => new Vector3())
+  const [hovered, setHovered] = useState(false)
+  const radius = active || hovered ? 0.23 : 0.15
+
+  /** camera 将端点世界坐标投影到 target，其他构件遮挡时隐藏 */
+  function project(camera: Camera, target: Vector3) {
+    if (!root.current || !marker.current) return false
+    root.current.getWorldPosition(target)
+    marker.current.visible = active || !blocked(camera, target)
+    if (!marker.current.visible) return false
+    const { size, viewport } = get()
+    const { width, height } = size
+    const pixel = viewport.getCurrentViewport(get().camera, target, size).width / width
+    target.project(camera)
+    /* 近景覆盖整个六边形，静止时限制在两端投影的中线以内 */
+    opposite
+      .set(peer[0] - point[0], 0, peer[1] - point[1])
+      .applyMatrix4(root.current.matrixWorld)
+      .project(camera)
+    const gap = Math.hypot((opposite.x - target.x) * width, (opposite.y - target.y) * height) / 2
+    const hitRadius = Math.max(10, radius / pixel)
+    if (hit.current) {
+      const scale = (active ? hitRadius : Math.min(hitRadius, gap / 2)) / 10
+      hit.current.style.transform = `translate(-50%, -50%) scale(${scale})`
+    }
+    return true
+  }
+
+  /** start 冻结按下时的楼层方向、端点和抓取偏移 */
+  function begin(start: DragPointer) {
+    const { camera, gl } = get()
+    const drag = createPlaneDrag(
+      'xz',
+      root.current!.matrixWorld,
+      camera,
+      gl.domElement.getBoundingClientRect(),
+      start,
+    )
+    /** pointer 投影为相对原端点的楼层位移 */
+    return (pointer: DragPointer): PlanPoint | null => {
+      const delta = drag.measure(pointer)?.local
+      return delta ? [point[0] + delta[0], point[1] + delta[2]] : null
+    }
+  }
+
+  return (
+    <group ref={root} position={[point[0], 0, point[1]]}>
+      {/* 六边形平贴楼层，悬停或抓取时放大，拾取只交给投影命中区 */}
+      <group ref={marker} scale={radius}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} renderOrder={1002} raycast={skipPick}>
+          <circleGeometry args={[1, 6]} />
+          <meshBasicMaterial
+            color={color}
+            transparent
+            opacity={0.88}
+            depthTest={false}
+            depthWrite={false}
+            toneMapped={false}
+            side={DoubleSide}
+          />
+        </mesh>
+      </group>
+      {/* 端点命中区随相机和候选位置更新 */}
+      <ViewportOverlay project={project} interactive>
+        <div className="relative size-0">
+          <div
+            ref={hit}
+            className="absolute left-0 top-0 flex rounded-full"
+            onPointerEnter={/** 放大当前端点 */ () => setHovered(true)}
+            onPointerLeave={/** 恢复默认尺寸 */ () => setHovered(false)}
           >
             {children(begin)}
           </div>

@@ -565,6 +565,81 @@ test('S3-3 菜单移动按墙心自由取点，冲突可重选，取消和撤销
   await expect(path).toHaveAttribute('d', original)
 })
 
+/** page 在分屏中交替拖动两端，验证跨视口候选和预览阶段的零提交 */
+test('S3-4b 双视口端点拖动共享预览，松手和取消还原', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const x of [140, 355]) await plan.click({ position: { x, y: 380 } })
+  await page.keyboard.press('Escape')
+  const neighbor = (await plan.locator('[data-plan-node-id]').getAttribute('data-plan-node-id'))!
+  await tool.click()
+  for (const x of [140, 355]) await plan.click({ position: { x, y: 450 } })
+  await page.keyboard.press('Escape')
+  await plan.click({ position: { x: 220, y: 450 } })
+  const path = plan.locator(`[data-plan-node-id]:not([data-plan-node-id="${neighbor}"]) path`)
+  const original = (await path.getAttribute('d'))!
+  const status = page.getByRole('status').filter({ hasText: '端点预览' })
+  for (const view of [plan, scene]) {
+    const key = view === plan ? 'start' : 'end'
+    const handle = view.locator(`[data-edit-endpoint="${key}"]`)
+    await expect(handle).toBeVisible()
+    const scenePoint = scene.locator(`[data-edit-endpoint="${key}"]`)
+    await expect(scenePoint).toBeVisible()
+    const before = (await scenePoint.boundingBox())!
+    await handle.hover()
+    await page.mouse.down()
+    const box = (await handle.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2 + 34, box.y + box.height / 2 - 30)
+    if (view === plan) {
+      await expect(status).toContainText('网格 0.5 m')
+      await page.keyboard.press('Control')
+    }
+    await expect(status).toContainText('网格 0.25 m')
+    await expect.poll(/** 两侧拖动都要驱动三维抓点 */ async () => {
+      const current = (await scenePoint.boundingBox())!
+      return Math.hypot(
+        current.x - before.x + (current.width - before.width) / 2,
+        current.y - before.y + (current.height - before.height) / 2,
+      )
+    }).toBeGreaterThan(2)
+    await expect(path).not.toHaveAttribute('d', original)
+    const snapped = (await path.getAttribute('d'))!
+    await page.keyboard.down('Alt')
+    await expect(status).toContainText('· 自由 ·', { timeout: 3000 })
+    await expect(path).not.toHaveAttribute('d', snapped)
+    await page.keyboard.up('Alt')
+    await expect(path).toHaveAttribute('d', snapped)
+    await expect(page.locator('[data-edit-endpoint]')).toHaveCount(2)
+    await expect(page.locator('[data-resize-face]')).toHaveCount(0)
+    if (view === plan) {
+      await page.keyboard.press('Shift')
+      await expect(status).toContainText('对齐线')
+      await page.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2 + 24)
+      /* 竖直 SVG 线的包围盒宽度为零，直接核对两端的楼层坐标与可见标注 */
+      const guide = plan.locator('line[stroke="var(--editor-alignment-line)"]').first()
+      await expect(guide).toBeAttached()
+      await expect(guide).toHaveAttribute('x1', (await guide.getAttribute('x2'))!)
+      await expect(guide).not.toHaveAttribute('y1', (await guide.getAttribute('y2'))!)
+      await expect(guide.locator('..').locator('text')).toBeVisible()
+      await page.keyboard.press('Shift')
+      await expect(status).toContainText('· 自由 ·')
+      await page.keyboard.press('Shift')
+      await expect(status).toContainText('网格 0.25 m')
+      await page.keyboard.press('Escape')
+    }
+    await page.mouse.up()
+    await expect(status).toHaveCount(0)
+    await expect(path).toHaveAttribute('d', original)
+    await expect(page.locator('[data-edit-endpoint]')).toHaveCount(4)
+  }
+})
+
 /** page 在分屏中依次从平面和三维推墙，验证投影方向、取消与一步撤销 */
 test('S3-3 双侧箭头平移原墙，圆点保持调厚语义', async ({ page }) => {
   await page.goto('/editor')

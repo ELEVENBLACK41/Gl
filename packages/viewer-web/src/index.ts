@@ -3,7 +3,7 @@
 /** 导出 Web 视口、输入与场景绘制能力 */
 export { useViewer2D, Viewer2D } from './canvas/2D-viewer'
 export { Viewer } from './canvas/3D-viewer'
-export { AxisHandleOverlay } from './canvas/axis-handle-overlay'
+export { AxisHandleOverlay, EndpointHandleOverlay } from './canvas/axis-handle-overlay'
 export { PlanDragHandle } from './canvas/plan-drag-handle'
 export { PlanEdgeOverlay } from './canvas/plan-edge-overlay'
 export { PlanOverlay } from './canvas/plan-overlay'

@@ -2,13 +2,19 @@
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import {
+  createWallEndpointValidator,
   createWallMoveValidator,
   createWallThicknessValidator,
   getWallIndependence,
   WallNodeSchema,
 } from '@gl/architecture'
 import { getWallSelection, WallPlanSelection, WallSceneSelection } from '@gl/architecture/render'
-import type { SceneSnapshot } from '@gl/core'
+import {
+  type FloorAlignmentGuide,
+  resolveFloorPointAlignment,
+  type SceneSnapshot,
+  snapPointToGrid,
+} from '@gl/core'
 import {
   createFaceResize,
   type FaceResize,
@@ -17,7 +23,13 @@ import {
   type projectDrawingPoint,
 } from '@gl/editor-web'
 import { type BlockNode, getBlockDisplayBounds } from '@gl/nodes'
-import type { PlanPoint } from '@gl/viewer-web'
+import {
+  AlignmentGuides2D,
+  AlignmentGuides3D,
+  PlacementGrid,
+  type PlanPoint,
+  type PlanReference,
+} from '@gl/viewer-web'
 import { type ReactNode, useSyncExternalStore } from 'react'
 import type { useSitePalette } from '../hooks/use-site-palette'
 import type { createEditorOperations } from './editor-operations'
@@ -31,7 +43,7 @@ interface NodeInspection {
   /** 构件提供楼层局部锚点，交由平面视口投影 */
   planActionAnchor?: PlanPoint
   plan?: (view: Parameters<typeof projectDrawingPoint>[1]) => ReactNode
-  scene?: (palette: Palette) => ReactNode
+  scene?: (palette: Palette, reference: PlanReference) => ReactNode
   outline?: (palette: Palette) => string
   wallMove?: { snapshot: SceneSnapshot; disabledReason?: string }
   resize?: FaceResize
@@ -100,10 +112,13 @@ type WallDisplay = {
   conflictId?: string
   action?: ReturnType<FaceResize['getSnapshot']>['action']
   distance?: number
+  snapLabel?: string
+  guides?: readonly FloorAlignmentGuide[]
+  grid?: { point: PlanPoint; step: number }
   stroke?: string
 }
 
-/** source 提供本次调厚或平移的唯一显示结果，render 只刷新当前视口的墙或读数 */
+/** source 提供本次墙体编辑的唯一显示结果，render 只刷新当前视口的墙或读数 */
 function WallPreview({
   source,
   render,
@@ -140,6 +155,28 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         : validator
   }
 
+  /** result 是同层校验后的候选，几何无效时保留原墙，能绘制的冲突墙仍显示实际位置 */
+  function preview(result: ReturnType<ReturnType<typeof prepare>>): WallDisplay {
+    if (result.status === 'unchanged') return initial
+    if (result.status === 'invalid' && !('candidate' in result))
+      return { ...initial, reason: result.reason }
+    const selection = getWallSelection(result.candidate)
+    const conflictId = result.status === 'conflict' ? result.nodeId : undefined
+    const reason =
+      result.status === 'invalid'
+        ? result.reason
+        : conflictId
+          ? `与同层构件重叠（ID 尾号 ${conflictId.slice(-8)}），请回拖`
+          : undefined
+    return {
+      node: selection ? result.candidate : node,
+      selection: selection ?? initial.selection,
+      conflictId,
+      reason,
+      stroke: reason ? 'var(--editor-site-invalid)' : undefined,
+    }
+  }
+
   const resize = relation.independent
     ? createFaceResize(
         initial,
@@ -148,19 +185,9 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           const validate = prepare(face, action === 'move')
           /** distance 为沿墙体 A 面法向的总位移，不叠加上一帧变化 */
           return (distance) => {
-            const result = validate(distance)
-            if (result.status === 'unchanged') return initial
-            if (result.status === 'invalid') return { ...initial, reason: result.reason }
-            const conflictId = result.status === 'conflict' ? result.nodeId : undefined
             return {
-              node: result.candidate,
-              selection: getWallSelection(result.candidate)!,
+              ...preview(validate(distance)),
               distance: action === 'move' ? distance : undefined,
-              conflictId,
-              reason: conflictId
-                ? `与同层构件重叠（ID 尾号 ${conflictId.slice(-8)}），请回拖`
-                : undefined,
-              stroke: conflictId ? 'var(--editor-site-invalid)' : undefined,
             }
           }
         },
@@ -172,6 +199,38 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
                 normal[0] * distance,
                 normal[1] * distance,
               ]),
+        /** endpoint 固定本轮活动端，吸附只作用于输入点 */
+        (endpoint) => {
+          const validator = createWallEndpointValidator(
+            node.id,
+            endpoint,
+            levels.snapshot,
+            levels.registry,
+          )
+          /** point 是原始楼层落点，mode 和 step 跟随摆放设置，free 临时关闭吸附 */
+          return (point, { mode, step }, free) => {
+            const grid = !free && mode === 'grid'
+            const lines = !free && mode === 'lines'
+            const raw = grid ? snapPointToGrid(point, step) : point
+            const alignment = resolveFloorPointAlignment(
+              raw,
+              levels.snapshot,
+              levels.registry,
+              wall.parentId,
+              node.id,
+              lines ? 'snap' : 'reference',
+            )
+            const [dx, dz] = alignment.offset
+            const target: PlanPoint = [raw[0] + dx, raw[1] + dz]
+            const result = validator.status === 'ready' ? validator.validate(target) : validator
+            return {
+              ...preview(result),
+              guides: alignment.guides,
+              grid: grid ? { point: target, step } : undefined,
+              snapLabel: grid ? `网格 ${step} m` : lines ? '对齐线' : '自由',
+            }
+          }
+        },
       )
     : undefined
 
@@ -215,24 +274,27 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         reason,
         conflictId,
         action,
+        snapLabel,
         distance = 0,
       }) => (
         <span
           data-conflict-node-id={conflictId}
           className={reason ? 'text-destructive' : undefined}
         >
-          {reason && selection === initial.selection
-            ? reason
-            : action === 'move'
-              ? `墙体平移 ${Math.abs(distance).toFixed(3)} m · ${reason ?? '松手确认'}`
-              : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
+          {action === 'endpoint'
+            ? `端点预览 ${selection.length.toFixed(3)} m · ${((selection.angle * 180) / Math.PI).toFixed(1)}° · ${snapLabel ? `${snapLabel} · ` : ''}${reason ?? '松手还原'}`
+            : reason && selection === initial.selection
+              ? reason
+              : action === 'move'
+                ? `墙体平移 ${Math.abs(distance).toFixed(3)} m · ${reason ?? '松手确认'}`
+                : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
         </span>
       ),
     ),
     /** view 提供本帧平面比例、朝向和可见区域 */
     plan: (view) =>
       display(
-        /** selection 提供同一墙带与手柄位置 */ ({ selection, reason }) => (
+        /** selection 提供同一墙带与手柄位置 */ ({ selection, reason, guides }) => (
           <>
             {/* 墙带斜线、端点和长度标注 */}
             <WallPlanSelection
@@ -241,10 +303,19 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               invalid={!!reason}
               heading={view.heading}
             />
-            {/* 平面两侧调厚圆点和平移箭头 */}
+            {/* 楼层角点到当前活动端的参考线 */}
+            {guides && (
+              <AlignmentGuides2D
+                guides={guides}
+                pixelsPerMeter={view.pixelsPerMeter}
+                heading={view.heading}
+              />
+            )}
+            {/* 平面端点、调厚圆点和平移箭头 */}
             {resize && (
               <FaceResizeHandles
                 source={resize}
+                endpoints={selection.wall}
                 center={selection.center}
                 angle={selection.angle}
                 size={selection.wall.thickness}
@@ -255,20 +326,38 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           </>
         ),
       ),
-    /** palette 提供当前主题的端棱和贴面手柄颜色 */
-    scene: (palette) =>
+    /** palette 提供主题颜色，reference 为标注提供世界参考 */
+    scene: (palette, reference) =>
       display(
-        /** selection 同时控制端棱和侧面圆点 */ ({ selection, reason }) => (
+        /** selection 同时控制端棱和侧面圆点 */ ({ selection, reason, guides, grid }) => (
           <>
+            {/* 端点网格沿用楼层局部坐标 */}
+            {grid && (
+              <PlacementGrid
+                position={[grid.point[0], 0, grid.point[1]]}
+                step={grid.step}
+                color={palette.gridColor}
+              />
+            )}
+            {/* 统一使用平面侧的对齐结果 */}
+            {guides && (
+              <AlignmentGuides3D
+                local
+                guides={guides}
+                reference={reference}
+                colors={{ line: palette.alignmentLineColor, marker: palette.selectionColor }}
+              />
+            )}
             {/* 墙端竖向虚线 */}
             <WallSceneSelection
               selection={selection}
               color={reason ? palette.invalidColor : palette.resize.ring}
             />
-            {/* 三维两侧调厚圆点和平移箭头 */}
+            {/* 三维端点、调厚圆点和平移箭头 */}
             {resize && (
               <FaceResizeHandles
                 source={resize}
+                endpoints={selection.wall}
                 center={selection.center}
                 angle={selection.angle}
                 size={selection.wall.thickness}

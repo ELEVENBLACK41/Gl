@@ -1,9 +1,10 @@
 /** 公开文档、节点注册、摆放查询与网格吸附能力 */
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 export {
   checkFloorPlacement,
   type FloorPlacementResult,
+  resolveFloorPointAlignment,
 } from './placement/check-floor-placement.js'
 export { getFloorContext } from './placement/floor-context.js'
 export { NodeRegistry } from './registry/registry.js'

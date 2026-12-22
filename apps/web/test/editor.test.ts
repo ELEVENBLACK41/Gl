@@ -489,6 +489,59 @@ test('推墙只发布一次，过期、回原位、切层和取消不写入', /*
   stop()
 })
 
+test('单端点每帧只计算最后一次输入，自由拖动仍检查冲突，结束不写文档', /** 使用正式墙和同层邻墙 */ () => {
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'requestAnimationFrame',
+    /** callback 由测试时钟驱动 */ (callback: () => void) => setTimeout(callback, 16),
+  )
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  try {
+    const { level, store, registry, operations } = session()
+    const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 2.7 })
+    const neighbor = createWallNode({ parentId: level, start: [6, 0], end: [8, 0], height: 3 })
+    expect(store.addNodes([wall, neighbor]).success).toBe(true)
+    const snapshot = store.getState()
+    const history = store.getHistoryState()
+    const levels = getSceneLevels(snapshot, registry, level)
+    const drag = inspectNode(snapshot.nodes[wall.id]!, levels, operations)!.resize!
+    drag.setSnapping({ mode: 'grid', step: 0.25 })
+    expect(drag.startEndpoint('end', drag.end)).toBe(true)
+    expect(drag.start('A', vi.fn())).toBe(false)
+    const skipped = vi.fn()
+    drag.moveEndpoint(skipped, false)
+    drag.moveEndpoint(/** 网格落点只改变终点 */ () => [5.21, 0.04], false)
+    vi.advanceTimersByTime(16)
+    expect(skipped).not.toHaveBeenCalled()
+    expect(drag.getSnapshot().node).toEqual({ ...wall, end: [5.25, 0] })
+    drag.setSnapping({ mode: 'lines', step: 0.25 })
+    drag.moveEndpoint(/** 邻墙角点的 X 对齐不改变起点 */ () => [5.96, 1], false)
+    vi.advanceTimersByTime(16)
+    expect(drag.getSnapshot().node).toEqual({ ...wall, end: [6, 1] })
+    drag.setSnapping({ mode: 'off', step: 0.25 })
+    vi.advanceTimersByTime(16)
+    expect(drag.getSnapshot().node).toEqual({ ...wall, end: [5.96, 1] })
+    drag.moveEndpoint(/** 自由落点穿入邻墙 */ () => [6.03, 0], true)
+    vi.advanceTimersByTime(16)
+    expect(drag.blocker()).toBe(neighbor.id)
+    expect(drag.getSnapshot().node).toMatchObject({ end: [6.03, 0] })
+    drag.moveEndpoint(/** 回拖到合法位置 */ () => [5, 1], false)
+    vi.advanceTimersByTime(16)
+    expect(drag.phase()).toBe('dragging')
+    expect(drag.blocker()).toBeUndefined()
+    drag.moveEndpoint(skipped, false)
+    drag.end()
+    vi.advanceTimersByTime(16)
+    expect(skipped).not.toHaveBeenCalled()
+    expect(drag.getSnapshot().node).toBe(snapshot.nodes[wall.id])
+    expect(store.getState()).toBe(snapshot)
+    expect(store.getHistoryState()).toBe(history)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
 test('墙厚两侧共用同帧最终候选，取消无写入，松手只提交一次并支持历史和文件往返', /** 使用正式快照和宿主显示注册 */ () => {
   vi.useFakeTimers()
   vi.stubGlobal(

@@ -1,28 +1,42 @@
-/** 管理选中构件的一次侧面拖动，合并指针输入并向两侧和属性面板发布同一份预览 */
+/** 管理选中构件的一次侧面或端点拖动，合并指针输入并向两侧和属性面板发布同一份预览 */
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
-import type { SceneSnapshot } from '@gl/core'
-import { useLayoutEffect, useSyncExternalStore } from 'react'
+import type { FloorPlanPoint, SceneSnapshot } from '@gl/core'
+import { useEffectEvent, useLayoutEffect, useSyncExternalStore } from 'react'
 import { createStore } from 'zustand/vanilla'
+import { listenForSnappingShortcuts } from '../snapping/snapping-shortcuts'
+import type { PlacementSnapping, useNodePlacement } from './use-node-placement'
+
+type EndpointPreview<T> = (point: FloorPlanPoint, snapping: PlacementSnapping, free: boolean) => T
 
 export type ResizeFace = 'A' | 'B'
+type Endpoint = 'start' | 'end'
 type Action = 'resize' | 'move'
 type Display = { node: SceneSnapshot['nodes'][string]; reason?: string; conflictId?: string }
 
-/** initial 为正式显示，prepare 在按下时锁定面并准备本次测量，confirm 用抓取面和松手总位移复核提交 */
+/** initial 为正式显示，prepare 在按下时锁定面并准备本次测量，confirm 复核侧面提交，prepareEndpoint 按端点准备预览 */
 export function createFaceResize<T extends Display>(
   initial: T,
   prepare: (face: ResizeFace, action: Action) => (distance: number) => T,
   confirm: (face: ResizeFace, distance: number, action: Action) => void,
+  prepareEndpoint?: (endpoint: Endpoint) => EndpointPreview<T>,
 ) {
-  const store = createStore<T & { face?: ResizeFace; action?: Action }>(
-    /** 初始不占用手势 */ () => initial,
-  )
+  const store = createStore<
+    T & { face?: ResizeFace; action?: Action | 'endpoint'; endpoint?: Endpoint }
+  >(/** 初始不占用手势 */ () => initial)
   let active:
     | { face: ResizeFace; action: Action; release: () => void; evaluate: (distance: number) => T }
+    | {
+        endpoint: Endpoint
+        action: 'endpoint'
+        release: () => void
+        evaluate: EndpointPreview<T>
+      }
     | undefined
+  let snapping: PlacementSnapping = { mode: 'grid', step: 0.5 }
+  let lastInput: { measure: () => FloorPlanPoint | null; free: boolean } | undefined
   let frame: number | undefined
-  let latest: (() => number | null) | undefined
+  let latest: (() => T | null) | undefined
 
   /** face、release 和 action 分别锁定抓取侧、指针释放入口和操作，另一视口不能抢占 */
   function start(face: ResizeFace, release: () => void, action: Action = 'resize') {
@@ -32,23 +46,53 @@ export function createFaceResize<T extends Display>(
     return true
   }
 
+  /** endpoint 和 release 锁定本轮活动端与捕获取消入口 */
+  function startEndpoint(endpoint: Endpoint, release: () => void) {
+    if (active || !prepareEndpoint) return false
+    active = { endpoint, action: 'endpoint', release, evaluate: prepareEndpoint(endpoint) }
+    store.setState({ ...initial, endpoint, action: 'endpoint' }, true)
+    return true
+  }
+
+  /** measure 提供楼层落点，free 表示本次输入不吸附 */
+  function moveEndpoint(measure: () => FloorPlanPoint | null, free: boolean) {
+    if (active?.action !== 'endpoint') return
+    lastInput = { measure, free }
+    const { evaluate } = active
+    schedule(
+      /** 每帧只投影最新一次指针 */ () => {
+        const point = measure()
+        return point && evaluate(point, snapping, free)
+      },
+    )
+  }
+
   /** measure 使用冻结的视口投影，帧内仅为最后一次指针输入计算射线 */
   function move(measure: () => number | null) {
-    if (!active) return
-    latest = measure
+    if (!active || active.action === 'endpoint') return
+    const { evaluate } = active
+    schedule(
+      /** 投影失败时不生成候选 */ () => {
+        const distance = measure()
+        return distance === null ? null : evaluate(distance)
+      },
+    )
+  }
+
+  /** preview 延迟到下一帧生成，侧面和端点共享同一调度入口 */
+  function schedule(preview: () => T | null) {
+    latest = preview
     if (frame !== undefined) return
     frame = requestAnimationFrame(
       /** 每帧只派生一次候选，连续事件取最后一次 */
       () => {
         frame = undefined
         if (!active || !latest) return
-        const distance = latest()
+        const next = latest() ?? { ...initial, reason: '当前视角无法测量，请调整视角' }
         latest = undefined
-        const next =
-          distance === null
-            ? { ...initial, reason: '当前视角无法测量，请调整视角' }
-            : active.evaluate(distance)
-        store.setState({ ...next, face: active.face, action: active.action }, true)
+        const handle =
+          active.action === 'endpoint' ? { endpoint: active.endpoint } : { face: active.face }
+        store.setState({ ...next, ...handle, action: active.action }, true)
       },
     )
   }
@@ -56,17 +100,30 @@ export function createFaceResize<T extends Display>(
   /** distance 取松手时的最终测量，取消或无法投影时只清理预览和待执行帧 */
   function end(distance: number | null = null) {
     if (!active) return
-    const { face, action } = active
+    const gesture = active
     active = undefined
+    lastInput = undefined
     if (frame !== undefined) cancelAnimationFrame(frame)
     frame = undefined
     latest = undefined
     store.setState(initial, true)
-    if (distance !== null) confirm(face, distance, action)
+    if (distance !== null && gesture.action !== 'endpoint')
+      confirm(gesture.face, distance, gesture.action)
   }
 
   return {
     start,
+    /** settings 跟随摆放档位，静止切换时从上一原始落点重算 */
+    setSnapping(settings: PlacementSnapping) {
+      snapping = settings
+      if (lastInput) moveEndpoint(lastInput.measure, lastInput.free)
+    },
+    /** 只订阅端点手势的进入和退出 */
+    editingEndpoint() {
+      return active?.action === 'endpoint'
+    },
+    startEndpoint,
+    moveEndpoint,
     move,
     end,
     subscribe: store.subscribe,
@@ -104,8 +161,12 @@ function noBlocker() {
   return undefined
 }
 
-/** source 更换、卸载或布局 revision 变化时，终止旧手势 */
-export function useFaceResize(source: FaceResize | undefined, revision: number) {
+/** source 更换、卸载或布局 revision 变化时终止旧手势，settings 与摆放共用吸附设置 */
+export function useFaceResize(
+  source: FaceResize | undefined,
+  revision: number,
+  settings: ReturnType<typeof useNodePlacement>['snapping'],
+) {
   useLayoutEffect(
     /** 清理当前范围的捕获与待处理的帧 */
     () => source?.cancel,
@@ -114,5 +175,29 @@ export function useFaceResize(source: FaceResize | undefined, revision: number) 
   const subscribe = source?.subscribe ?? subscribeIdle
   const phase = useSyncExternalStore(subscribe, source?.phase ?? idle, idle)
   const conflictId = useSyncExternalStore(subscribe, source?.blocker ?? noBlocker, noBlocker)
-  return { resizing: phase !== 'idle', invalid: phase === 'invalid', conflictId }
+  const editingEndpoint = useSyncExternalStore(
+    subscribe,
+    source?.editingEndpoint ?? noBlocker,
+    noBlocker,
+  )
+  const { mode, step } = settings
+  useLayoutEffect(
+    /** 同步档位，不重建当前捕获 */ () => {
+      source?.setSnapping({ mode, step })
+    },
+    [source, mode, step],
+  )
+  const change = useEffectEvent(
+    /** key 由工具统一识别为单独轻按 */ (key: 'Shift' | 'Control') => {
+      if (key === 'Shift') settings.cycleSnappingMode()
+      else settings.cycleGridStep()
+    },
+  )
+  useLayoutEffect(
+    /** 只有活动端点接收吸附快捷键 */ () => {
+      if (editingEndpoint) return listenForSnappingShortcuts(change)
+    },
+    [editingEndpoint],
+  )
+  return { editingEndpoint, resizing: phase !== 'idle', invalid: phase === 'invalid', conflictId }
 }

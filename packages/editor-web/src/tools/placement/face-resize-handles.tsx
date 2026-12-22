@@ -1,18 +1,24 @@
-/** 平面与三维共用的调厚圆点和平移箭头，坐标按楼层局部法向和按下时的视口换算 */
+/** 平面与三维共用的调厚圆点、平移箭头和端点手柄，坐标按楼层局部法向和按下时的视口换算 */
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import { Button } from '@gl/ui-web/components/button'
-import { AxisHandleOverlay, type PlanPoint, usePointerDrag } from '@gl/viewer-web'
+import {
+  AxisHandleOverlay,
+  EndpointHandleOverlay,
+  type PlanPoint,
+  usePointerDrag,
+} from '@gl/viewer-web'
 import { type PointerEvent as ReactPointerEvent, useSyncExternalStore } from 'react'
 import type { FaceResize, ResizeFace } from './face-resize'
 
 type Pointer = Pick<PointerEvent, 'clientX' | 'clientY'>
 type Measure = (pointer: Pointer) => number | null
 
-/** source 为共用手势，center、angle 确定局部轴，size 是实时厚度，height 指定三维锚点高度，plan 提供平面取景，colors 提供三维手柄颜色 */
+/** source 为共用手势，endpoints 提供可拖动的两端，center、angle 确定局部轴，size 是实时厚度，height 指定三维锚点高度，plan 提供平面取景，colors 提供三维手柄颜色 */
 export function FaceResizeHandles({
   source,
   center,
+  endpoints,
   angle,
   size,
   height,
@@ -20,6 +26,7 @@ export function FaceResizeHandles({
   colors,
 }: {
   source: FaceResize
+  endpoints?: { start: PlanPoint; end: PlanPoint }
   center: PlanPoint
   angle: number
   size: number
@@ -31,12 +38,12 @@ export function FaceResizeHandles({
   const capture = usePointerDrag(source)
   const state = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
 
-  /** event 指向独立命中区域，face 和 action 锁定侧面与操作，measure 保留初始抓取偏移 */
-  function begin(
+  /** event 确定捕获元素，start、move 和 end 分别处理按下、移动和结束 */
+  function captureHandle(
     event: ReactPointerEvent<SVGCircleElement | HTMLButtonElement>,
-    face: ResizeFace,
-    measure: Measure,
-    action: 'resize' | 'move',
+    start: (release: () => void) => boolean,
+    move: (pointer: PointerEvent) => void,
+    end: (pointer: PointerEvent | null) => void,
   ) {
     event.preventDefault()
     event.stopPropagation()
@@ -45,18 +52,14 @@ export function FaceResizeHandles({
     const { width, height } = viewport.getBoundingClientRect()
     let observer: ResizeObserver | undefined
     const accepted = capture(event.nativeEvent, event.currentTarget, {
-      /** release 交给当前控制器，外部取消时释放原生捕获 */
-      onStart: (release) => source.start(face, release, action),
-      /** pointer 始终相对于手势起点求位移 */
-      onMove: (pointer) => source.move(/** 仅测量被本帧采用的指针 */ () => measure(pointer)),
+      onStart: start,
+      onMove: move,
       /** pointer 为空表示取消，松手时使用冻结的投影重新测量 */
       onEnd(pointer) {
         observer?.disconnect()
         /* 松手可能早于尺寸变化通知，旧投影不能用于提交 */
         const rect = pointer && viewport.getBoundingClientRect()
-        source.end(
-          pointer && rect?.width === width && rect.height === height ? measure(pointer) : null,
-        )
+        end(pointer && rect?.width === width && rect.height === height ? pointer : null)
       },
     })
     if (!accepted) return
@@ -70,9 +73,129 @@ export function FaceResizeHandles({
     observer.observe(viewport)
   }
 
+  /** event 指向独立命中区域，face 和 action 锁定侧面与操作，measure 保留初始抓取偏移 */
+  function begin(
+    event: ReactPointerEvent<SVGCircleElement | HTMLButtonElement>,
+    face: ResizeFace,
+    measure: Measure,
+    action: 'resize' | 'move',
+  ) {
+    captureHandle(
+      event,
+      /** release 负责取消原生捕获 */ (release) => source.start(face, release, action),
+      /** pointer 相对起点测量 */ (pointer) => source.move(/** 按帧投影 */ () => measure(pointer)),
+      /** pointer 为空时取消 */ (pointer) => source.end(pointer && measure(pointer)),
+    )
+  }
+
+  /** key 决定活动端，另一端始终取原墙坐标 */
+  function endpoint(key: 'start' | 'end') {
+    if (!endpoints || state.face || (state.endpoint && key !== state.endpoint)) return null
+    const point = endpoints[key]
+    const label = key === 'start' ? '拖动起点' : '拖动终点'
+    /** event 锁定抓取元素，measure 把后续指针还原为楼层落点 */
+    function grab(
+      event: ReactPointerEvent<SVGCircleElement | HTMLButtonElement>,
+      measure: (pointer: Pointer) => PlanPoint | null,
+    ) {
+      let last: Pointer = event.nativeEvent
+      /** free 只影响端点吸附，静止切换时复用最后一次指针位置 */
+      function update(free: boolean) {
+        source.moveEndpoint(/** 按帧投影 */ () => measure(last), free)
+      }
+      /** keyEvent 在按住或释放 Alt 时刷新当前落点 */
+      function changeFree(keyEvent: KeyboardEvent) {
+        if (keyEvent.key !== 'Alt' || keyEvent.repeat) return
+        keyEvent.preventDefault()
+        update(keyEvent.altKey)
+      }
+      captureHandle(
+        event,
+        /** release 供外部取消，仅捕获侧监听修饰键 */ (release) => {
+          if (!source.startEndpoint(key, release)) return false
+          window.addEventListener('keydown', changeFree)
+          window.addEventListener('keyup', changeFree)
+          if (event.altKey) update(true)
+          return true
+        },
+        /** pointer 记录最近一次客户端位置 */ (pointer) => {
+          last = pointer
+          update(pointer.altKey)
+        },
+        /** 松手或取消时归还快捷键并清除草稿 */ () => {
+          window.removeEventListener('keydown', changeFree)
+          window.removeEventListener('keyup', changeFree)
+          source.end()
+        },
+      )
+    }
+    if (plan) {
+      const { heading, pixelsPerMeter } = plan
+      const radius = Math.min(
+        Math.hypot(point[0] - center[0], point[1] - center[1]),
+        Math.max(0.065, 10 / pixelsPerMeter),
+      )
+      return (
+        <circle
+          key={key}
+          cx={point[0]}
+          cy={point[1]}
+          r={radius}
+          aria-label={label}
+          data-edit-endpoint={key}
+          data-plan-action-bounds={state.node.id}
+          fill="transparent"
+          className="touch-none cursor-grab active:cursor-grabbing"
+          onPointerDown={
+            /** event 记录按下位置和取景角 */ (event) => {
+              const { clientX, clientY } = event
+              const cos = Math.cos(heading)
+              const sin = Math.sin(heading)
+              grab(
+                event,
+                /** pointer 反向旋转屏幕位移，保留抓取偏移 */ (pointer) => {
+                  const dx = (pointer.clientX - clientX) / pixelsPerMeter
+                  const dz = (pointer.clientY - clientY) / pixelsPerMeter
+                  return [point[0] + dx * cos + dz * sin, point[1] + dz * cos - dx * sin]
+                },
+              )
+            }
+          }
+        >
+          <title>{label}</title>
+        </circle>
+      )
+    }
+    return (
+      /** 三维底角抓点复用楼层平面投影 */
+      <EndpointHandleOverlay
+        key={key}
+        source={source}
+        point={point}
+        peer={key === 'start' ? endpoints.end : endpoints.start}
+        color={colors.dot}
+        active={state.endpoint === key}
+      >
+        {
+          /** project 冻结本次拖动平面 */ (project) => (
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              aria-label={label}
+              data-edit-endpoint={key}
+              className="size-5 touch-none cursor-grab rounded-full p-0 opacity-0 active:cursor-grabbing"
+              onPointerDown={/** event 固定按下位置 */ (event) => grab(event, project(event))}
+            />
+          )
+        }
+      </EndpointHandleOverlay>
+    )
+  }
+
   /** face 只决定位置和命中身份，法向符号由构件领域处理 */
   function handle(face: ResizeFace) {
-    if (state.face && state.face !== face) return null
+    if (state.endpoint || (state.face && state.face !== face)) return null
     const offset = ((face === 'A' ? 1 : -1) * size) / 2
     const label = `${face} 面调厚手柄`
     const moveLabel = `${face} 面平移墙体`
@@ -219,15 +342,21 @@ export function FaceResizeHandles({
     )
   }
 
-  return plan ? (
-    <g transform={`translate(${center.join(' ')}) rotate(${(angle * 180) / Math.PI})`}>
-      {handle('A')}
-      {handle('B')}
-    </g>
-  ) : (
-    <group position={[center[0], height, center[1]]} rotation={[0, -angle, 0]}>
-      {handle('A')}
-      {handle('B')}
-    </group>
+  return (
+    <>
+      {plan ? (
+        <g transform={`translate(${center.join(' ')}) rotate(${(angle * 180) / Math.PI})`}>
+          {handle('A')}
+          {handle('B')}
+        </g>
+      ) : (
+        <group position={[center[0], height, center[1]]} rotation={[0, -angle, 0]}>
+          {handle('A')}
+          {handle('B')}
+        </group>
+      )}
+      {endpoint('start')}
+      {endpoint('end')}
+    </>
   )
 }

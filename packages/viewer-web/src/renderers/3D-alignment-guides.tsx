@@ -1,6 +1,5 @@
-/* 最后修改时间：2026-12-08；Edit By 性感蟑螂-Sliye */
-
 /** 将楼层对齐结果绘制成三维虚线、端点和米制距离标注 */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 import type { FloorAlignmentGuide } from '@gl/core'
 import { Line } from '@react-three/drei/core/Line'
 import { PlanOverlay } from '../canvas/plan-overlay'
@@ -17,18 +16,22 @@ interface AlignmentGuideColors {
 /* 辅助线和端点只提供视觉反馈 */
 function skipGuideRaycast() {}
 
-/* 把 guide 的两端按 reference 放到楼层平面，colors 提供宿主的线和端点主题色 */
+/* 把 guide 的两端按 reference 放到楼层平面，colors 提供主题色，local 表示位于楼层组内 */
 function AlignmentGuide3D({
   guide,
   reference,
   colors,
+  local = false,
 }: {
   guide: FloorAlignmentGuide
   reference: PlanReference
   colors: AlignmentGuideColors
+  local?: boolean
 }) {
   const { from, to, distance } = guide
-  const ends = [planToWorld(reference, from, guideLift), planToWorld(reference, to, guideLift)]
+  /* local 时父组已应用楼层变换，DOM 标注仍按世界参考投影 */
+  const plane: PlanReference = local ? { origin: [0, 0, 0], rotation: 0 } : reference
+  const ends = [planToWorld(plane, from, guideLift), planToWorld(plane, to, guideLift)]
 
   return (
     <>
@@ -86,15 +89,17 @@ function AlignmentGuide3D({
   )
 }
 
-/* 显示 guides 对应的楼层虚线、端点和距离，reference 由当前视口提供 */
+/* 显示 guides 对应的楼层虚线、端点和距离，reference 由当前视口提供，local 表示沿用父组变换 */
 export function AlignmentGuides3D({
   guides,
   reference,
   colors,
+  local = false,
 }: {
   guides: readonly FloorAlignmentGuide[]
   reference: PlanReference
   colors: AlignmentGuideColors
+  local?: boolean
 }) {
   return guides.map(
     /* 以轴保持对应辅助线的绘制和浮层实例 */
@@ -103,6 +108,7 @@ export function AlignmentGuides3D({
       <AlignmentGuide3D
         key={guide.axis}
         guide={guide}
+        local={local}
         reference={reference}
         colors={colors}
       />

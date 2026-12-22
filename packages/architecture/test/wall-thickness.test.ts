@@ -1,4 +1,4 @@
-/** 验证独立墙对称调厚和法向平移，候选与同层占用复核不发布文档 */
+/** 验证独立墙调厚、平移和端点编辑，候选与同层占用复核不发布文档 */
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import { createSceneStore, type FloorPlanPoint, NodeRegistry } from '@gl/core'
@@ -13,6 +13,7 @@ import {
 } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
 import {
+  createWallEndpointValidator,
   createWallMoveValidator,
   createWallNode,
   createWallThicknessValidator,
@@ -286,5 +287,55 @@ test('无连接但有挂载的墙不开放调厚', /** 模拟通过注册表接�
   expect(createWallThicknessValidator(wall.id, store.getState(), registry)).toMatchObject({
     status: 'invalid',
     reason: expect.stringContaining('挂载'),
+  })
+})
+
+test('拖动起点可转向并越过固定端，回原位不产生修改', /** 保留旧墙高度、身份和扩展字段 */ () => {
+  const { store, registry, wall } = scene([0, 0], [3, 4])
+  const snapshot = store.getState()
+  const edit = createWallEndpointValidator(wall.id, 'start', snapshot, registry)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  expect(edit.validate([3, 0])).toMatchObject({
+    status: 'clear',
+    candidate: { ...wall, start: [3, 0] },
+  })
+  expect(edit.validate(wall.end).status).toBe('invalid')
+  expect(edit.validate([6, 8])).toMatchObject({
+    status: 'clear',
+    candidate: { ...wall, start: [6, 8] },
+  })
+  expect(edit.validate(wall.start).status).toBe('unchanged')
+  expect(store.getState()).toBe(snapshot)
+})
+
+test('拖动终点按新墙带检查同层障碍', /** 贴面允许，穿入一厘米拒绝 */ () => {
+  const { store, registry, wall, level, upper } = scene()
+  const obstacle = createBlockNode({ parentId: level, position: [6, 0, 0] })
+  expect(
+    store.addNodes([obstacle, createBlockNode({ parentId: upper, position: [5, 0, 0] })]).success,
+  ).toBe(true)
+  const edit = createWallEndpointValidator(wall.id, 'end', store.getState(), registry)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  expect(edit.validate([5.5, 0])).toMatchObject({
+    status: 'clear',
+    candidate: { ...wall, end: [5.5, 0] },
+  })
+  expect(edit.validate([5.51, 0])).toMatchObject({ status: 'conflict', nodeId: obstacle.id })
+})
+
+test('端点编辑拒绝新接点和已有连接墙', /** 共线首尾相接时没有面积重叠 */ () => {
+  const { store, registry, wall, level } = scene()
+  const neighbor = createWallNode({ parentId: level, start: [6, 0], end: [8, 0], height: 3 })
+  expect(store.addNode(neighbor).success).toBe(true)
+  const edit = createWallEndpointValidator(wall.id, 'end', store.getState(), registry)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  expect(edit.validate([6, 0])).toMatchObject({
+    status: 'invalid',
+    reason: expect.stringContaining('接点'),
+  })
+  expect(store.updateNode(neighbor.id, { start: [4, 0] })).toBe(true)
+  expect(createWallEndpointValidator(wall.id, 'end', store.getState(), registry)).toMatchObject({
+    status: 'invalid',
+    reason: expect.stringContaining('连接墙'),
   })
 })

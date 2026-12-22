@@ -1,5 +1,5 @@
 /** 从注册表和场景快照收集同层占用体，按对齐后的最终位置检查摆放冲突 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import type { NodeRegistry } from '../registry/registry.js'
 import type {
@@ -71,6 +71,53 @@ function getNeighborBounds(
     })
   }
   return { registry, levelId, movingNodeId, neighbors }
+}
+
+/** snapshot 和 registry 提供同层占用，levelId 指定楼层，movingNodeId 排除原件，legacyPlans 兼容旧轮廓 */
+function getPlacementNeighbors(
+  snapshot: SceneSnapshot,
+  registry: NodeRegistry,
+  levelId: string,
+  movingNodeId?: string,
+  legacyPlans?: ReadonlyMap<string, FloorPlanPolygon>,
+) {
+  const cacheable = isSceneSnapshot(snapshot) && !legacyPlans
+  let cached = cacheable ? placementCache.get(snapshot) : undefined
+  if (
+    cached?.registry !== registry ||
+    cached.levelId !== levelId ||
+    cached.movingNodeId !== movingNodeId
+  ) {
+    cached = getNeighborBounds(snapshot, registry, levelId, movingNodeId, legacyPlans)
+    if (cacheable) placementCache.set(snapshot, cached)
+  }
+  return cached
+}
+
+/** cached 为已排除原件的邻居，单点和整件共用同一份正式角点 */
+function getAlignmentReferences(cached: ReturnType<typeof getPlacementNeighbors>) {
+  if (!cached.references) {
+    const references: FloorPlanPoint[] = []
+    for (const neighbor of cached.neighbors) {
+      const { node, bounds, floorplan } = neighbor
+      for (const point of getAlignmentCorners(node, bounds, floorplan)) references.push(point)
+    }
+    cached.references = references
+  }
+  return cached.references
+}
+
+/** point 为活动点，snapshot、registry 和 levelId 确定楼层，movingNodeId 排除原件，mode 决定只测量还是吸附 */
+export function resolveFloorPointAlignment(
+  point: FloorPlanPoint,
+  snapshot: SceneSnapshot,
+  registry: NodeRegistry,
+  levelId: string,
+  movingNodeId: string,
+  mode: FloorAlignmentMode,
+) {
+  const cached = getPlacementNeighbors(snapshot, registry, levelId, movingNodeId)
+  return resolveFloorAlignment([point], getAlignmentReferences(cached), mode)
 }
 
 /* 将 volume 整体平移 dx、dz，保持内孔、外环和预览坐标一致 */
@@ -170,30 +217,19 @@ export function checkFloorPlacement(
   const bounds = getAxisAlignedBounds(volume)
   const legacyPlans = legacy[1]
   /* 旧调用传入的轮廓可能原地变化，和普通可写文档一样逐次查询 */
-  const cacheable = isSceneSnapshot(snapshot) && !legacyPlans
-  let cached = cacheable ? placementCache.get(snapshot) : undefined
-  if (
-    cached?.registry !== registry ||
-    cached.levelId !== volume.levelId ||
-    cached.movingNodeId !== movingNodeId
-  ) {
-    cached = getNeighborBounds(snapshot, registry, volume.levelId, movingNodeId, legacyPlans)
-    if (cacheable) placementCache.set(snapshot, cached)
-  }
+  const cached = getPlacementNeighbors(
+    snapshot,
+    registry,
+    volume.levelId,
+    movingNodeId,
+    legacyPlans,
+  )
   let alignment: FloorAlignmentResult | undefined
   if (alignmentMode) {
     /* 参考线和吸附共用正式角点，候选角点仍随指针位置实时计算 */
-    if (!cached.references) {
-      const references: FloorPlanPoint[] = []
-      for (const neighbor of cached.neighbors) {
-        const { node, bounds, floorplan } = neighbor
-        for (const point of getAlignmentCorners(node, bounds, floorplan)) references.push(point)
-      }
-      cached.references = references
-    }
     alignment = resolveFloorAlignment(
       getAlignmentCorners(parsed.data, bounds, definition.floorplan),
-      cached.references,
+      getAlignmentReferences(cached),
       alignmentMode,
     )
   }

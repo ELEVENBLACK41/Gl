@@ -234,9 +234,10 @@ function EditableSite({
   )
   const {
     resizing,
+    editingEndpoint,
     invalid: resizeInvalid,
     conflictId,
-  } = useFaceResize(inspection?.resize, layoutRevision)
+  } = useFaceResize(inspection?.resize, layoutRevision, placement.snapping)
   const {
     menu,
     handles,
@@ -444,7 +445,13 @@ function EditableSite({
         history={toolSession.history}
         isEditing={dragging}
         feedback={resizing ? inspection?.feedback : meshMenu ? null : toolSession.feedback}
-        snapping={mesh ? toolSession.meshSnapping : placement.snapping}
+        snapping={
+          mesh
+            ? toolSession.meshSnapping
+            : editingEndpoint || placement.snapping.showSnapping
+              ? placement.snapping
+              : null
+        }
         selectionActions={resizing ? undefined : (meshMenu ?? menu)}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
         onLayoutChange={clearViewportInput}
@@ -552,7 +559,7 @@ function EditableSite({
                   ...levelSelection,
                   overlay: actions,
                 }}
-                selectionDecoration={palette && inspection?.scene?.(palette)}
+                selectionDecoration={palette && inspection?.scene?.(palette, reference)}
                 placement={placement}
                 cursor={drawingCursor}
                 drag={drag}

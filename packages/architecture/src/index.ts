@@ -18,6 +18,6 @@ export {
   createWallPolygonValidator,
 } from './wall/polygon-wall-network.js'
 export { type WallNode, WallNodeSchema } from './wall/schema.js'
-export { createWallMoveValidator } from './wall/wall-edit.js'
+export { createWallEndpointValidator, createWallMoveValidator } from './wall/wall-edit.js'
 export { getWallIndependence } from './wall/wall-junctions.js'
 export { createWallThicknessValidator } from './wall/wall-thickness.js'

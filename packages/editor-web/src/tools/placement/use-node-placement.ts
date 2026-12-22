@@ -42,7 +42,7 @@ const nextSnappingMode = { grid: 'lines', lines: 'off', off: 'grid' } as const
 export type PlacementSnappingMode = keyof typeof nextSnappingMode
 type PlacementView = '2d' | '3d'
 
-interface PlacementSnapping {
+export interface PlacementSnapping {
   mode: PlacementSnappingMode
   step: GridStep
 }
@@ -168,10 +168,10 @@ export function useNodePlacement(
     /* 仅订阅当前草稿对应的提示文字 */
     ({ draft, releaseError }) => getPlacementFeedback(draft) ?? releaseError,
   )
-  const snapping = useStore(
+  const snapping = useStore(store, /** 端点和摆放共用会话档位 */ (state) => state.snapping)
+  const showSnapping = useStore(
     store,
-    /* 支持吸附的活动草稿才显示相关控件 */
-    ({ draft, snapping }) => (draft?.snapProfile ? snapping : null),
+    /** 仅支持吸附的摆放草稿显示控件 */ ({ draft }) => !!draft?.snapProfile,
   )
   const preview: PlacementPreviewSource = store
 
@@ -320,7 +320,11 @@ export function useNodePlacement(
   }
 
   /* 应用 snapping，并从 draft 的原始落点刷新当前预览 */
-  function updateSnapping(draft: PlacementDraft, snapping: PlacementSnapping) {
+  function updateSnapping(draft: PlacementDraft | null, snapping: PlacementSnapping) {
+    if (!draft) {
+      store.setState({ snapping })
+      return
+    }
     const { rawPoint } = draft
     const placement = rawPoint ? evaluatePlacement(draft, rawPoint, snapping) : null
     store.setState({ snapping, draft: { ...draft, placement, error: null } })
@@ -329,14 +333,14 @@ export function useNodePlacement(
   /* 在当前楼层工具的网格、对齐线和关闭吸附之间切换 */
   function cycleSnappingMode() {
     const { draft, snapping } = store.getState()
-    if (!draft?.snapProfile) return
+    if (draft && !draft.snapProfile) return
     updateSnapping(draft, { ...snapping, mode: nextSnappingMode[snapping.mode] })
   }
 
   /* 在启用网格吸附时轮换步长，预览随新步长刷新 */
   function cycleGridStep() {
     const { draft, snapping } = store.getState()
-    if (!draft?.snapProfile || snapping.mode !== 'grid') return
+    if ((draft && !draft.snapProfile) || snapping.mode !== 'grid') return
     updateSnapping(draft, { ...snapping, step: getNextGridStep(snapping.step) })
   }
 
@@ -366,7 +370,7 @@ export function useNodePlacement(
     replacedNodeId,
     preview,
     feedback,
-    snapping: snapping && { ...snapping, cycleSnappingMode, cycleGridStep },
+    snapping: { ...snapping, showSnapping, cycleSnappingMode, cycleGridStep },
     startPlacement,
     cancelPlacement,
     updatePoint,
