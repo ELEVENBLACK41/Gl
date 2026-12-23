@@ -1,5 +1,5 @@
 /** 验证直墙和弧墙的墙面槽位、方向、节点拾取与三维选中标记 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
   BoxGeometry,
@@ -14,9 +14,64 @@ import {
 import { expect, test } from 'vitest'
 import { buildJoinedWallPlans, buildRectangleWallSegments, createWallNode } from '../src/index.js'
 import { buildWallCurveFootprint } from '../src/render.js'
-import { buildWallCurveMesh } from '../src/wall/curve-mesh.js'
+import { buildWallCurveMesh, createWallCurveRaycast } from '../src/wall/curve-mesh.js'
 import { groupWallFaces } from '../src/wall/render.js'
 import { getWallSelection } from '../src/wall/selection.js'
+import { getWallCurveFrame } from '../src/wall/wall-curve.js'
+
+test('弧墙拾取按真实弧面保留墙 ID，排除内弧空隙', /** 正反弯的相邻采样点之间各取一条竖直射线 */ () => {
+  for (const offset of [0.5, -0.5]) {
+    const wall = createWallNode({ parentId: 'level', start: [-2, 0], end: [2, 0], height: 3 })
+    const plan = buildWallCurveFootprint(wall, offset)!
+    const geometry = buildWallCurveMesh(plan, wall.height, { cap: 0, a: 1, b: 2 })
+    const mesh = new Mesh(geometry, new MeshStandardMaterial())
+    mesh.raycast = createWallCurveRaycast(plan, wall.height)
+    mesh.name = wall.id
+    mesh.position.set(12, 6, 9)
+    mesh.rotation.y = 0.7
+    mesh.updateMatrixWorld()
+    const { point, normal } = getWallCurveFrame(plan.curve, 1 / (plan.outer.length - 2))!
+    /** distance 是向内弧一侧的偏移，返回最近可见命中 */
+    function pick(distance: number) {
+      const d = Math.sign(offset) * distance
+      const origin = new Vector3(point[0] + normal[0] * d, 5, point[1] + normal[1] * d)
+      return new Raycaster(mesh.localToWorld(origin), new Vector3(0, -1, 0)).intersectObject(
+        mesh,
+      )[0]
+    }
+    expect(pick(-0.0999)?.object.name).toBe(wall.id)
+    expect(pick(0.1001)).toBeUndefined()
+    expect(pick(0)?.point.y).toBeCloseTo(9)
+    geometry.dispose()
+    mesh.material.dispose()
+  }
+})
+
+test('水平射线分别命中内外弧和端盖，空弦与裁剪范围外不命中', /** 半圆沿负 Z 展开 */ () => {
+  const wall = createWallNode({ parentId: 'level', start: [-2, 0], end: [2, 0], height: 3 })
+  const plan = buildWallCurveFootprint(wall, 2)!
+  const mesh = new Mesh(
+    buildWallCurveMesh(plan, 3, { cap: 0, a: 1, b: 2 }),
+    new MeshStandardMaterial(),
+  )
+  mesh.raycast = createWallCurveRaycast(plan, wall.height)
+  /** x、z 为水平起点，dz 指定射线方向，far 是最远拾取距离 */
+  function hitAt(x: number, z: number, dz: number, far = Infinity) {
+    return new Raycaster(new Vector3(x, 1, z), new Vector3(0, 0, dz), 0, far).intersectObject(
+      mesh,
+    )[0]
+  }
+  expect(hitAt(0, 0, -1)?.distance).toBeCloseTo(1.9, 10)
+  expect(hitAt(0, -3, 1)?.distance).toBeCloseTo(0.9, 10)
+  expect(hitAt(2, 1, -1)?.distance).toBeCloseTo(1, 10)
+  expect(hitAt(-2, 1, -1)?.distance).toBeCloseTo(1, 10)
+  expect(hitAt(0, -3, 1, 0.89)).toBeUndefined()
+  expect(
+    new Raycaster(new Vector3(0, 4, 0), new Vector3(0, -1, 0)).intersectObject(mesh),
+  ).toHaveLength(0)
+  mesh.material.dispose()
+  mesh.geometry.dispose()
+})
 
 test('双视口拒绝转为局部 Float32 后内外边重合的弧墙', /** 半圆在墙端附近的两面会合并 */ () => {
   const thin = { start: [0, 0], end: [4, 0], thickness: 1e-9 } as const

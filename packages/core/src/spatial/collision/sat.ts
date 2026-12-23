@@ -8,7 +8,7 @@
  *
  *
  * 同层摆放先用轴对齐包围盒筛选，再检查旋转占地的分离轴 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
   type BoxBounds,
@@ -17,6 +17,7 @@ import {
   getVolumeCorners,
   overlaps,
 } from './aabb.js'
+import { overlapsArcBand } from './arc-band.js'
 import { overlapsPolygons } from './polygon.js'
 import { overlapsCompound, overlapsPolyhedra } from './polyhedron.js'
 
@@ -54,6 +55,25 @@ export function overlapsFloorVolumes(
   ) {
     return false
   }
+  /* 双弧时两侧都以完整弧带复核对侧的局部凸片，避免采样接缝随参数顺序改变结论 */
+  if ('footprint' in first && first.footprint?.arcBand) {
+    const hit = overlapsArcBand(
+      first.footprint.outer,
+      first.footprint.arcBand,
+      first.y,
+      second,
+      overlapsFloorVolumes,
+    )
+    if (hit || !('footprint' in second && second.footprint?.arcBand)) return hit
+  }
+  if ('footprint' in second && second.footprint?.arcBand)
+    return overlapsArcBand(
+      second.footprint.outer,
+      second.footprint.arcBand,
+      second.y,
+      first,
+      overlapsFloorVolumes,
+    )
   /* 先排除整体包围盒，再逐片复用三维判定，不能把俯视轮廓沿高度填实 */
   if (('parts' in first && first.parts) || ('parts' in second && second.parts))
     return overlapsCompound(first, second)

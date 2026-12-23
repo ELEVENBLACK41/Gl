@@ -1,12 +1,12 @@
 /** 使用楼层平面几何绘制直墙和独立弧墙，按中心线方向绑定两侧与封边材质 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import type {} from '@react-three/fiber'
 import { createContext, type ReactNode, useContext, useEffect, useMemo } from 'react'
-import { type BufferGeometry, MeshStandardMaterial, Shape, Vector2 } from 'three'
-import { buildWallCurveMesh } from './curve-mesh.js'
+import { type BufferGeometry, Mesh, MeshStandardMaterial, Shape, Vector2 } from 'three'
+import { buildWallCurveMesh, createWallCurveRaycast } from './curve-mesh.js'
 import { getWallGeometry } from './geometry.js'
 import type { WallFootprint } from './joins.js'
 import { WallNodeSchema } from './schema.js'
@@ -130,7 +130,10 @@ export function WallRenderer({
       if (!footprint || centerX === undefined || centerZ === undefined) return null
       if ('curve' in footprint) {
         if (!footprint.curve.arc) return null
-        return { mesh: buildWallCurveMesh(footprint, wall.height, slots) }
+        return {
+          mesh: buildWallCurveMesh(footprint, wall.height, slots),
+          raycast: createWallCurveRaycast(footprint, wall.height),
+        }
       }
       const shape = new Shape(
         footprint.outer.map(
@@ -162,7 +165,7 @@ export function WallRenderer({
       rotation={curveMesh ? [0, 0, 0] : extrusion ? [-Math.PI / 2, 0, 0] : [0, rotation, 0]}
       castShadow={!preview}
       receiveShadow={!preview}
-      raycast={preview ? skipRaycast : undefined}
+      raycast={preview ? skipRaycast : (extrusion?.raycast ?? Mesh.prototype.raycast)}
     >
       {/* 弧墙沿楼层 XZ 成网，接角墙拉伸共享轮廓，平端墙沿用局部长方体 */}
       {extrusion?.mesh ? (

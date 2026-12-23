@@ -1,5 +1,5 @@
 /** 公开文档、节点注册、摆放查询与网格吸附能力 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 export {
   checkFloorPlacement,
@@ -25,6 +25,7 @@ export {
   getAxisAlignedBounds,
   getVolumeCorners,
 } from './spatial/collision/aabb.js'
+export { intersectArcBand } from './spatial/collision/arc-band.js'
 export { overlapsFloorVolumes } from './spatial/collision/sat.js'
 export {
   firstInvalidFaceContact,

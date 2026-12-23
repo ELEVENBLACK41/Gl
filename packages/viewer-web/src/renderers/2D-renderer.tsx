@@ -1,6 +1,6 @@
 /**
  * 2D 平面渲染器，按宿主注册的几何生成能力绘制构件轮廓
- * 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+ * 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import type {
   FloorPlanGeometryBuilder,
@@ -30,6 +30,19 @@ function toClosedPath(ring: FloorPlanRing) {
   return `M${first[0]} ${first[1]} ${lines.join(' ')} Z`
 }
 
+/** ring 保留真实端盖，band 的方向决定两侧 SVG 圆弧的扫向，半圆在中点分开以免半径舍入翻向 */
+function arcBandPath(ring: FloorPlanRing, band: NonNullable<FloorPlanPolygon['arcBand']>) {
+  const end = ring.length / 2 - 1
+  const direction = Math.sign(band.sweep)
+  /** start 为当前侧首点，sign 为沿轮廓的扫向 */
+  function side(start: number, sign: number) {
+    const r = band.radius + sign * band.halfWidth
+    const arc = `A${r} ${r} 0 0 ${sign > 0 ? 1 : 0}`
+    return `${ring[start]}${arc} ${ring[start + end / 2]}${arc} ${ring[start + end]}`
+  }
+  return `M${side(0, direction)}L${side(end + 1, -direction)}Z`
+}
+
 export const PlanNodeGeometry = memo(
   /* 优先使用楼层派生的 footprint，其余 node 通过 renderer 获取轮廓与颜色 */
   function PlanNodeGeometry({
@@ -46,13 +59,18 @@ export const PlanNodeGeometry = memo(
 
     return geometry.map(
       /* 按几何顺序绘制多边形，各孔洞与所属外环共享一条路径 */
-      ({ outer, holes }, index) => (
+      ({ outer, holes, arcBand }, index) => (
         <path
           key={index}
-          d={[toClosedPath(outer), ...(holes?.map(toClosedPath) ?? [])].join(' ')}
+          d={
+            arcBand
+              ? arcBandPath(outer, arcBand)
+              : [toClosedPath(outer), ...(holes?.map(toClosedPath) ?? [])].join(' ')
+          }
           fill={fill}
           fillRule="evenodd"
           fillOpacity={0.25}
+          pointerEvents={arcBand ? 'fill' : undefined}
           vectorEffect="non-scaling-stroke"
         />
       ),

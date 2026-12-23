@@ -1,5 +1,5 @@
 /** 从注册表和场景快照收集同层占用体，按对齐后的最终位置检查摆放冲突 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import type { NodeRegistry } from '../registry/registry.js'
 import type {
@@ -134,8 +134,15 @@ function offsetVolume(volume: FloorPlacementVolume, dx: number, dz: number): Flo
       ([x, z]) => [x + dx, z + dz] as const,
     )
   }
-  const { outer, holes } = volume.footprint
-  const footprint = { outer: offsetRing(outer), holes: holes?.map(offsetRing) }
+  const { outer, holes, arcBand } = volume.footprint
+  const footprint: FloorPlanPolygon = {
+    outer: offsetRing(outer),
+    holes: holes?.map(offsetRing),
+    arcBand: arcBand && {
+      ...arcBand,
+      midpoint: [arcBand.midpoint[0] + dx, arcBand.midpoint[1] + dz],
+    },
+  }
   if ('parts' in volume) {
     const parts = volume.parts.map(
       /* part 与投影使用同一吸附偏移 */ (part) => ({

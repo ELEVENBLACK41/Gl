@@ -1,5 +1,5 @@
 /** 用凸多边形分离轴判定楼层占地相交，支持凹形和内孔 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import earcut, { flatten } from 'earcut'
 import { cornerTurn } from '../geometry/simple-ring.js'
@@ -13,6 +13,15 @@ export type FloorPlanRing = readonly FloorPlanPoint[]
 export interface FloorPlanPolygon {
   readonly outer: FloorPlanRing
   readonly holes?: readonly FloorPlanRing[]
+  /** 不超过半圆的等分同心弧带，首侧正序、另一侧逆序，sagitta 为外弧单段最大弦高 */
+  readonly arcBand?: {
+    readonly midpoint: FloorPlanPoint
+    readonly tangent: FloorPlanPoint
+    readonly radius: number
+    readonly halfWidth: number
+    readonly sweep: number
+    readonly sagitta: number
+  }
 }
 
 /* 简单环 ring 的非共线拐角同向时，直接用原环进行凸多边形判定 */

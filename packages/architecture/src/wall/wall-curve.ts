@@ -1,15 +1,20 @@
 /** 按楼层局部 XZ 坐标计算单墙圆弧、有限中心线投影和双视口共享墙带 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
-import { cornerTurn, type FloorPlanPoint, getSimpleRingWinding, measurePlanSegment } from '@gl/core'
+import {
+  cornerTurn,
+  type FloorPlanPoint,
+  type FloorPlanPolygon,
+  getSimpleRingWinding,
+  measurePlanSegment,
+} from '@gl/core'
 import { getWallGeometry, type WallSegment } from './geometry.js'
 import { buildWallRing } from './plan.js'
 
 type WallCurveGeometry = NonNullable<ReturnType<typeof getWallCurveGeometry>>
 
 /** outer 由平面直接绘制，三维按同一顺序连接左右采样点，curve 只用于局部坐标与法向 */
-export interface WallCurveFootprint {
-  readonly outer: readonly FloorPlanPoint[]
+export interface WallCurveFootprint extends FloorPlanPolygon {
   readonly curve: WallCurveGeometry
 }
 
@@ -203,6 +208,23 @@ export function buildWallCurveFootprint(
       const j = local.length - 1 - i
       if (!isForwardStrip(local[i - 1]!, local[i]!, local[j]!, local[j + 1]!, curve.tangent))
         return null
+    }
+    /* 用弧中点和有向切线定位有限弧带，极浅弧不依赖远处圆心的绝对坐标 */
+    const sweep = curve.arc.sign * curve.arc.angle
+    const step = sweep / (outer.length / 2 - 1)
+    const sine = Math.sin(step / 4)
+    const sagitta = curve.arc.outerRadius * sine * (2 * sine)
+    return {
+      outer,
+      curve,
+      arcBand: {
+        midpoint: curve.midpoint,
+        tangent: curve.tangent,
+        radius: curve.arc.radius,
+        halfWidth: curve.chord.halfThickness,
+        sweep,
+        sagitta,
+      },
     }
   }
   return { outer, curve }

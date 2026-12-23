@@ -1,9 +1,32 @@
 /** 将同一条弧墙的平面墙带连接成一个带连续侧面法线和独立封边的索引网格 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
-import type { FloorPlanPoint } from '@gl/core'
-import { BufferAttribute, BufferGeometry } from 'three'
+import { type FloorPlanPoint, intersectArcBand } from '@gl/core'
+import { BufferAttribute, BufferGeometry, Matrix4, type Mesh, Ray, Vector3 } from 'three'
 import { getWallCurveFrame, type WallCurveFootprint } from './wall-curve.js'
+
+/** footprint 和 height 与显示网格同源，射线在以弦中点为原点的局部空间求交 */
+export function createWallCurveRaycast(
+  footprint: WallCurveFootprint,
+  height: number,
+): Mesh['raycast'] {
+  const { curve, arcBand } = footprint
+  const [nx, nz] = curve.chord.normal
+  const midpoint: FloorPlanPoint = [-nx * curve.curveOffset, -nz * curve.curveOffset]
+  const local = { ...arcBand!, midpoint }
+  const inverse = new Matrix4()
+  const ray = new Ray()
+  /** raycaster 提供世界射线和裁剪范围，hits 接收原网格及世界命中坐标 */
+  return function (this: Mesh, raycaster, hits) {
+    inverse.copy(this.matrixWorld).invert()
+    ray.copy(raycaster.ray).recast(raycaster.near).applyMatrix4(inverse)
+    const t = intersectArcBand(local, height, ray.origin.toArray(), ray.direction.toArray())
+    if (t === null) return
+    const point = ray.at(t, new Vector3()).applyMatrix4(this.matrixWorld)
+    const distance = point.distanceTo(raycaster.ray.origin)
+    if (distance <= raycaster.far) hits.push({ distance, point, object: this })
+  }
+}
 
 /** footprint 按右侧正序、左侧逆序排列，height 为墙高，slots 沿用墙渲染器的材质槽 */
 export function buildWallCurveMesh(

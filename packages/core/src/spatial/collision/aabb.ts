@@ -1,5 +1,5 @@
 /** 计算楼层占用体的轴对齐包围盒，并按米制接触容差判断区间重叠 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, FloorPlanPolygon } from './polygon.js'
 
@@ -85,10 +85,12 @@ export function getAxisAlignedBounds(volume: FloorBox | FloorPrism | FloorConvex
       maxX = Math.max(maxX, x)
       maxZ = Math.max(maxZ, z)
     }
+    /* 弧极值可能在两个样点之间，外弧弦高同时包住两侧的偏差 */
+    const padding = volume.footprint.arcBand?.sagitta ?? 0
     return {
-      x: [minX, maxX] as const,
+      x: [minX - padding, maxX + padding] as const,
       y: [volume.minY, volume.maxY] as const,
-      z: [minZ, maxZ] as const,
+      z: [minZ - padding, maxZ + padding] as const,
       footprint: volume.footprint,
     }
   }
