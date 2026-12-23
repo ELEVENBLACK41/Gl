@@ -6,6 +6,7 @@ import { z } from 'zod'
 import {
   checkFloorPlacement,
   createSceneStore,
+  getFloorPlacementObstacles,
   type NodeDefinition,
   NodeRegistry,
   validateSceneDocument,
@@ -138,6 +139,28 @@ test('摆放复用同层占用与参考点，移动排除自身，提交后读�
   expect(
     checkFloorPlacement(b, store.getState(), local, { alignmentMode: 'reference' }).status,
   ).toBe('clear')
+})
+
+test('整组移动同时排除两件原件，按实际占用楼层收集其余构件', /** 根节点也可以向指定楼层提供占用 */ () => {
+  const nodes = Object.fromEntries(
+    ['a', 'b', 'c'].map(
+      /** i 为底面中心横坐标，id 供整组查询排除 */ (id, i) => [
+        id,
+        box.parse({ id, type: 'test:box', parentId: null, position: [i, 0, 0] }),
+      ],
+    ),
+  )
+  const store = createSceneStore(
+    { schemaVersion: 2, units: 'meters', rootNodeIds: Object.keys(nodes), nodes },
+    registry,
+  )
+  const snapshot = store.getState()
+  const moving = new Set(['a', 'b'])
+  expect(getFloorPlacementObstacles(snapshot, registry, 'floor', moving)).toMatchObject([
+    { nodeId: 'c', bounds: { x: [1.5, 2.5] } },
+  ])
+  expect(getFloorPlacementObstacles(snapshot, registry, 'upper', moving)).toEqual([])
+  expect(checkFloorPlacement(nodes.a!, snapshot, registry)).toMatchObject({ nodeId: 'a' })
 })
 
 /* 由 id、外环 outer 和可选内孔 holes 创建测试用拉伸体 */

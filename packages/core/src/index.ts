@@ -4,6 +4,7 @@
 export {
   checkFloorPlacement,
   type FloorPlacementResult,
+  getFloorPlacementObstacles,
   resolveFloorPointAlignment,
 } from './placement/check-floor-placement.js'
 export { getFloorContext } from './placement/floor-context.js'

@@ -137,8 +137,8 @@ function overlapsWall(
   return oblique ? 'check-plan' : true
 }
 
-/* 原墙 source 逆时针排列，逐边确认分段 part 与障碍 other 的相交区域没有超出原占地 */
-function containedInSource(
+/** 原墙 source 逆时针排列，逐边确认候选 part 与障碍 other 的相交区域没有超出原占地 */
+export function containedInSource(
   source: readonly FloorPlanPoint[],
   part: readonly FloorPlanPoint[],
   other: readonly FloorPlanPoint[],

@@ -1,15 +1,23 @@
-/** 从等高直墙的 L 接生成双墙推移候选，碰撞检查与正式提交由后续步骤处理 */
+/** 从等高直墙的 L 接生成推移候选，复核两墙接角、新增接点与整组占用 */
 /* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
+  getAxisAlignedBounds,
   getFloorContext,
+  getFloorPlacementObstacles,
+  getSimpleRingWinding,
+  getVolumeCorners,
   type NodeRegistry,
+  overlapsFloorVolumes,
   type SceneSnapshot,
 } from '@gl/core'
+import { wallDefinition } from './definition.js'
 import { getWallGeometry } from './geometry.js'
+import { buildJoinedWallPlans } from './joins.js'
+import { containedInSource } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
-import { getWallCorner, wallJunctionTolerance } from './wall-junctions.js'
+import { getWallCorner, getWallIndependence, wallJunctionTolerance } from './wall-junctions.js'
 
 /** a、b 为两墙的单位法向，判定精度与 joinRightAngle 的单位方向点积一致 */
 function isRightAngle(a: FloorPlanPoint, b: FloorPlanPoint) {
@@ -87,5 +95,77 @@ export function prepareWallCornerMove(
     return { status: 'candidate', replacements: [moved, linked] } as const
   }
 
-  return { status: 'ready' as const, plan }
+  /* 准备时排除两面原墙。第三墙既可能形成零穿透接点，也可能只在墙带上发生穿插 */
+  const moving = new Set([wall.id, neighbor.id])
+  const otherWalls = (nodesByLevel.get(wall.parentId) ?? []).filter(
+    /** node 仅参与同层墙轴和弧端查询 */ (node) => node.type === wall.type && !moving.has(node.id),
+  )
+  const external = new Map([[wall.parentId, otherWalls]])
+  const previous = footprints.get(neighbor.id)
+  const obstacles = getFloorPlacementObstacles(snapshot, registry, wall.parentId, moving)
+  /* 弧墙按文档的平面独立性复核，其他构件即使提供弧带也使用实际高度 */
+  const planarArcs = new Map<string, ReturnType<typeof getAxisAlignedBounds>>()
+  for (const { nodeId, bounds } of obstacles) {
+    if (bounds.footprint?.arcBand && snapshot.nodes[nodeId]?.type === wall.type)
+      planarArcs.set(nodeId, { ...bounds, y: [0, 1] })
+  }
+
+  /** distance 是本次总位移，两面候选先一起收口，冲突时仍提供真实轮廓供预览 */
+  function validate(distance: number) {
+    const result = plan(distance)
+    if (result.status !== 'candidate') return result
+    const { replacements } = result
+    const joined = buildJoinedWallPlans(replacements)
+    /* 返回任何冲突预览前，两面墙都必须有可用的接角轮廓 */
+    for (const candidate of replacements) {
+      const footprint = joined.get(candidate.id)
+      if (!footprint || getSimpleRingWinding(footprint.outer) !== 1)
+        return { status: 'invalid' as const, reason: '无法生成有效的直角轮廓' }
+    }
+
+    const preview = { replacements, footprints: joined }
+    for (const candidate of replacements) {
+      const footprint = joined.get(candidate.id)!
+      const relation = getWallIndependence(candidate, external, footprints)
+      const contact = relation.connectedWallIds[0]
+      if (contact !== undefined)
+        return {
+          ...preview,
+          status: 'conflict' as const,
+          wallId: candidate.id,
+          nodeId: contact,
+          approximate: false,
+          reason: '推墙暂不支持形成新接点',
+        }
+
+      const volume = wallDefinition.getFloorPlacementVolume(candidate, footprint)
+      if (!volume) return { status: 'invalid' as const, reason: '无法计算墙体占用范围' }
+      const bounds = getAxisAlignedBounds(volume)
+      const planar = planarArcs.size ? { ...bounds, y: [0, 1] as const } : bounds
+      for (const obstacle of obstacles) {
+        const arc = planarArcs.get(obstacle.nodeId)
+        if (!overlapsFloorVolumes(arc ? planar : bounds, arc ?? obstacle.bounds)) continue
+        /* 仅被动伸缩的邻墙沿用绘墙规则，旧占地内未扩大的历史穿透不阻塞其他编辑 */
+        if (
+          candidate.id === neighbor.id &&
+          previous &&
+          snapshot.nodes[obstacle.nodeId]?.type !== wall.type &&
+          !obstacle.bounds.footprint?.arcBand &&
+          containedInSource(previous.outer, footprint.outer, getVolumeCorners(obstacle.bounds))
+        )
+          continue
+        return {
+          ...preview,
+          status: 'conflict' as const,
+          wallId: candidate.id,
+          nodeId: obstacle.nodeId,
+          approximate: obstacle.approximate === true,
+          reason: '推墙后与同层构件重叠',
+        }
+      }
+    }
+    return { ...preview, status: 'clear' as const }
+  }
+
+  return { status: 'ready' as const, plan, validate }
 }

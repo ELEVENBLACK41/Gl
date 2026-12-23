@@ -44,19 +44,19 @@ const placementCache = new WeakMap<
   ReturnType<typeof getNeighborBounds> & { references?: FloorPlanPoint[] }
 >()
 
-/* snapshot 的正式轮廓优先，legacyPlans 仅供未迁移的定义使用，movingNodeId 排除移动原件 */
+/** snapshot 与 registry 提供 levelId 的正式占用，movingNodeId 排除单件或整组原件，legacyPlans 仅供旧定义使用 */
 function getNeighborBounds(
   snapshot: SceneSnapshot,
   registry: NodeRegistry,
   levelId: string,
-  movingNodeId?: string,
+  movingNodeId?: string | ReadonlySet<string>,
   legacyPlans?: ReadonlyMap<string, FloorPlanPolygon>,
 ) {
   const { footprints, nodesByLevel, directPlacementOnly } = getFloorContext(snapshot, registry)
   const levelNodes = directPlacementOnly ? (nodesByLevel.get(levelId) ?? emptyLevel) : undefined
   const neighbors = []
   for (const node of levelNodes ?? Object.values(snapshot.nodes)) {
-    if (node.id === movingNodeId) continue
+    if (typeof movingNodeId === 'string' ? node.id === movingNodeId : movingNodeId?.has(node.id)) continue
 
     const definition = registry.get(node.type)
     const plans = definition?.buildFloorPlans ? footprints : legacyPlans
@@ -71,6 +71,16 @@ function getNeighborBounds(
     })
   }
   return { registry, levelId, movingNodeId, neighbors }
+}
+
+/** 按 snapshot 与 registry 收集占用 levelId 的构件，excludedIds 指定整组原件，由一次手势复用结果 */
+export function getFloorPlacementObstacles(
+  snapshot: SceneSnapshot,
+  registry: NodeRegistry,
+  levelId: string,
+  excludedIds: ReadonlySet<string>,
+): readonly { readonly nodeId: string; readonly bounds: FloorBounds; readonly approximate?: boolean }[] {
+  return getNeighborBounds(snapshot, registry, levelId, excludedIds).neighbors
 }
 
 /** snapshot 和 registry 提供同层占用，levelId 指定楼层，movingNodeId 排除原件，legacyPlans 兼容旧轮廓 */

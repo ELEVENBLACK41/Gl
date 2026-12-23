@@ -2,7 +2,7 @@
 
 # S3 扩展 A 连接直墙推墙与联动实施计划
 
-**状态　A1 已完成 · 下一轮 A2**　[返回 S3 主计划](../S3%20墙体选择、双视口编辑与弧墙实施计划（正在进行）.md#4-分轮交付) · [近期执行顺序](../../README.md#近期执行顺序) · [文件架构约定](../../文件架构约定.md)
+**状态　A2 已完成 · 下一轮 A3**　[返回 S3 主计划](../S3%20墙体选择、双视口编辑与弧墙实施计划（正在进行）.md#4-分轮交付) · [近期执行顺序](../../README.md#近期执行顺序) · [文件架构约定](../../文件架构约定.md)
 
 **用户验收主线**　画两面等高直墙组成 L 形 → 选中其中一面 → 从 2D 或 3D 拖动法向箭头 → 主墙平移，邻墙伸缩，远端不动 → 松手后两墙一起更新 → 一次撤销恢复原接角。A3 完成后才开放这条交互
 
@@ -58,7 +58,7 @@
 | [wall-move.ts](../../../packages/architecture/src/wall/wall-move.ts) | 准备阶段读取正式楼层上下文，复用有向中心线和法向。逐帧只计算两个原 ID 的候选，保留其余字段 |
 | [wall-move.test.ts](../../../packages/architecture/test/wall-move.test.ts) | 固定数值、端点顺序与退化回归，借用现有接角算法核对预期 |
 
-A1 仅供建筑包内验证。候选仍需 A2 校验才能用于正式编辑。保持当前连接墙交互限制，避免提前暴露未校验的命令
+A1、A2 仅供建筑包内验证。A1 的几何候选须交给 A2 校验，A3 再通过公开入口接入工具和正式提交。现阶段保持连接墙的交互限制
 
 ## A1 验收记录 · 2026-12-23
 
@@ -69,3 +69,26 @@ A1 仅供建筑包内验证。候选仍需 A2 校验才能用于正式编辑。�
 - 复验命令为 `pnpm exec vitest run packages/architecture/test/wall-move.test.ts`（8 项）、`pnpm test`（36 个文件、381 项）、`pnpm --filter @gl/architecture build`、`pnpm --filter @gl/architecture typecheck`、`pnpm lint:editor`，均通过。测试文件另经 TypeScript 严格检查
 - GPT-6.2 Sol High 独立只读 CR 指出的候选退化、角度误差放大、实际零位移和极薄墙长度容差均已补测修正。最后一例为 X 约 10¹² m、墙厚 2×10⁻⁸ m，Z 方向余长 1.2×10⁻⁸ m，必须拒绝
 - **交接 A2**　先用仅邻墙伸长撞到 Block 和仅新外角穿透两个场景验证。两面旧墙必须同时退出候选比较，再复核真实接角、原有邻接关系及其他占用。A1 的 `candidate` 不能直接提交
+
+## A2 验收记录 · 2026-12-23
+
+参考 Pascal [整组墙体变更](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/commands/structure/set-wall-geometry.ts#L51-L84)、[接角计算](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/systems/wall/wall-mitering.ts#L491-L501) 和 E-006、E-007。GL 在 A1 限定的孤立 L 接内只重算两面墙，第三墙形成新接点时拒绝，无需改动第三墙的正式轮廓
+
+| 实现 | 行为与复用 |
+| --- | --- |
+| [楼层占用查询](../../../packages/core/src/placement/check-floor-placement.ts)与 [core 入口](../../../packages/core/src/index.ts) | `getFloorPlacementObstacles` 复用单件摆放的楼层索引、注册表和正式轮廓，按 ID 集合同时排除两面旧墙，准备时收集一次。未声明父级即占用楼层时按实际占用层判断 |
+| [连接墙移动](../../../packages/architecture/src/wall/wall-move.ts) | `validate(distance)` 从原快照计算总位移，两墙共同生成接角，先核对两个简单环，再分墙检查第三墙接点与实际占用。弧墙端盖与弧带沿用文档独立性规则，普通构件按真实高度检查 |
+| [绘墙检查](../../../packages/architecture/src/wall/polygon-wall-network.ts) | 包内复用 `containedInSource`。仅对被动邻墙与普通非弧带构件，能确认交集仍在原墙占地内时放行历史穿透。主墙、新增接点及扩大的穿透仍拦截 |
+
+### 回归与测量
+
+- [墙体验证](../../../packages/architecture/test/wall-move.test.ts)以 A1 基准向下推 1 m。底面中心 (4,−0.5) 的小方块仅阻挡伸长的邻墙，(4.04,−1.075) 处边长 0.02 m 的方块避开两个平端，仅阻挡主墙外角。另验证固定墙的正式外角、第三墙接点、端盖、空弦、极低弧墙、贴面、异层、墙顶和回拖
+- [通用占用回归](../../../packages/core/test/floor-occupancy.test.ts)验证同时排除两原件、实际占用层和单件查询隔离。正式 Store 临时复验冲突后回拖，快照引用不变，发布次数为零
+- 固定原点偏移 (13,17)，两墙分别厚 0.20 和 0.35 m，逐度旋转 360 次，每次检查 −0.75、+0.75 和 +2.80 m，1080 组均通过。另在同层放置 1000 面远处直墙，Node 预热 50 次后测 200 次，单次校验中位约 0.23 ms，P95 约 0.72 ms。不含准备、渲染与正式提交
+- GPT-6.2 Sol High 独立只读 CR 发现冲突预览可能带有未检查的退化邻墙，以及被动邻墙未扩大的历史重叠误拦。两项先复现再修复，复核未发现阻断
+- **接触容差边界**　两面墙仍按各自占用体使用 1 微米接触容差。方块底面中心 (4.02,−1.02) 正压在斜缝时，边长 1.2 微米的方块对每面墙的穿透都不足容差，边长 2 微米时拦截。移动墙组与反向摆放方块结论一致。若改为合并外环判定，须同步复查反向摆放
+- `pnpm test` 通过 36 个文件、391 项用例，`pnpm lint:editor`、`pnpm --filter @gl/architecture... build`、core 和 architecture 类型检查及两份测试的严格类型检查均通过
+
+### 交接 A3
+
+两侧共享一次 `prepareWallCornerMove` 的 `validate(distance)`。只有 `clear` 可在确认时复核后提交。`clear` 和 `conflict` 都带两面墙的 `replacements` 与 `footprints`，冲突额外提供受阻墙 `wallId`、障碍 `nodeId`、原因及近似标记。`invalid` 无可用轮廓，`unchanged` 不记历史。松手时检查最新快照和工作层，通过后按原 ID 整组发布一次
