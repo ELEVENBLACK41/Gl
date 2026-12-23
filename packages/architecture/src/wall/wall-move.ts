@@ -1,4 +1,4 @@
-/** 从等高直墙的 L 接、U 形和矩形生成推移候选，复核接角、新增接点与整组占用 */
+/** 沿等高直墙的原邻墙方向求推移交点，复核接角、新增接点与整组占用 */
 /* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -14,20 +14,48 @@ import {
 } from '@gl/core'
 import { wallDefinition } from './definition.js'
 import { getWallGeometry } from './geometry.js'
-import { buildJoinedWallPlans } from './joins.js'
+import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
 import { containedInSource } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 import { getWallCorner, getWallIndependence, wallJunctionTolerance } from './wall-junctions.js'
 
-/** a、b 为两墙的单位法向，判定精度与 joinRightAngle 的单位方向点积一致 */
+/* 单位方向的舍入容差与接角计算 joinRightAngle 一致 */
+const directionTolerance = 1e-10
+
+/** a、b 为两墙的单位法向，以点积判断两墙是否垂直 */
 function isRightAngle(a: FloorPlanPoint, b: FloorPlanPoint) {
-  return Math.abs(a[0] * b[0] + a[1] * b[1]) <= 1e-10
+  return Math.abs(a[0] * b[0] + a[1] * b[1]) <= directionTolerance
 }
 
 /** length 是可用墙长，thickness 为对侧墙厚，舍入余量同时受墙厚比例和接点精度限制 */
 function fitsCorner(length: number, thickness: number) {
   const rounding = Math.min(wallJunctionTolerance, thickness * 1e-10)
   return length > wallJunctionTolerance && length >= thickness - rounding
+}
+
+/** wall 的两条纵边必须仍在原半厚偏移线上，footprint 中被限长截短的斜角不能当成完整墙面 */
+function hasFullFaces(wall: WallNode, footprint?: WallFootprint) {
+  const axis = getWallGeometry(wall)
+  if (!axis || footprint?.sideEdges?.length !== 2) return false
+  const [nx, nz] = axis.normal
+  /** point 在有向中心线左侧为正，右侧为负 */
+  function offset(point: FloorPlanPoint) {
+    return (point[0] - wall.start[0]) * nx + (point[1] - wall.start[1]) * nz
+  }
+  for (const [index, edge] of footprint.sideEdges.entries()) {
+    const from = footprint.outer[edge]!
+    const to = footprint.outer[edge + 1]!
+    /* 接角轮廓先沿 B 面正向走，再沿 A 面反向返回 */
+    const sign = index === 0 ? 1 : -1
+    const length = sign * ((to[0] - from[0]) * nz - (to[1] - from[1]) * nx)
+    if (
+      length <= wallJunctionTolerance ||
+      Math.abs(offset(from) + sign * axis.halfThickness) > wallJunctionTolerance ||
+      Math.abs(offset(to) + sign * axis.halfThickness) > wallJunctionTolerance
+    )
+      return false
+  }
+  return true
 }
 
 /** wallId 指定主墙，snapshot 与 registry 只在准备时解析一次楼层关系 */
@@ -53,38 +81,74 @@ export function prepareWallCornerMove(
   const [nx, nz] = main.normal
   const length = main.length
   const neighbors = links.map(/** 每个连接端只对应一面邻墙 */ ({ neighbor }) => neighbor)
+  const guides: Array<
+    (typeof links)[number] & {
+      right: boolean
+      farRight: boolean
+      normal: FloorPlanPoint
+      dx: number
+      dz: number
+    }
+  > = []
+  let oblique = false
   let toward = 0
-  for (const { neighbor, endpoint, fixed } of links) {
+  for (const link of links) {
+    const { neighbor, endpoint, fixed } = link
     const side = getWallGeometry(neighbor)
-    if (
-      !side ||
-      !isRightAngle(main.normal, side.normal) ||
-      (back && !isRightAngle(back.normal, side.normal))
-    )
-      return { status: 'invalid' as const, reason: '仅支持直角推墙' }
-    if (
-      !fitsCorner(length, neighbor.thickness) ||
-      (back && !fitsCorner(back.length, neighbor.thickness))
-    )
-      return { status: 'invalid' as const, reason: '横向墙过短，无法保持完整直角' }
-    /* 原远端已被半段限长截短时，伸长会改变未参与写入的对边轮廓 */
-    if (opposite && !fitsCorner(side.length, opposite.thickness))
-      return { status: 'invalid' as const, reason: '邻墙过短，无法固定对边接角' }
+    if (!side) return { status: 'invalid' as const, reason: '邻墙尺寸无效' }
     const joint = wall[endpoint]
-    const sign = Math.sign((fixed[0] - joint[0]) * nx + (fixed[1] - joint[1]) * nz)
+    const x = fixed[0] - joint[0]
+    const z = fixed[1] - joint[1]
+    const depth = x * nx + z * nz
+    /* 法向每推 1 m，端点沿邻墙最多走 10 m，避免近乎平行时交点失控 */
+    if (Math.abs(depth) / side.length < 0.1 - directionTolerance)
+      return { status: 'invalid' as const, reason: '主墙与邻墙近乎平行，无法稳定推墙' }
+    const sign = Math.sign(depth)
     if (toward && sign !== toward)
       return { status: 'invalid' as const, reason: '两侧邻墙须朝同一侧延伸' }
     toward = sign
+    const right = isRightAngle(main.normal, side.normal)
+    const farRight = !!back && isRightAngle(back.normal, side.normal)
+    oblique ||= !right || (!!back && !farRight)
+    /* 对边按主墙起点侧到终点侧定向，凹角和共线续接留给后续墙网规划 */
+    if (back) {
+      const farDepth = (x * back.normal[0] + z * back.normal[1]) * (corner.forward ? 1 : -1)
+      if (farDepth * sign <= wallJunctionTolerance)
+        return { status: 'invalid' as const, reason: '四边形暂仅支持凸角推墙' }
+    }
+    if (
+      (right && !fitsCorner(length, neighbor.thickness)) ||
+      (back && farRight && !fitsCorner(back.length, neighbor.thickness))
+    )
+      return { status: 'invalid' as const, reason: '横向墙过短，无法保持完整直角' }
+    /* 原远端已被半段限长截短时，伸长会改变未参与写入的对边轮廓 */
+    if (opposite && farRight && !fitsCorner(side.length, opposite.thickness))
+      return { status: 'invalid' as const, reason: '邻墙过短，无法固定对边接角' }
+    guides.push({
+      ...link,
+      right,
+      farRight,
+      normal: side.normal,
+      dx: right ? nx : x / depth,
+      dz: right ? nz : z / depth,
+    })
   }
 
   const width = neighbors.reduce(
     /** sum 累加两侧向内占用的半墙厚 */ (sum, side) => sum + side.thickness / 2,
     0,
   )
-  if (links.length === 2 && length - width <= wallJunctionTolerance)
+  if (!oblique && links.length === 2 && length - width <= wallJunctionTolerance)
     return { status: 'invalid' as const, reason: '两侧邻墙之间没有净宽' }
+  if (oblique) {
+    const local = opposite ? [wall, ...neighbors, opposite] : [wall, ...neighbors]
+    for (const original of local) {
+      if (!hasFullFaces(original, footprints.get(original.id)))
+        return { status: 'invalid' as const, reason: '原接角已截短，无法保持墙面净长' }
+    }
+  }
 
-  /** distance 是从按下时起算的 A 面法向总位移，两端使用同一偏移，各自保留远端 */
+  /** distance 是从按下时起算的 A 面法向总位移，自由端平移，连接端与原邻墙轴线求交 */
   function plan(distance: number) {
     if (!Number.isFinite(distance)) return { status: 'invalid' as const, reason: '推墙距离无效' }
     if (Math.abs(distance) < 1e-6) return { status: 'unchanged' as const }
@@ -95,6 +159,10 @@ export function prepareWallCornerMove(
       start: [wall.start[0] + dx, wall.start[1] + dz],
       end: [wall.end[0] + dx, wall.end[1] + dz],
     }
+    for (const { endpoint, dx, dz } of guides) {
+      const joint = wall[endpoint]
+      moved[endpoint] = [joint[0] + dx * distance, joint[1] + dz * distance]
+    }
     if (
       moved.start[0] === wall.start[0] &&
       moved.start[1] === wall.start[1] &&
@@ -104,32 +172,46 @@ export function prepareWallCornerMove(
       return { status: 'unchanged' as const }
 
     const a = getWallGeometry(moved)
-    if (!a || Math.abs(a.length - length) > wallJunctionTolerance)
-      return { status: 'invalid' as const, reason: '当前位移无法保持墙长' }
+    if (
+      !a ||
+      a.length <= wallJunctionTolerance ||
+      a.normal[0] * nx + a.normal[1] * nz <= 0 ||
+      (oblique && Math.abs(a.normal[0] * nz - a.normal[1] * nx) > directionTolerance) ||
+      (!oblique && Math.abs(a.length - length) > wallJunctionTolerance)
+    )
+      return { status: 'invalid' as const, reason: '主墙过短或无法保持原方向' }
 
     const replacements = [moved]
-    for (const { neighbor, endpoint, neighborEndpoint, fixed } of links) {
+    for (const { neighbor, endpoint, neighborEndpoint, fixed, right, farRight, normal } of guides) {
       const next = moved[endpoint]
       /* 从实际新接点量到固定端，不能用无向长度放行翻转后的邻墙 */
       const remaining = toward * ((fixed[0] - next[0]) * nx + (fixed[1] - next[1]) * nz)
       if (remaining <= 0) return { status: 'invalid' as const, reason: '不能推至或越过邻墙远端' }
       if (
+        !oblique &&
         opposite &&
         remaining <= (wall.thickness + opposite.thickness) / 2 + wallJunctionTolerance
       )
         return { status: 'invalid' as const, reason: '推墙后矩形没有净深' }
-      if (!fitsCorner(remaining, Math.max(wall.thickness, opposite?.thickness ?? 0)))
-        return { status: 'invalid' as const, reason: '邻墙过短，无法保持完整直角' }
-
       const linked = { ...neighbor, [neighborEndpoint]: next }
       const b = getWallGeometry(linked)
       if (
         !b ||
-        !fitsCorner(a.length, neighbor.thickness) ||
-        !isRightAngle(a.normal, b.normal) ||
-        (back && !isRightAngle(back.normal, b.normal))
+        b.length <= wallJunctionTolerance ||
+        (!right && Math.abs(normal[0] * b.normal[1] - normal[1] * b.normal[0]) > directionTolerance)
       )
-        return { status: 'invalid' as const, reason: '当前位移无法保持直角' }
+        return { status: 'invalid' as const, reason: '邻墙过短或无法保持原接角' }
+      if (
+        (right &&
+          (!fitsCorner(a.length, neighbor.thickness) ||
+            !fitsCorner(b.length, wall.thickness) ||
+            !isRightAngle(a.normal, b.normal))) ||
+        (back &&
+          opposite &&
+          farRight &&
+          (!fitsCorner(b.length, opposite.thickness) || !isRightAngle(back.normal, b.normal)))
+      )
+        return { status: 'invalid' as const, reason: '当前位移无法保持完整直角' }
       replacements.push(linked)
     }
     /* getWallCorner 保证主墙至少有一面邻墙，首项始终为主墙 */
@@ -171,7 +253,9 @@ export function prepareWallCornerMove(
     for (const candidate of local) {
       const footprint = joined.get(candidate.id)
       if (!footprint || getSimpleRingWinding(footprint.outer) !== 1)
-        return { status: 'invalid' as const, reason: '无法生成有效的直角轮廓' }
+        return { status: 'invalid' as const, reason: '无法生成有效的接角轮廓' }
+      if (oblique && !hasFullFaces(candidate, footprint))
+        return { status: 'invalid' as const, reason: '墙面净长不足，无法保持完整斜接' }
     }
 
     occupancy ??= collectObstacles()

@@ -561,7 +561,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           ? '请拖动墙面箭头，邻墙将同步伸缩'
           : relation.hasAttachments
             ? '挂载墙暂不支持移动'
-            : '连接墙暂不支持独立移动',
+            : corner?.reason ?? '连接墙暂不支持独立移动',
     },
     title: getWallTitle(levels.snapshot, wall.id),
     content: display(

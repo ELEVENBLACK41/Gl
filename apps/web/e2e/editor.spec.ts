@@ -1171,20 +1171,23 @@ test('S3-A3 等高直角推墙同步预览，取消和撤销恢复两面墙', as
   await expect(linked).toHaveAttribute('d', saved)
 })
 
-for (const shape of ['Wall', 'Rectangle'] as const) {
-  /** page 用独立直墙画 U 形或用矩形工具闭合，逐帧核对各 ID 对应的路径 */
-  test(`S3-A4 ${shape} 两端同步推移，取消与历史保持对边和远端`, async ({ page }) => {
+for (const shape of ['Wall', 'Rectangle', 'Triangle'] as const) {
+  const triangle = shape === 'Triangle'
+  /** page 用独立直墙画 U 形、三角形或用矩形工具闭合，逐帧核对各 ID 对应的路径 */
+  test(`S3-${triangle ? 'A5' : 'A4'} ${shape} 两端同步推移，取消与历史保持对边和远端`, async ({ page }) => {
     await page.goto('/editor')
     await page.getByRole('button', { name: 'Split' }).click()
     const plan = page.getByRole('group', { name: '场地平面图' })
     const scene = page.getByLabel('3D 视图')
-    const tool = page.getByRole('button', { name: shape, exact: true })
+    const tool = page.getByRole('button', { name: triangle ? 'Wall' : shape, exact: true })
     if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
     await tool.click()
     const closed = shape === 'Rectangle'
     const points = closed
       ? [[140, 450], [355, 592]]
-      : [[140, 450], [355, 450], [355, 450], [355, 592], [140, 592], [140, 450]]
+      : triangle
+        ? [[140, 450], [355, 450], [355, 450], [247, 592], [247, 592], [140, 450]]
+        : [[140, 450], [355, 450], [355, 450], [355, 592], [140, 592], [140, 450]]
     for (const [x, y] of points) await plan.click({ position: { x: x!, y: y! } })
     await page.keyboard.press('Escape')
     const paths = plan.locator('[data-plan-node-id] path')
@@ -1208,7 +1211,8 @@ for (const shape of ['Wall', 'Rectangle'] as const) {
     const id = await panel.getAttribute('data-inspector-node-id')
     const lengths = panel.getByText(/^(起点|终点)邻墙长$/).locator('..')
     await expect(lengths).toHaveCount(2)
-    await expect(lengths).toContainText(['4.000 m', '4.000 m'])
+    const originalLength = triangle ? '5.000 m' : '4.000 m'
+    await expect(lengths).toContainText([originalLength, originalLength])
     await expect(page.locator('[data-resize-face],[data-edit-endpoint],[data-curve-offset-handle]')).toHaveCount(0)
     const undo = page.getByRole('button', { name: '撤销', exact: true })
     for (const view of [plan, scene]) {
@@ -1220,7 +1224,14 @@ for (const shape of ['Wall', 'Rectangle'] as const) {
       await page.mouse.move(x, y)
       await page.mouse.down()
       await page.mouse.move(x, y + 24, { steps: 3 })
-      await expect(lengths).toContainText([/3\.\d+ m/, /3\.\d+ m/])
+      const shortened = triangle ? /4\.\d+ m/ : /3\.\d+ m/
+      await expect(lengths).toContainText([shortened, shortened])
+      if (triangle) {
+        /* 两侧投影比例不同，推移后相似三角形的底边与腰长仍为 6:5 */
+        const arm = Number.parseFloat(await lengths.first().locator('span').last().innerText())
+        const base = panel.locator('dt:text-is("中心线长度") + dd')
+        expect(Math.abs(Number.parseFloat(await base.innerText()) - arm * 6 / 5)).toBeLessThan(0.006)
+      }
       const draft = await geometry()
       const changed = Object.keys(initial).filter(/** key 是原墙 ID */ (key) => initial[key] !== draft[key])
       expect(changed).toHaveLength(3)

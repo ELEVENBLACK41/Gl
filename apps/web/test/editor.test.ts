@@ -663,6 +663,34 @@ test('A4 矩形推边共用两端预览，对边不写入且三墙只发布一�
   }
 })
 
+test('A5 三角形推边一次发布，重开后沿原斜率推回', /** 使用多边形工具生成正式墙网，越过顶点不写入 */ () => {
+  const { level, registry, store, operations } = session()
+  const triangle = [[0, 0], [6, 0], [3, 4]] as const
+  expect(operations.commitPolygon(level, triangle, triangle[0])).toBeNull()
+  const before = store.getState()
+  const walls = getSceneLevels(before, registry, level).levelNodes.filter(
+    /** node 只取正式墙 */ (node) => node.type === wallDefinition.type,
+  )
+  const [main, right, left] = walls
+  if (!main || !right || !left) throw new Error('未生成三面墙')
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  expect(operations.commitWallCornerMove(before, main.id, 4.1)).toBe(false)
+  expect(store.getState()).toBe(before)
+  expect(operations.commitWallCornerMove(before, main.id, 0.5)).toBe(true)
+  expect(publish).toHaveBeenCalledTimes(1)
+  stop()
+  const after = store.getState()
+  expect(after.nodes[main.id]).toEqual({ ...main, start: [0.375, 0.5], end: [5.625, 0.5] })
+  expect(after.nodes[right.id]).toEqual({ ...right, start: [5.625, 0.5] })
+  expect(after.nodes[left.id]).toEqual({ ...left, end: [0.375, 0.5] })
+  expectHistoryRoundTrip(store, [before, after])
+  const restored = openSceneFile(serializeSceneFile(after), registry)
+  const commands = createEditorOperations(restored, registry, /** 恢复工作层 */ () => level)
+  expect(commands.commitWallCornerMove(restored.getState(), main.id, -0.5)).toBe(true)
+  for (const wall of walls) expect(restored.getState().nodes[wall.id]).toEqual(wall)
+})
+
 test('推墙只发布一次，过期、回原位、切层和取消不写入', /** 两端共用同一位移，撤销恢复原墙 */ () => {
   const { level, store, registry, operations, selection, upper } = session()
   const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 2.7 })

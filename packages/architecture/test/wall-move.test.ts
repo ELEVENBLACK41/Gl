@@ -1,4 +1,4 @@
-/** 核对等高直墙 L 接、U 形和矩形的端点联动、真实接角与整组占用 */
+/** 核对等高直墙直角与斜接推墙的端点联动、真实接角与整组占用 */
 /* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -143,6 +143,18 @@ test('旋转与平移产生的舍入尾差不改变完整内角的临界值', /*
   }
 })
 
+test('大坐标下缩到临界长度仍保持直角时允许推墙', /** 不能把推前和推后的两次舍入差叠加为斜接偏转 */ () => {
+  const angle = (42 * Math.PI) / 180
+  const c = Math.cos(angle)
+  const s = Math.sin(angle)
+  const x = 100000
+  const a: WallNode = { ...main, start: [x, x], end: [x + 4 * c, x + 4 * s], thickness: 0.02 }
+  const b: WallNode = { ...side, start: a.end, end: [x + 4 * c - 3 * s, x + 4 * s + 3 * c] }
+  const move = prepare(a, b)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  expect(move.validate(2.98).status).toBe('clear')
+})
+
 test('大位移使斜墙两个端点舍入到同一点时拒绝候选', /** 输入仍为有限数，实际墙轴已退化 */ () => {
   const plan = planner({ ...main, end: [3, 4] }, { ...side, start: [3, 4], end: [-1, 7] })
   expect(plan(-1e20).status).toBe('invalid')
@@ -164,13 +176,13 @@ test('邻墙缩短放大角度尾差时拒绝转为斜接', /** 原墙满足直�
   expect(plan(2.8).status).toBe('invalid')
 })
 
-test('只接受互为唯一邻墙的等高直角，拒绝近似共点和墙身交点', /** 同层不同连接关系必须分别判定 */ () => {
+test('只接受无分支的等高端接，拒绝近似共点和墙身交点', /** 同层不同连接关系必须分别判定 */ () => {
   expect(prepare(main).status).toBe('invalid')
   for (const patch of [
     { height: 2 },
     { parentId: 'other' },
     { curveOffset: 0.5 },
-    { end: [5, 3] },
+    { end: [7, 0.001] },
     { end: [7, 0] },
     { start: [4, 1e-9] },
     { start: [4, -1] },
@@ -184,7 +196,6 @@ test('只接受互为唯一邻墙的等高直角，拒绝近似共点和墙身�
     expect(prepare(main, side, { id: 'opening', type: 'fixture', parentId }).status).toBe('invalid')
   }
   for (const start of [
-    [0, 0],
     [4, 0],
     [4, 3],
     [4, 1],
@@ -436,4 +447,101 @@ test('A4 拒绝错向、外部分支、不完整闭环及带挂载的对边', /*
   expect(
     prepare(main, side, left, back, { id: 'fixture', type: 'test', parentId: 'back' }).status,
   ).toBe('invalid')
+})
+
+test('A5 三角形推边保留顶点、斜率与两面净长，反向存储结果一致', /** 两腰长 5 m，底角半角余切为 2 */ () => {
+  const base: WallNode = { ...main, end: [6, 0] }
+  const a: WallNode = { ...left, start: [3, 4], thickness: 0.2 }
+  const b: WallNode = { ...side, start: base.end, end: a.start }
+  for (const sign of [1, -1]) {
+    const move =
+      sign === 1
+        ? prepare(base, a, b)
+        : prepare({ ...b, start: b.end, end: b.start }, a, {
+            ...base,
+            start: base.end,
+            end: base.start,
+          })
+    if (move.status !== 'ready') throw new Error(move.reason)
+    for (const d of [3.8, 4, 4.1]) expect(move.validate(sign * d).status).toBe('invalid')
+    for (const d of [-0.5, 0.5]) {
+      const next = move.validate(sign * d)
+      if (next.status !== 'clear') throw new Error(next.reason)
+      const [moved, first, second] = next.replacements
+      const x = d * 0.75
+      expect(moved.start).toEqual([sign === 1 ? x : 6 - x, d])
+      expect(moved.end).toEqual([sign === 1 ? 6 - x : x, d])
+      expect(first.end).toBe(moved.start)
+      expect(sign === 1 ? second!.start : second!.end).toBe(moved.end)
+      const outer = next.footprints.get(base.id)!.outer
+      expect(Math.abs(outer[1]![0] - outer[0]![0])).toBeCloseTo(6 - 2 * x + sign * 0.4, 10)
+      expect(Math.abs(outer[2]![0] - outer[3]![0])).toBeCloseTo(6 - 2 * x - sign * 0.4, 10)
+    }
+  }
+})
+
+test('A5 锐角与钝角保留邻墙方向，自由端只沿法向移动', /** 斜接越过固定端或延伸撞物时拒绝 */ () => {
+  for (const x of [3, 5]) {
+    const arm: WallNode = { ...side, end: [x, 3] }
+    const block = obstacle(4 - (x - 4) / 6, -0.5)
+    const move = prepare(main, arm, block)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    expect(move.validate(-1)).toMatchObject({
+      status: 'conflict',
+      wallId: arm.id,
+      nodeId: block.id,
+    })
+    expect(move.validate(3.1).status).toBe('invalid')
+    expect(move.validate(1.5)).toMatchObject({
+      status: 'clear',
+      replacements: [{ start: [0, 1.5], end: [(4 + x) / 2, 1.5] }, { end: [x, 3] }],
+    })
+  }
+})
+
+test('A5 位移放大十倍的临界斜接提交后仍可反推', /** 重新读取缩短后的邻墙，角度舍入不能锁住原墙 */ () => {
+  const arm: WallNode = { ...side, end: [4 + Math.sqrt(99), 1] }
+  const move = prepare(main, arm)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  const next = move.validate(0.3)
+  if (next.status !== 'clear') throw new Error(next.reason)
+  const reopened = prepare(...next.replacements)
+  if (reopened.status !== 'ready') throw new Error(reopened.reason)
+  const restored = reopened.validate(-0.3)
+  if (restored.status !== 'clear') throw new Error(restored.reason)
+  expect(restored.replacements[0].end[0]).toBeCloseTo(4, 10)
+  expect(prepare(main, { ...arm, end: [14, 1] })).toMatchObject({
+    status: 'invalid',
+    reason: expect.stringContaining('近乎平行'),
+  })
+})
+
+test('A5 只允许唯一斜接，不能把同端分支、两臂交叉或近邻当成三角形', /** 交换枚举顺序也不允许任选一条分支 */ () => {
+  const arm: WallNode = { ...left, start: [6, 5], thickness: 0.2 }
+  const fork: WallNode = { ...side, id: 'fork', end: [5, 3] }
+  expect(prepare(main, arm, side).status).toBe('ready')
+  for (const group of [
+    [main, side, fork],
+    [fork, side, main],
+  ]) {
+    expect(prepare(...group).status).toBe('invalid')
+  }
+  expect(prepare(main, arm, { ...side, end: [4, 4] }).status).toBe('invalid')
+  expect(prepare(main, arm, { ...side, end: [6, 5 + 1e-9] }).status).toBe('invalid')
+})
+
+test('A5 梯形斜边固定对边，开口两臂延长至交叉前就须保留净宽', /** 外推收窄时不可让主墙翻向 */ () => {
+  const a: WallNode = { ...left, start: [-2, 3] }
+  const b: WallNode = { ...side, end: [6, 3] }
+  const c: WallNode = { ...back, start: b.end, end: a.start }
+  for (const extra of [[], [c]]) {
+    const move = prepare(b, ...extra, main, a)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    for (const d of [-3.1, -3, -2.95]) expect(move.validate(d).status).toBe('invalid')
+    const result = move.validate(0.75)
+    if (result.status !== 'clear') throw new Error(result.reason)
+    expect(result.replacements[0]).toMatchObject({ start: [-0.5, 0.75], end: [4.5, 0.75] })
+    if (extra.length)
+      expect(result.footprints.get(c.id)).toEqual(buildJoinedWallPlans([main, a, b, c]).get(c.id))
+  }
 })
