@@ -1253,6 +1253,58 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle'] as const) {
   })
 }
 
+for (const shape of ['T', 'X'] as const) {
+  /** page 逐笔画两轴，选中左半段，验证另一半和支墙在同一帧改变 */
+  test(`S3-A6 ${shape} 接推墙保留分段、同步预览与一步撤销`, async ({ page }) => {
+    await page.goto('/editor')
+    await page.getByRole('button', { name: 'Split' }).click()
+    const plan = page.getByRole('group', { name: '场地平面图' })
+    const scene = page.getByLabel('3D 视图')
+    const tool = page.getByRole('button', { name: 'Wall', exact: true })
+    if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+    await tool.click()
+    const points = [[140, 450], [355, 450], [247, shape === 'T' ? 450 : 343], [247, 557]] as const
+    for (const [x, y] of points) await plan.click({ position: { x, y } })
+    await page.keyboard.press('Escape')
+    const paths = plan.locator('[data-plan-node-id] path')
+    await expect(paths).toHaveCount(shape === 'T' ? 3 : 4)
+    /** 以正式墙 ID 对照拖动、取消和历史恢复的每一条路径 */
+    function geometry() {
+      return paths.evaluateAll(/** elements 为当前工作层的墙带 */ (elements) =>
+        Object.fromEntries(elements.map(/** path 的父组保留原 ID */ (path) =>
+          [path.parentElement!.getAttribute('data-plan-node-id')!, path.getAttribute('d')!],
+        )),
+      )
+    }
+    const original = await geometry()
+    await plan.click({ position: { x: 190, y: 450 } })
+    const panel = scene.locator('[data-inspector-node-id]')
+    await expect(panel.getByText(/^同轴联动/)).toHaveCount(1)
+    await expect(panel.getByText(/^伸缩/)).toHaveCount(shape === 'T' ? 1 : 2)
+    for (const view of [plan, scene]) {
+      const arrow = view.locator('[data-move-face="A"]')
+      await expect(arrow).toBeVisible()
+      const rect = (await arrow.boundingBox())!
+      const x = rect.x + rect.width / 2
+      const y = rect.y + rect.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x, y + 18, { steps: 3 })
+      await expect.poll(geometry).not.toEqual(original)
+      const draft = await geometry()
+      expect(Object.keys(draft).sort()).toEqual(Object.keys(original).sort())
+      for (const id of Object.keys(original)) expect(draft[id]).not.toBe(original[id])
+      if (view === plan) await page.keyboard.press('Escape')
+      await page.mouse.up()
+      if (view === scene) {
+        await expect.poll(geometry).toEqual(draft)
+        await page.getByRole('button', { name: '撤销', exact: true }).click()
+      }
+      await expect.poll(geometry).toEqual(original)
+    }
+  })
+}
+
 /** page 在分屏中依次从平面和三维推墙，验证投影方向、取消与一步撤销 */
 test('S3-3 双侧箭头平移原墙，圆点保持调厚语义', async ({ page }) => {
   await page.goto('/editor')

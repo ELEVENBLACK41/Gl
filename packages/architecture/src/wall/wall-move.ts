@@ -3,6 +3,7 @@
 
 import {
   type FloorPlanPoint,
+  type FloorPlanPolygon,
   getAxisAlignedBounds,
   getFloorContext,
   getFloorPlacementObstacles,
@@ -17,6 +18,12 @@ import { getWallGeometry } from './geometry.js'
 import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
 import { containedInSource } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
+import {
+  getBranchRings,
+  hasBranchJoin,
+  hasBranchOutline,
+  prepareWallBranchMove,
+} from './wall-branch-move.js'
 import { getWallCorner, getWallIndependence, wallJunctionTolerance } from './wall-junctions.js'
 
 /* 单位方向的舍入容差与接角计算 joinRightAngle 一致 */
@@ -58,21 +65,12 @@ function hasFullFaces(wall: WallNode, footprint?: WallFootprint) {
   return true
 }
 
-/** wallId 指定主墙，snapshot 与 registry 只在准备时解析一次楼层关系 */
-export function prepareWallCornerMove(
-  wallId: string,
-  snapshot: SceneSnapshot,
-  registry: NodeRegistry,
+/** wall 是主墙，corner 包含单端或双端邻墙，footprints 用于检查原接角 */
+function prepareEndMove(
+  wall: WallNode,
+  corner: NonNullable<ReturnType<typeof getWallCorner>>,
+  footprints: ReadonlyMap<string, FloorPlanPolygon>,
 ) {
-  const source = snapshot.nodes[wallId]
-  if (source?.type !== WallNodeSchema.shape.type.value)
-    return { status: 'invalid' as const, reason: '未找到目标墙体' }
-
-  const wall = source as WallNode
-  const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
-  const corner = getWallCorner(wall, nodesByLevel, footprints)
-  if (!corner) return { status: 'invalid' as const, reason: '仅支持无挂载、无分支的等高直墙端接' }
-
   const { links, opposite } = corner
   const main = getWallGeometry(wall)
   const back = opposite && getWallGeometry(opposite)
@@ -150,8 +148,6 @@ export function prepareWallCornerMove(
 
   /** distance 是从按下时起算的 A 面法向总位移，自由端平移，连接端与原邻墙轴线求交 */
   function plan(distance: number) {
-    if (!Number.isFinite(distance)) return { status: 'invalid' as const, reason: '推墙距离无效' }
-    if (Math.abs(distance) < 1e-6) return { status: 'unchanged' as const }
     const dx = nx * distance
     const dz = nz * distance
     const moved: WallNode = {
@@ -221,7 +217,40 @@ export function prepareWallCornerMove(
     } as const
   }
 
-  /* 对边参与局部收口和占用复核，只有主墙和两端邻墙退出原件比较 */
+  return { status: 'ready' as const, neighbors, oblique, plan }
+}
+
+/** wallId 指定主墙，snapshot 与 registry 只在准备时解析一次楼层关系 */
+export function prepareWallCornerMove(
+  wallId: string,
+  snapshot: SceneSnapshot,
+  registry: NodeRegistry,
+) {
+  const source = snapshot.nodes[wallId]
+  if (source?.type !== WallNodeSchema.shape.type.value)
+    return { status: 'invalid' as const, reason: '未找到目标墙体' }
+
+  const wall = source as WallNode
+  const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
+  const corner = getWallCorner(wall, nodesByLevel, footprints)
+  const prepared = corner
+    ? prepareEndMove(wall, corner, footprints)
+    : prepareWallBranchMove(wall, nodesByLevel, footprints)
+  if (prepared.status !== 'ready') return prepared
+  const { neighbors, plan: generate } = prepared
+  const roles = 'roles' in prepared ? prepared.roles : undefined
+  const passive = 'passive' in prepared ? prepared.passive : undefined
+  const oblique = 'oblique' in prepared && prepared.oblique
+  const opposite = corner?.opposite
+
+  /** distance 为当前帧总位移，两类墙组共用无效输入和回原位判定 */
+  function plan(distance: number) {
+    if (!Number.isFinite(distance)) return { status: 'invalid' as const, reason: '推墙距离无效' }
+    if (Math.abs(distance) < 1e-6) return { status: 'unchanged' as const }
+    return generate(distance)
+  }
+
+  /* 对边参与局部收口和占用复核，只有联动墙组退出原件比较 */
   const moving = new Set([wall.id, ...neighbors.map(/** side 保留原 ID */ (side) => side.id)])
   const otherWalls = (nodesByLevel.get(wall.parentId) ?? []).filter(
     /** node 排除已确认的连接关系 */ (node) =>
@@ -252,7 +281,12 @@ export function prepareWallCornerMove(
     /* 冲突预览也必须保留所有接角，包括邻墙固定端与对边的接缝 */
     for (const candidate of local) {
       const footprint = joined.get(candidate.id)
-      if (!footprint || getSimpleRingWinding(footprint.outer) !== 1)
+      if (roles && !hasBranchJoin(candidate, local, footprint))
+        return { status: 'invalid' as const, reason: '推墙后无法保留原分支接角' }
+      if (
+        !footprint ||
+        (roles ? !hasBranchOutline(footprint) : getSimpleRingWinding(footprint.outer) !== 1)
+      )
         return { status: 'invalid' as const, reason: '无法生成有效的接角轮廓' }
       if (oblique && !hasFullFaces(candidate, footprint))
         return { status: 'invalid' as const, reason: '墙面净长不足，无法保持完整斜接' }
@@ -286,12 +320,33 @@ export function prepareWallCornerMove(
         /* 仅被动伸缩的邻墙沿用绘墙规则，旧占地内未扩大的历史穿透不阻塞其他编辑 */
         if (
           candidate.id !== wall.id &&
+          roles?.get(candidate.id) !== 'translate' &&
           previous &&
           snapshot.nodes[obstacle.nodeId]?.type !== wall.type &&
-          !obstacle.bounds.footprint?.arcBand &&
-          containedInSource(previous.outer, footprint.outer, getVolumeCorners(obstacle.bounds))
-        )
-          continue
+          !obstacle.bounds.footprint?.arcBand
+        ) {
+          const corners = getVolumeCorners(obstacle.bounds)
+          if (passive) {
+            /* 按实际发生碰撞的臂复核，历史重叠不能覆盖接缝移动后新增的穿透 */
+            const unchanged = getBranchRings(footprint).every(
+              /** outer 是候选被动墙的一臂 */ (outer) => {
+                if (outer !== footprint.outer) {
+                  const arm = getAxisAlignedBounds({
+                    footprint: { outer },
+                    minY: 0,
+                    maxY: candidate.height,
+                  })
+                  if (!overlapsFloorVolumes(arm, obstacle.bounds)) return true
+                }
+                return passive.some(
+                  /** original 为移动前同轴的一臂 */ (original) =>
+                    containedInSource(original, outer, corners),
+                )
+              },
+            )
+            if (unchanged) continue
+          } else if (containedInSource(previous.outer, footprint.outer, corners)) continue
+        }
         return {
           ...preview,
           status: 'conflict' as const,
@@ -305,5 +360,5 @@ export function prepareWallCornerMove(
     return { ...preview, status: 'clear' as const }
   }
 
-  return { status: 'ready' as const, neighbor: neighbors[0]!, neighbors, plan, validate }
+  return { status: 'ready' as const, neighbor: neighbors[0]!, neighbors, roles, plan, validate }
 }

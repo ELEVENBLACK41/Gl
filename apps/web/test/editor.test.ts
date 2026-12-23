@@ -691,6 +691,75 @@ test('A5 三角形推边一次发布，重开后沿原斜率推回', /** 使用�
   for (const wall of walls) expect(restored.getState().nodes[wall.id]).toEqual(wall)
 })
 
+test('A6 绘墙拆分后推 T/X 接，原 ID 跟随起点区间，重开后可推另一轴', /** 两次绘制后的分段数量和方向在推墙期间保持不变 */ () => {
+  for (const from of [0, -2]) {
+    const { level, registry, store, operations } = session()
+    const draw = operations.commitTwoPointDrawing
+    expect(draw(wallTool, level, [0, 0], [8, 0])).toBeNull()
+    const original = Object.values(store.getState().nodes).find(
+      /** node 取第一面贯通墙 */ (node) => node.type === wallDefinition.type,
+    )!
+    expect(draw(wallTool, level, [4, from], [4, 3])).toBeNull()
+    const before = store.getState()
+    const walls = getSceneLevels(before, registry, level).levelNodes
+      .filter(/** node 只统计正式分段 */ (node) => node.type === wallDefinition.type)
+      .map(/** node 按原方向检查两端 */ (node) => wallDefinition.schema.parse(node))
+    expect(walls).toHaveLength(from ? 4 : 3)
+    expect(before.nodes[original.id]).toMatchObject({ start: [0, 0], end: [4, 0] })
+    const publish = vi.fn()
+    const stop = store.subscribe(publish)
+    expect(operations.commitWallCornerMove(before, original.id, 3.1)).toBe(false)
+    expect(store.getState()).toBe(before)
+    expect(operations.commitWallCornerMove(before, original.id, 0.5)).toBe(true)
+    expect(publish).toHaveBeenCalledTimes(1)
+    stop()
+    const after = store.getState()
+    expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes))
+    for (const wall of walls) {
+      for (const key of ['start', 'end'] as const) {
+        const [x, z] = wall[key]
+        expect(after.nodes[wall.id]?.[key]).toEqual([x, z === 0 ? 0.5 : z])
+      }
+    }
+    expectHistoryRoundTrip(store, [before, after])
+    const restored = openSceneFile(serializeSceneFile(after), registry)
+    const commands = createEditorOperations(restored, registry, /** 恢复工作层 */ () => level)
+    const arm = walls.find(/** wall 取正向竖墙 */ (wall) => wall.end[1] === 3)!
+    expect(commands.commitWallCornerMove(restored.getState(), arm.id, 1)).toBe(true)
+    expect(restored.getState().nodes[original.id]).toMatchObject({ start: [0, 0.5], end: [3, 0.5] })
+  }
+})
+
+test('A6 未拆贯通墙仅接缝更新，提交保留原节点引用', /** 即使节点不动，预览仍要传递新的接角轮廓 */ () => {
+  const { level, registry, store, operations } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
+  const host = createWallNode({ parentId: level, start: [4, -2], end: [4, 3], height: 3 })
+  expect(store.addNodes([wall, host]).success).toBe(true)
+  const before = store.getState()
+  const levels = getSceneLevels(before, registry, level)
+  const drag = inspectNode(before.nodes[wall.id]!, levels, operations)!.resize!
+  const linked = drag.related!.get(host.id)!
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', /** callback 模拟预览帧 */ (callback: () => void) => setTimeout(callback, 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  try {
+    drag.start('A', drag.end, 'move')
+    drag.move(/** 接点上移半米 */ () => 0.5)
+    vi.advanceTimersByTime(16)
+    const draft = linked.getSnapshot()
+    expect(draft.node).not.toBe(before.nodes[host.id])
+    expect(draft.footprint).not.toEqual(levels.footprints.get(host.id))
+    expect(store.getState()).toBe(before)
+    drag.end(0.5)
+    const after = store.getState()
+    expect(after.nodes[host.id]).toBe(before.nodes[host.id])
+    expect(getFloorContext(after, registry).footprints.get(host.id)).toEqual(draft.footprint)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
 test('推墙只发布一次，过期、回原位、切层和取消不写入', /** 两端共用同一位移，撤销恢复原墙 */ () => {
   const { level, store, registry, operations, selection, upper } = session()
   const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 2.7 })

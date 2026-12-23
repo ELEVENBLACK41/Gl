@@ -176,7 +176,7 @@ test('邻墙缩短放大角度尾差时拒绝转为斜接', /** 原墙满足直�
   expect(plan(2.8).status).toBe('invalid')
 })
 
-test('只接受无分支的等高端接，拒绝近似共点和墙身交点', /** 同层不同连接关系必须分别判定 */ () => {
+test('拒绝近似共点、异高和歧义分支', /** 同层不同连接关系必须分别判定 */ () => {
   expect(prepare(main).status).toBe('invalid')
   for (const patch of [
     { height: 2 },
@@ -185,9 +185,6 @@ test('只接受无分支的等高端接，拒绝近似共点和墙身交点', /*
     { end: [7, 0.001] },
     { end: [7, 0] },
     { start: [4, 1e-9] },
-    { start: [4, -1] },
-    { start: [2, 0], end: [2, 3] },
-    { start: [2, -1], end: [2, 3] },
   ]) {
     expect(prepare(main, { ...side, ...patch }).status).toBe('invalid')
   }
@@ -447,6 +444,163 @@ test('A4 拒绝错向、外部分支、不完整闭环及带挂载的对边', /*
   expect(
     prepare(main, side, left, back, { id: 'fixture', type: 'test', parentId: 'back' }).status,
   ).toBe('invalid')
+})
+
+test('A6 已分段 T/X 接只移动选中轴，另一轴保留远端和各段身份', /** 不同枚举顺序和方向均按原 ID 检查 */ () => {
+  const next: WallNode = { ...main, id: 'next', start: main.end, end: [8, 0] }
+  const lower: WallNode = { ...side, id: 'lower', start: [4, -2], end: main.end }
+  for (const extra of [[], [lower]]) {
+    for (let mask = 0; mask < 16; mask++) {
+      const group = [main, next, side, ...extra].map(
+        /** wall 按 mask 单独反转 */ (wall, index) =>
+          mask & (1 << index) ? { ...wall, start: wall.end, end: wall.start } : wall,
+      )
+      const move = prepare(...(mask % 2 ? group.reverse() : group))
+      if (move.status !== 'ready') throw new Error(move.reason)
+      const result = move.validate(mask % 2 ? -0.5 : 0.5)
+      if (result.status !== 'clear') throw new Error(result.reason)
+      expect(result.replacements).toHaveLength(group.length)
+      for (const original of group) {
+        const moved = result.replacements.find(
+          /** wall 保留原 ID */ (wall) => wall.id === original.id,
+        )!
+        for (const end of ['start', 'end'] as const) {
+          const [x, z] = original[end]
+          expect(moved[end]).toEqual([x, z === 0 ? 0.5 : z])
+        }
+        expect(result.footprints.get(original.id)?.joinedWallIds?.size).toBe(group.length - 1)
+      }
+    }
+  }
+})
+
+test.each([
+  [8, 2, 0.2, 2.8],
+  [1, 0, 0.02, 2.98],
+] as const)(
+  'A6 大坐标下旋转 %d 度的 X 缩短后仍能反推',
+  /** degrees 为旋转角，skew 为支墙偏移，thickness 和 distance 使余段接近收口极限 */
+  (degrees, skew, thickness, distance) => {
+    const c = Math.cos((degrees * Math.PI) / 180)
+    const s = Math.sin((degrees * Math.PI) / 180)
+    /** x、z 是绕原点旋转前的局部坐标 */
+    function point(x: number, z: number): [number, number] {
+      return [100000 + x * c - z * s, 100000 + x * s + z * c]
+    }
+    const joint = point(4, 0)
+    const walls = [
+      { ...main, thickness, start: point(0, 0), end: joint },
+      { ...main, thickness, id: 'next', start: joint, end: point(8, 0) },
+      { ...side, thickness, id: 'lower', start: point(4 - skew, -3), end: joint },
+      { ...side, thickness, start: joint, end: point(4 + skew, 3) },
+    ]
+    const move = prepare(...walls)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    const result = move.validate(distance)
+    if (result.status !== 'clear') throw new Error(result.reason)
+    const reopened = prepare(...result.replacements)
+    if (reopened.status !== 'ready') throw new Error(reopened.reason)
+    const back = reopened.validate(-distance)
+    if (back.status !== 'clear') throw new Error(back.reason)
+    expect(back.replacements[0].end[0]).toBeCloseTo(joint[0], 8)
+    expect(back.replacements[0].end[1]).toBeCloseTo(joint[1], 8)
+  },
+)
+
+test('A6 斜交 X 的接点沿贯通墙滑动，同轴两段按新交点分配长度', /** 混合正式与临时分段，贯通墙端点不动 */ () => {
+  const next: WallNode = { ...main, id: 'next', start: main.end, end: [8, 0] }
+  const cross: WallNode = { ...side, start: [1, -3], end: [7, 3] }
+  const move = prepare(next, cross, main)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  const result = move.validate(1)
+  if (result.status !== 'clear') throw new Error(result.reason)
+  expect(result.replacements).toEqual([
+    { ...main, start: [0, 1], end: [5, 1] },
+    { ...next, start: [5, 1], end: [8, 1] },
+    cross,
+  ])
+  const reopened = prepare(...result.replacements)
+  if (reopened.status !== 'ready') throw new Error(reopened.reason)
+  expect(reopened.validate(-1)).toMatchObject({
+    status: 'clear',
+    replacements: [main, next, cross],
+  })
+  expect(move.validate(2.99).status).toBe('invalid')
+})
+
+test('A6 未拆墙身按原 ID 滑动接点，不把显示分段写成新墙', /** 横墙和竖墙分别贯通，覆盖 T 接两个方向和 X 交 */ () => {
+  for (const x of [2, 4]) {
+    for (const z of [-1, 0]) {
+      if (x === 4 && z === 0) continue
+      const cross: WallNode = { ...side, start: [x, z], end: [x, 3] }
+      const move = prepare(main, cross)
+      if (move.status !== 'ready') throw new Error(move.reason)
+      const result = move.validate(0.5)
+      if (result.status !== 'clear') throw new Error(result.reason)
+      expect(result.replacements).toEqual([
+        { ...main, start: [0, 0.5], end: [4, 0.5] },
+        z === 0 ? { ...cross, start: [x, 0.5] } : cross,
+      ])
+      expect(result.footprints.get(cross.id)?.outer).not.toEqual(
+        buildJoinedWallPlans([main, cross]).get(cross.id)?.outer,
+      )
+      expect(move.validate(3.1).status).toBe('invalid')
+    }
+  }
+})
+
+test('A6 贯通墙的历史重叠与正式拆段结论一致，移动接缝新增的穿透仍拒绝', /** 竖墙上臂已有重叠，旧横墙占用区另放一个方块 */ () => {
+  const upper: WallNode = { ...side, end: [4, 3] }
+  const lower: WallNode = { ...side, id: 'lower', start: [4, -3], end: [4, 0] }
+  const through: WallNode = { ...upper, start: lower.start }
+  const horizontal: WallNode = { ...main, end: [8, 0] }
+  const next: WallNode = { ...main, id: 'next', start: main.end, end: horizontal.end }
+  const added = obstacle(3.93, 0)
+  for (const group of [
+    [main, through],
+    [main, upper, lower],
+  ]) {
+    for (const z of [0.2, 0]) {
+      const stationary = prepare(...group, obstacle(4.07, z))
+      if (stationary.status !== 'ready') throw new Error(stationary.reason)
+      expect(stationary.validate(0.5).status).toBe('clear')
+    }
+  }
+  for (const group of [
+    [horizontal, through],
+    [main, next, upper, lower],
+    [main, through],
+    [main, upper, lower],
+  ]) {
+    const move = prepare(...group, obstacle(4, 2))
+    if (move.status !== 'ready') throw new Error(move.reason)
+    expect(move.validate(0.5).status).toBe('clear')
+    const blocked = prepare(...group, added)
+    if (blocked.status !== 'ready') throw new Error(blocked.reason)
+    expect(blocked.validate(0.5)).toMatchObject({ status: 'conflict', nodeId: added.id })
+  }
+})
+
+test('A6 短余段、歧义和额外连接受阻，同轴延伸段撞物整组回退', /** 极薄墙也保留绘墙的 1 cm 下限 */ () => {
+  const next: WallNode = { ...main, id: 'next', start: main.end, end: [8, 0] }
+  const thin = prepare({ ...main, thickness: 0.001 }, { ...next, thickness: 0.001 }, side)
+  if (thin.status !== 'ready') throw new Error(thin.reason)
+  expect(thin.validate(2.991).status).toBe('invalid')
+  expect(thin.validate(2.99).status).toBe('clear')
+  const block = obstacle(7, 1)
+  const move = prepare(main, next, side, block)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  expect(move.validate(1)).toMatchObject({ status: 'conflict', wallId: next.id, nodeId: block.id })
+  expect(move.validate(-1).status).toBe('clear')
+  for (const extra of [
+    { ...side, id: 'fork', end: [5, -3] },
+    { ...side, id: 'overlap', end: [4, 5] },
+    { ...side, id: 'remote', start: [8, 0], end: [8, 3] },
+    { id: 'opening', type: 'fixture', parentId: next.id },
+  ])
+    expect(prepare(main, side, next, extra).status).toBe('invalid')
+  /* 近似共轴的两段若都指向左侧，不能把重叠的 Y 接当成贯通 T 接 */
+  expect(prepare(main, side, { ...next, end: [1, 1e-9] }).status).toBe('invalid')
 })
 
 test('A5 三角形推边保留顶点、斜率与两面净长，反向存储结果一致', /** 两腰长 5 m，底角半角余切为 2 */ () => {

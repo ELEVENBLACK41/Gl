@@ -77,7 +77,7 @@ export type InspectNode = (
   operations: ReturnType<typeof createEditorOperations>,
 ) => NodeInspection | undefined
 
-/** selection 为当前墙，relation 给出限制，preview 使用毫米精度，bending 保留弧量测，curveField 提供弓高编辑行，linked 为联动邻墙 */
+/** selection 为当前墙，relation 给出限制，preview 使用毫米精度，bending 保留弧量测，curveField 提供弓高编辑行，linked 为联动邻墙，branchLabels 标明各分支的动作 */
 function WallSelectionInfo({
   selection,
   relation,
@@ -85,6 +85,7 @@ function WallSelectionInfo({
   bending,
   curveField,
   linked,
+  branchLabels,
 }: {
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   relation: ReturnType<typeof getWallIndependence>
@@ -92,6 +93,7 @@ function WallSelectionInfo({
   bending: boolean
   curveField?: ReactNode
   linked?: readonly WallNode[]
+  branchLabels?: readonly string[]
 }) {
   const { wall, length, curve } = selection
   const faces = selection.arcFaces ?? selection.faces
@@ -137,9 +139,12 @@ function WallSelectionInfo({
       {linked ? (
         <div className="space-y-2 border-t border-border p-3 text-muted-foreground">
           {linked.map(
-            /** side 按主墙方向排列，index 区分起点和终点 */ (side, index) => (
+            /** side 按准备时的顺序排列，index 对应端点或分支标签 */ (side, index) => (
               <div key={side.id} className="flex items-center justify-between gap-2">
-                <span>{linked.length === 1 ? '邻墙长' : index === 0 ? '起点邻墙长' : '终点邻墙长'}</span>
+                <span>
+                  {branchLabels?.[index] ??
+                    (linked.length === 1 ? '邻墙长' : index === 0 ? '起点邻墙长' : '终点邻墙长')}
+                </span>
                 <span className="whitespace-nowrap font-mono text-popover-foreground">
                   {measurePlanSegment(side.start, side.end)?.length.toFixed(3)} m
                 </span>
@@ -414,6 +419,16 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
   const corner = relation.connected
     ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
     : undefined
+  /* T/X 接的多面邻墙共用一个接点，按选中时的原 ID 标明动作，避免每帧扫描文档 */
+  const linkedWalls = corner?.status === 'ready' ? corner.neighbors : undefined
+  const roles = corner?.status === 'ready' ? corner.roles : undefined
+  const branchLabels = roles && linkedWalls?.map(
+    /** side 对应固定的预览订阅顺序 */ (side) => {
+      const role = roles.get(side.id)
+      const action = role === 'translate' ? '同轴联动' : role === 'fixed' ? '端点固定' : '伸缩'
+      return `${action} · ${getWallTitle(levels.snapshot, side.id)}`
+    },
+  )
   const resize = relation.independent
     ? createFaceResize(
         initial,
@@ -576,7 +591,8 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           <WallSelectionInfo
             selection={selection}
             relation={relation}
-            linked={linked?.map(/** side 为当前帧的联动墙 */ (side) => side.node) ?? corner?.neighbors}
+            linked={linked?.map(/** side 为当前帧的联动墙 */ (side) => side.node) ?? linkedWalls}
+            branchLabels={branchLabels}
             preview={selection !== initial.selection}
             bending={action === 'curve'}
           />
