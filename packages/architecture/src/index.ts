@@ -24,4 +24,5 @@ export {
   createWallMoveValidator,
 } from './wall/wall-edit.js'
 export { getWallIndependence } from './wall/wall-junctions.js'
+export { prepareWallCornerMove } from './wall/wall-move.js'
 export { createWallThicknessValidator } from './wall/wall-thickness.js'

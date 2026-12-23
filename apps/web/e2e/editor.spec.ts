@@ -1023,6 +1023,154 @@ test('S3-4c 双视口端点共享预览，松手确认并一次撤销接墙', as
   await expect(plan.locator('[data-plan-node-id]')).toHaveCount(3)
 })
 
+/** page 在分屏绘制两面 L 接墙，验证两侧箭头共用接角、邻墙远端与同一步历史 */
+test('S3-A3 等高直角推墙同步预览，取消和撤销恢复两面墙', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const [x, y] of [[140, 450], [355, 450], [355, 450], [355, 592]] as const)
+    await plan.click({ position: { x, y } })
+  await page.keyboard.press('Escape')
+  const walls = plan.locator('[data-plan-node-id]')
+  await expect(walls).toHaveCount(2)
+  const id = (await walls.first().getAttribute('data-plan-node-id'))!
+  const otherId = (await walls.last().getAttribute('data-plan-node-id'))!
+  const main = plan.locator(`[data-plan-node-id="${id}"] path`)
+  const linked = plan.locator(`[data-plan-node-id="${otherId}"] path`)
+  const original = (await main.getAttribute('d'))!
+  const neighbor = (await linked.getAttribute('d'))!
+  const panel = scene.locator('[data-inspector-node-id]')
+  const status = page.getByRole('status').filter({ hasText: '墙体平移' })
+  const select = { position: { x: 220, y: 450 } }
+  await plan.click(select)
+  await expect(panel).toHaveAttribute('data-inspector-node-id', id)
+  const length = panel.getByText('邻墙长', { exact: true }).locator('..')
+  await expect(length).toContainText('4.000 m')
+  await expect(page.locator('[data-edit-endpoint],[data-resize-face],[data-curve-offset-handle]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '移动', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '弧度', exact: true })).toBeDisabled()
+
+  /** view 指定抓取侧，face 决定推向或远离固定端，pixels 为投影位移 */
+  async function push(view: typeof plan, face: 'A' | 'B', pixels: number) {
+    const arrow = view.locator(`[data-move-face="${face}"]`)
+    const peer = view.locator(`[data-move-face="${face === 'A' ? 'B' : 'A'}"]`)
+    await expect(arrow).toBeVisible()
+    await expect(peer).toBeVisible()
+    const a = (await arrow.boundingBox())!
+    const b = (await peer.boundingBox())!
+    const x = a.x + a.width / 2
+    const y = a.y + a.height / 2
+    const dx = x - b.x - b.width / 2
+    const dy = y - b.y - b.height / 2
+    const scale = pixels / Math.hypot(dx, dy)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx * scale, y + dy * scale, { steps: 3 })
+  }
+
+  /* 默认相机下截取邻墙靠近接点的外侧边缘，避开主墙、属性面板和手柄 */
+  const canvas = (await scene.locator('canvas').first().boundingBox())!
+  /** 邻墙缩短时该区域应露出场地，Esc 后恢复同样的三维墙身 */
+  async function cornerPixels() {
+    const clip = { x: canvas.x + canvas.width / 2 + 120, y: canvas.y + canvas.height / 2 - 65, width: 14, height: 8 }
+    return (await page.screenshot({ clip })).toString('base64')
+  }
+  await expect(scene.locator('[data-move-face="A"]')).toBeVisible()
+  const before = await cornerPixels()
+  await push(plan, 'A', 54)
+  await expect(status).toContainText('松手确认')
+  await expect(linked).not.toHaveAttribute('d', neighbor)
+  await expect.poll(cornerPixels).not.toBe(before)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(main).toHaveAttribute('d', original)
+  await expect(linked).toHaveAttribute('d', neighbor)
+  await expect.poll(cornerPixels).toBe(before)
+  await push(plan, 'A', 170)
+  await expect(page.getByRole('status').filter({ hasText: '越过邻墙远端' })).toBeVisible()
+  await page.mouse.up()
+  await expect(main).toHaveAttribute('d', original)
+  await expect(linked).toHaveAttribute('d', neighbor)
+
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  for (const view of [plan, scene]) {
+    await push(view, view === plan ? 'A' : 'B', 24)
+    await expect(status).toContainText('松手确认')
+    await expect(main).not.toHaveAttribute('d', original)
+    await expect(linked).not.toHaveAttribute('d', neighbor)
+    await expect(length).not.toContainText('4.000 m')
+    const moved = (await main.getAttribute('d'))!
+    const stretched = (await linked.getAttribute('d'))!
+    await page.mouse.up()
+    await expect(status).toHaveCount(0)
+    await expect(panel).toHaveAttribute('data-inspector-node-id', id)
+    await expect(main).toHaveAttribute('d', moved)
+    await expect(linked).toHaveAttribute('d', stretched)
+    await undo.click()
+    await expect(main).toHaveAttribute('d', original)
+    await expect(linked).toHaveAttribute('d', neighbor)
+    await page.getByRole('button', { name: '重做', exact: true }).click()
+    await expect(main).toHaveAttribute('d', moved)
+    await expect(linked).toHaveAttribute('d', stretched)
+    await undo.click()
+    await plan.click(select)
+  }
+
+  /* 抓住箭头时用键盘切层，旧指针松开不应把候选写回原层 */
+  await push(plan, 'A', 24)
+  await expect(status).toContainText('松手确认')
+  const floor = page.getByRole('button', { name: /^楼层/ })
+  await floor.press('Enter')
+  await page.getByRole('button', { name: /^2 层/ }).press('Enter')
+  await expect(status).toHaveCount(0)
+  await expect(page.locator('[data-move-face]')).toHaveCount(0)
+  await page.mouse.up()
+  await expect(walls).toHaveCount(0)
+  await floor.click()
+  await page.getByRole('button', { name: /^1 层/ }).click()
+  await expect(main).toHaveAttribute('d', original)
+  await expect(linked).toHaveAttribute('d', neighbor)
+  await expect(page.getByRole('button', { name: '重做', exact: true })).toBeEnabled()
+
+  /* 在邻墙延长线上摆放障碍，主墙越过障碍后仍须阻止邻墙穿透 */
+  await page.getByRole('button', { name: '放置 Box' }).click()
+  await plan.click({ position: { x: 355, y: 396 } })
+  await page.keyboard.press('Escape')
+  await plan.click(select)
+  await push(plan, 'B', 96)
+  await expect(status).toContainText('邻墙受阻')
+  await page.mouse.up()
+  await expect(main).toHaveAttribute('d', original)
+  await expect(linked).toHaveAttribute('d', neighbor)
+
+  /* 合法推墙后导出并重新导入，仍能选中同一 ID 并联动 */
+  await push(plan, 'A', 24)
+  await expect(status).toContainText('松手确认')
+  await page.mouse.up()
+  const saved = (await linked.getAttribute('d'))!
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 JSON' }).click()
+  const buffer = await readFile(await (await download).path())
+  page.once('dialog', /** dialog 确认重新打开刚导出的文档 */ (dialog) => dialog.accept())
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '导入 JSON' }).click()
+  await (await chooser).setFiles({ name: 'corner.json', mimeType: 'application/json', buffer })
+  await expect(undo).toBeDisabled()
+  if (!(await plan.isVisible())) await page.getByRole('button', { name: 'Split' }).click()
+  await expect(linked).toHaveAttribute('d', saved)
+  await plan.click({ position: { x: 220, y: 474 } })
+  await expect(panel).toHaveAttribute('data-inspector-node-id', id)
+  await push(plan, 'A', 16)
+  await expect(linked).not.toHaveAttribute('d', saved)
+  await page.mouse.up()
+  await undo.click()
+  await expect(linked).toHaveAttribute('d', saved)
+})
+
 /** page 在分屏中依次从平面和三维推墙，验证投影方向、取消与一步撤销 */
 test('S3-3 双侧箭头平移原墙，圆点保持调厚语义', async ({ page }) => {
   await page.goto('/editor')

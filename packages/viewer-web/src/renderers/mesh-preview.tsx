@@ -14,11 +14,13 @@ interface MeshDisplay {
 }
 
 export interface MeshPreviewSource {
+  /** 一次编辑中联动的其他节点按原 ID 订阅同一草稿，保留各自的拾取和选中状态 */
+  related?: ReadonlyMap<string, MeshPreviewSource>
   subscribe: (notify: () => void) => () => void
   getSnapshot: () => MeshDisplay
 }
 
-/** source 由两侧视口共享，children 只绘制命中当前选择的节点 */
+/** source 由两侧视口共享，children 只绘制本次编辑涉及的节点 */
 export function MeshPreview({
   source,
   children,

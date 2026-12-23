@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 /** 导出 Web 视口、输入与场景绘制能力 */
 export { useViewer2D, Viewer2D } from './canvas/2D-viewer'
@@ -31,6 +31,7 @@ export type {
   MeshMoveDrag,
   MeshRotationDelta,
 } from './renderers/mesh-picking'
+export type { MeshPreviewSource } from './renderers/mesh-preview'
 export { PlacementGrid } from './renderers/placement-grid'
 export { PlacementVolumeFeedback } from './renderers/placement-volume-feedback'
 export { PlanSurface } from './renderers/plan-surface'

@@ -142,10 +142,11 @@ export const PlanSceneRenderer = memo(
             </g>
           )
         }
-        if (!selected || !meshPreview) return draw(node)
+        const preview = selected ? meshPreview : meshPreview?.related?.get(node.id)
+        if (!preview) return draw(node)
         return (
-          /** 当前构件读取实时轮廓，其他节点沿用正式轮廓 */
-          <MeshPreview key={node.id} source={meshPreview}>
+          /** 主构件和联动构件分别订阅自己的轮廓 */
+          <MeshPreview key={node.id} source={preview}>
             {/** 节点、颜色和轮廓来自同一候选 */ ({ node, stroke, footprint }) =>
               draw(node, stroke, footprint)}
           </MeshPreview>

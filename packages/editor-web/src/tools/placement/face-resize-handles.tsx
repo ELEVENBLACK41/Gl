@@ -19,6 +19,7 @@ type Measure = (pointer: Pointer) => number | null
 /** source 为共用手势，endpoints 提供两端，curve 启用弯曲手柄，center、angle 确定局部轴，size 是实时厚度，height 指定三维锚点高度，reference 定位三维工作面，plan 提供平面取景，colors 提供三维手柄颜色 */
 export function FaceResizeHandles({
   source,
+  moveOnly,
   curve,
   center,
   endpoints,
@@ -30,6 +31,8 @@ export function FaceResizeHandles({
   colors,
 }: {
   source: FaceResize
+  /** moveOnly 只提供法向箭头，三维投影不为未显示的调厚圆盘让位 */
+  moveOnly?: boolean
   curve?: boolean
   endpoints?: { start: PlanPoint; end: PlanPoint }
   center: PlanPoint
@@ -308,7 +311,7 @@ export function FaceResizeHandles({
       }
       return (
         <g key={face} transform={`translate(0 ${Math.sign(offset) * dotOffset})`}>
-          {state.action !== 'move' && (
+          {!moveOnly && state.action !== 'move' && (
             <g className="group">
               <circle
                 r={0.065}
@@ -366,7 +369,7 @@ export function FaceResizeHandles({
     return (
       <group key={face}>
         {/* 贴面调厚圆盘 */}
-        {state.action !== 'move' && (
+        {!moveOnly && state.action !== 'move' && (
           <AxisHandleOverlay
             source={source}
             offset={discOffset}
@@ -397,7 +400,7 @@ export function FaceResizeHandles({
             <AxisHandleOverlay
               source={source}
               offset={arrowOffset}
-              peer={{ y: -lift, offset: discOffset }}
+              peer={moveOnly ? undefined : { y: -lift, offset: discOffset }}
               colors={colors}
               active={state.face === face}
               arrow
@@ -428,7 +431,7 @@ export function FaceResizeHandles({
     <>
       {plan ? (
         <g transform={`translate(${center.join(' ')}) rotate(${(angle * 180) / Math.PI})`}>
-          {midpoint()}
+          {!moveOnly && midpoint()}
           {handle('A')}
           {handle('B')}
         </g>
@@ -438,8 +441,8 @@ export function FaceResizeHandles({
           {handle('B')}
         </group>
       )}
-      {endpoint('start')}
-      {endpoint('end')}
+      {!moveOnly && endpoint('start')}
+      {!moveOnly && endpoint('end')}
     </>
   )
 }

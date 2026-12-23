@@ -7,6 +7,7 @@ import {
   createWallMoveValidator,
   createWallPolygonValidator,
   createWallThicknessValidator,
+  prepareWallCornerMove,
 } from '@gl/architecture'
 import {
   checkFloorPlacement,
@@ -424,8 +425,19 @@ export function createEditorOperations(
     return sceneStore.updateNode(wallId, { start, end })
   }
 
+  /** snapshot 和 wallId 锁定按下时的墙组，distance 为松手时沿主墙法向的总位移 */
+  function commitWallCornerMove(snapshot: SceneSnapshot, wallId: string, distance: number) {
+    const current = sceneStore.getState()
+    if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
+    const move = prepareWallCornerMove(wallId, current, registry)
+    if (move.status !== 'ready') return false
+    const result = move.validate(distance)
+    return result.status === 'clear' && sceneStore.applyNodeChanges([], result.replacements).success
+  }
+
   return {
     prepareWallMove,
+    commitWallCornerMove,
     prepareWallCurve,
     commitWallMove,
     commitWallCurve,

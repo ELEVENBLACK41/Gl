@@ -2,9 +2,9 @@
 
 # S3 扩展 A 连接直墙推墙与联动实施计划
 
-**状态　A2 已完成 · 下一轮 A3**　[返回 S3 主计划](../S3%20墙体选择、双视口编辑与弧墙实施计划（正在进行）.md#4-分轮交付) · [近期执行顺序](../../README.md#近期执行顺序) · [文件架构约定](../../文件架构约定.md)
+**状态　A3 已完成 · 下一轮 A4**　[返回 S3 主计划](../S3%20墙体选择、双视口编辑与弧墙实施计划（正在进行）.md#4-分轮交付) · [近期执行顺序](../../README.md#近期执行顺序) · [文件架构约定](../../文件架构约定.md)
 
-**用户验收主线**　画两面等高直墙组成 L 形 → 选中其中一面 → 从 2D 或 3D 拖动法向箭头 → 主墙平移，邻墙伸缩，远端不动 → 松手后两墙一起更新 → 一次撤销恢复原接角。A3 完成后才开放这条交互
+**用户验收主线**　画两面等高直墙组成 L 形 → 选中其中一面 → 从 2D 或 3D 拖动法向箭头 → 主墙平移，邻墙伸缩，远端不动 → 松手后两墙一起更新 → 一次撤销恢复原接角
 
 | 交付节点 | 步骤 | 到此可以验证 |
 | --- | --- | --- |
@@ -58,7 +58,7 @@
 | [wall-move.ts](../../../packages/architecture/src/wall/wall-move.ts) | 准备阶段读取正式楼层上下文，复用有向中心线和法向。逐帧只计算两个原 ID 的候选，保留其余字段 |
 | [wall-move.test.ts](../../../packages/architecture/test/wall-move.test.ts) | 固定数值、端点顺序与退化回归，借用现有接角算法核对预期 |
 
-A1、A2 仅供建筑包内验证。A1 的几何候选须交给 A2 校验，A3 再通过公开入口接入工具和正式提交。现阶段保持连接墙的交互限制
+A1 的几何候选经 A2 校验，A3 通过公开入口接入法向箭头和正式提交。自由移动、调厚、单端点编辑和弯曲仍限独立墙
 
 ## A1 验收记录 · 2026-12-23
 
@@ -92,3 +92,27 @@ A1、A2 仅供建筑包内验证。A1 的几何候选须交给 A2 校验，A3 �
 ### 交接 A3
 
 两侧共享一次 `prepareWallCornerMove` 的 `validate(distance)`。只有 `clear` 可在确认时复核后提交。`clear` 和 `conflict` 都带两面墙的 `replacements` 与 `footprints`，冲突额外提供受阻墙 `wallId`、障碍 `nodeId`、原因及近似标记。`invalid` 无可用轮廓，`unchanged` 不记历史。松手时检查最新快照和工作层，通过后按原 ID 整组发布一次
+
+## A3 验收记录 · 2026-12-23
+
+参考 Pascal [推墙时按 ID 覆盖受影响节点](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/src/lib/room-handle-drag.ts#L366-L433)与 E-005～E-007。GL 保留原有手柄捕获和逐帧合并，联动墙从同一帧读取几何，正式快照只在合法松手时更新
+
+| 范围 | 实现与复用 |
+| --- | --- |
+| [建筑包入口](../../../packages/architecture/src/index.ts)和[推墙准备](../../../packages/architecture/src/wall/wall-move.ts) | 暴露准备入口及原邻墙，首次有效推移才收集占用，后续按同一快照复用 |
+| [墙体属性与手势](../../../apps/web/src/lib/node-inspection.tsx)、[侧面手柄](../../../packages/editor-web/src/tools/placement/face-resize-handles.tsx)和[轴向投影](../../../packages/viewer-web/src/canvas/axis-handle-overlay.tsx) | 合格 L 接只提供箭头，3D 不为不存在的调厚圆盘让位。侧栏显示邻墙中心线长度，受阻时指出主墙或邻墙 |
+| [预览订阅](../../../packages/viewer-web/src/renderers/mesh-preview.tsx)、[平面](../../../packages/viewer-web/src/renderers/2D-renderer.tsx)和[三维](../../../packages/viewer-web/src/renderers/3D-renderer.tsx) | 按原 ID 替换两墙的本体和接角轮廓，其他构件保持正式输入。只选中主墙，取消后恢复原节点引用 |
+| [宿主提交](../../../apps/web/src/lib/editor-operations.ts) | 复核来源快照、工作层和释放时总位移。通过后 `applyNodeChanges([], replacements)` 只发布一次，保留两墙 ID、扩展字段和邻墙远端 |
+
+### 手工验收
+
+1. 打开编辑器，切换 Split，选择 Build → Wall。点两次画 6 m 横墙，再点横墙右端起笔，向下画 4 m 竖墙。两墙等高、共用一个端点、其余两端自由。按 Esc 退出绘制
+2. 点横墙中段，确认两侧出现箭头，3D 属性栏显示「邻墙长」。在平面拖箭头向下约 1 m，两侧横墙同时平移，横墙仍长 6 m，竖墙缩短到约 3 m，底端不动。按 Esc 再松手，两墙恢复
+3. 从 3D 抓另一侧箭头向外拉，观察邻墙变长。松手保留主墙选择，撤销一次还原两墙，重做一次恢复结果。导出 JSON 后重新导入，重新选中仍可推墙
+4. 在竖墙自由端方向推过远端，确认拒绝翻转。另把 Box 放在竖墙越过公共端点向上的延长线上，向上推横墙超过 Box，横墙已经避开但竖墙仍穿过 Box 时应提示「邻墙受阻」，松手还原两墙
+
+### 验证结果与后续
+
+- [宿主测试](../../../apps/web/test/editor.test.ts)验证拖动零发布、拒绝过期与切层操作、按松手值提交、撤销重做和重开后反向选择邻墙继续编辑。[Chrome 回归](../../../apps/web/e2e/editor.spec.ts)覆盖两侧起手、平面路径、三维画面局部变化与取消、越界、切层、邻墙受阻、导出和重开。实测 6 m 主墙推移 1.527 m，4 m 邻墙剩余 2.473 m
+- 全仓 392 项单测、编辑器类型检查、lint、Web 生产构建及 20 项 Chrome 专项回归通过。GPT-6.2 Sol High 独立只读 CR 未发现阻断，已按复核建议补充三维画面与抓取期间切层的验证
+- **交接 A4**　从两端各连接一面直墙的 U 形开始，再验证矩形。保持两侧远端及对边不动，任一邻墙受阻时整组回退。A3 的单邻墙资格不覆盖这些场景

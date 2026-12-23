@@ -8,12 +8,15 @@ import {
   createWallMoveValidator,
   createWallThicknessValidator,
   getWallIndependence,
+  prepareWallCornerMove,
+  type WallNode,
   WallNodeSchema,
 } from '@gl/architecture'
 import { getWallSelection, WallPlanSelection, WallSceneSelection } from '@gl/architecture/render'
 import {
   type FloorAlignmentGuide,
   type FloorPlanPolygon,
+  measurePlanSegment,
   resolveFloorPointAlignment,
   type SceneSnapshot,
   snapPointToGrid,
@@ -34,6 +37,7 @@ import { Input } from '@gl/ui-web/components/input'
 import {
   AlignmentGuides2D,
   AlignmentGuides3D,
+  type MeshPreviewSource,
   PlacementGrid,
   type PlanPoint,
   type PlanReference,
@@ -63,7 +67,7 @@ interface NodeInspection {
   scene?: (palette: Palette, reference: PlanReference) => ReactNode
   wallMove?: { snapshot: SceneSnapshot; disabledReason?: string }
   editor?: (tools: InspectorTools) => ReactNode
-  resize?: FaceResize
+  resize?: FaceResize & MeshPreviewSource
   feedback?: ReactNode
 }
 
@@ -73,19 +77,21 @@ export type InspectNode = (
   operations: ReturnType<typeof createEditorOperations>,
 ) => NodeInspection | undefined
 
-/** selection 为当前墙，relation 给出限制，preview 使用毫米精度，bending 保留弧量测，curveField 提供弓高编辑行 */
+/** selection 为当前墙，relation 给出限制，preview 使用毫米精度，bending 保留弧量测，curveField 提供弓高编辑行，linked 为联动邻墙 */
 function WallSelectionInfo({
   selection,
   relation,
   preview,
   bending,
   curveField,
+  linked,
 }: {
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   relation: ReturnType<typeof getWallIndependence>
   preview: boolean
   bending: boolean
   curveField?: ReactNode
+  linked?: WallNode
 }) {
   const { wall, length, curve } = selection
   const faces = selection.arcFaces ?? selection.faces
@@ -128,7 +134,14 @@ function WallSelectionInfo({
           接角不完整，暂不显示墙面净长
         </p>
       ) : null}
-      {!relation.independent && (
+      {linked ? (
+        <div className="flex items-center justify-between gap-2 border-t border-border p-3 text-muted-foreground">
+          <span>邻墙长</span>
+          <span className="whitespace-nowrap font-mono text-popover-foreground">
+            {measurePlanSegment(linked.start, linked.end)?.length.toFixed(3)} m
+          </span>
+        </div>
+      ) : !relation.independent && (
         <div className="border-t border-border p-3 text-muted-foreground">
           {relation.hasAttachments ? '有挂载构件，暂不支持编辑' : '连接墙暂不支持独立编辑'}
         </div>
@@ -245,6 +258,7 @@ function WallCurveEditor({
 
 type WallDisplay = {
   node: SceneSnapshot['nodes'][string]
+  linked?: { node: WallNode; footprint?: FloorPlanPolygon; stroke?: string }
   footprint?: FloorPlanPolygon
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   reason?: string
@@ -278,6 +292,65 @@ function getWallTitle(snapshot: SceneSnapshot, wallId: string) {
     if (node.id === wallId) return `Wall ${number}`
   }
   return 'Wall'
+}
+
+/** initial 是原墙显示，corner 锁定两墙关系，commit 仅在松手时接收最终法向距离 */
+function createCornerResize(
+  initial: WallDisplay,
+  corner: Extract<ReturnType<typeof prepareWallCornerMove>, { status: 'ready' }>,
+  commit: (distance: number) => void,
+) {
+  const { neighbor, validate } = corner
+  const original = { node: neighbor }
+  const source = createFaceResize<WallDisplay>(
+    initial,
+    /** 两侧箭头共用原墙 A 面法向，distance 已包含方向 */
+    () => (distance) => {
+      const result = validate(distance)
+      if (result.status === 'unchanged') return initial
+      if (result.status === 'invalid') return { ...initial, reason: result.reason }
+      const [node, linked] = result.replacements
+      const footprint = result.footprints.get(node.id)
+      const selection = getWallSelection(node, footprint, [linked.id])
+      if (!selection) return { ...initial, reason: '无法计算接角尺寸' }
+      const conflict = result.status === 'conflict' ? result : undefined
+      const reason = conflict
+        ? `${conflict.wallId === node.id ? '主墙' : '邻墙'}受阻 · ${conflict.reason}，请回拖`
+        : undefined
+      return {
+        node,
+        selection,
+        footprint,
+        distance,
+        reason,
+        conflictId: conflict?.nodeId,
+        linked: {
+          node: linked,
+          footprint: result.footprints.get(linked.id),
+          stroke: reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)',
+        },
+      }
+    },
+    /** face 的正负已包含在 distance 中 */ (_face, distance) => commit(distance),
+  )
+  const related = new Map<string, MeshPreviewSource>([
+    [
+      neighbor.id,
+      {
+        subscribe: source.subscribe,
+        /** 从同一帧取邻墙，取消或几何无效时恢复正式节点 */
+        getSnapshot: () => source.getSnapshot().linked ?? original,
+      },
+    ],
+  ])
+  return {
+    ...source,
+    related,
+    /** face 与 release 锁定抓取侧和取消入口，连接墙只接受推墙动作 */
+    start(face: 'A' | 'B', release: () => void, action?: 'resize' | 'move') {
+      return action === 'move' && source.start(face, release, action)
+    },
+  }
 }
 
 /** 从 node 和同一快照的 levels 计算正式轮廓，operations 只在松手时提交 */
@@ -331,6 +404,9 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     }
   }
 
+  const corner = relation.connectedWallIds.length === 1
+    ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
+    : undefined
   const resize = relation.independent
     ? createFaceResize(
         initial,
@@ -437,9 +513,16 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           }
         },
       )
-    : undefined
+    : corner?.status === 'ready'
+      ? createCornerResize(
+          initial,
+          corner,
+          /** distance 为松手时重新测量的总位移 */ (distance) =>
+            operations.commitWallCornerMove(levels.snapshot, node.id, distance),
+        )
+      : undefined
 
-  /** render 从同一份候选读取墙体、尺寸及限制，连接墙只显示正式状态 */
+  /** render 从同一份候选读取墙体、尺寸及限制 */
   function display(render: (current: WallDisplay) => ReactNode) {
     return resize ? (
       /** 局部订阅侧面编辑预览 */
@@ -467,13 +550,15 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       snapshot: levels.snapshot,
       disabledReason: relation.independent
         ? undefined
-        : relation.hasAttachments
-          ? '挂载墙暂不支持移动'
-          : '连接墙暂不支持独立移动',
+        : corner?.status === 'ready'
+          ? '请拖动墙面箭头，邻墙将同步伸缩'
+          : relation.hasAttachments
+            ? '挂载墙暂不支持移动'
+            : '连接墙暂不支持独立移动',
     },
     title: getWallTitle(levels.snapshot, wall.id),
     content: display(
-      /** selection 和 action 与画布同帧更新 */ ({ selection, action, reason }) => (
+      /** selection、linked、action、reason 与画布同帧更新 */ ({ selection, linked, action, reason }) => (
         <>
           {action === 'curve' && (
             <p role="status" className="border-t border-border p-3">
@@ -484,6 +569,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           <WallSelectionInfo
             selection={selection}
             relation={relation}
+            linked={linked?.node ?? corner?.neighbor}
             preview={selection !== initial.selection}
             bending={action === 'curve'}
           />
@@ -551,7 +637,8 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             {resize && (
               <FaceResizeHandles
                 source={resize}
-                curve
+                moveOnly={!relation.independent}
+                curve={relation.independent}
                 endpoints={selection.wall}
                 center={selection.center}
                 angle={selection.angle}
@@ -604,9 +691,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               />
             )}
             {/* 三维端点、调厚圆点和平移箭头 */}
-            {resize && relation.independent && action !== 'curve' && (
+            {resize && action !== 'curve' && (
               <FaceResizeHandles
                 source={resize}
+                moveOnly={!relation.independent}
                 endpoints={selection.wall}
                 center={selection.center}
                 angle={selection.angle}

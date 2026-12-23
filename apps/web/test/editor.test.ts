@@ -539,6 +539,72 @@ test('墙角点吸附同步两端和三维锚点，确认不重复吸附', /** �
   expect(store.getState().nodes[wall.id]).toEqual({ ...wall, start: [0, 4.23], end: [4, 4.23] })
 })
 
+test('A3 推墙双侧共享两面墙的预览，确认只发布一次并可重开继续推', /** 邻墙伸长受阻，回拖后按松手位置提交 */ () => {
+  const { level, upper, store, registry, operations, selection } = session()
+  const a = { ...createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 }), finish: 'oak' }
+  const b = { ...createWallNode({ parentId: level, start: [4, 0], end: [4, 3], height: 3 }), label: '邻墙' }
+  const block = createBlockNode({ parentId: level, position: [4, 0, -0.5], size: [0.1, 1, 0.1] })
+  expect(store.addNodes([a, b, block]).success).toBe(true)
+  const before = store.getState()
+  const inspect = inspectNode(before.nodes[a.id]!, getSceneLevels(before, registry, level), operations)!
+  const drag = inspect.resize!
+  const linked = drag.related!.get(b.id)!
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', /** callback 模拟下一帧 */ (callback: () => void) => setTimeout(callback, 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  try {
+    expect(inspect.wallMove?.disabledReason).toBeTruthy()
+    expect(drag.start('A', drag.end, 'resize')).toBe(false)
+    expect(drag.startEndpoint('end', drag.end)).toBe(false)
+    expect(drag.startCurve(drag.end)).toBe(false)
+    expect(drag.start('B', drag.end, 'move')).toBe(true)
+    drag.move(/** 邻墙将穿过 Block */ () => -1)
+    vi.advanceTimersByTime(16)
+    expect(drag.phase()).toBe('invalid')
+    expect(drag.blocker()).toBe(block.id)
+    expect(drag.getSnapshot().reason).toContain('邻墙')
+    expect(linked.getSnapshot().node.start).toEqual([4, -1])
+    drag.end(-1)
+    expect(linked.getSnapshot().node).toBe(before.nodes[b.id])
+    expect(drag.getSnapshot().node).toBe(before.nodes[a.id])
+    drag.start('A', drag.end, 'move')
+    drag.move(/** 取消仍在队列里的预览 */ () => 1)
+    drag.cancel()
+    vi.advanceTimersByTime(16)
+    expect(linked.getSnapshot().node).toBe(before.nodes[b.id])
+    expect(operations.commitWallCornerMove(before, a.id, 0)).toBe(false)
+    expect(operations.commitWallCornerMove(before, a.id, 3)).toBe(false)
+    selection.level = upper
+    expect(operations.commitWallCornerMove(before, a.id, 0.5)).toBe(false)
+    selection.level = level
+    drag.start('A', drag.end, 'move')
+    drag.move(/** 与最终松手位置不同 */ () => 0.25)
+    vi.advanceTimersByTime(16)
+    expect(drag.getSnapshot().node.end).toBe(linked.getSnapshot().node.start)
+    expect(linked.getSnapshot().footprint?.outer).toContainEqual([4.1, 0.15])
+    expect(publish).not.toHaveBeenCalled()
+    drag.end(0.5)
+    const after = store.getState()
+    expect(after.nodes[a.id]).toEqual({ ...a, start: [0, 0.5], end: [4, 0.5] })
+    expect(after.nodes[b.id]).toEqual({ ...b, start: [4, 0.5] })
+    expect(after.nodes[block.id]).toBe(before.nodes[block.id])
+    expect(operations.commitWallCornerMove(before, a.id, 1)).toBe(false)
+    expect(publish).toHaveBeenCalledTimes(1)
+    expectHistoryRoundTrip(store, [before, after])
+    const restored = openSceneFile(serializeSceneFile(after), registry)
+    const commands = createEditorOperations(restored, registry, /** 保留原工作层 */ () => level)
+    expect(commands.commitWallCornerMove(restored.getState(), b.id, 0.5)).toBe(true)
+    expect(restored.getState().nodes[b.id]).toEqual({ ...b, start: [3.5, 0.5], end: [3.5, 3] })
+    expect(restored.getState().nodes[a.id]).toEqual({ ...a, start: [0, 0.5], end: [3.5, 0.5] })
+  } finally {
+    stop()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
 test('推墙只发布一次，过期、回原位、切层和取消不写入', /** 两端共用同一位移，撤销恢复原墙 */ () => {
   const { level, store, registry, operations, selection, upper } = session()
   const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 2.7 })

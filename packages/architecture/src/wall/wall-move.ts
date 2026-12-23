@@ -102,12 +102,18 @@ export function prepareWallCornerMove(
   )
   const external = new Map([[wall.parentId, otherWalls]])
   const previous = footprints.get(neighbor.id)
-  const obstacles = getFloorPlacementObstacles(snapshot, registry, wall.parentId, moving)
-  /* 弧墙按文档的平面独立性复核，其他构件即使提供弧带也使用实际高度 */
-  const planarArcs = new Map<string, ReturnType<typeof getAxisAlignedBounds>>()
-  for (const { nodeId, bounds } of obstacles) {
-    if (bounds.footprint?.arcBand && snapshot.nodes[nodeId]?.type === wall.type)
-      planarArcs.set(nodeId, { ...bounds, y: [0, 1] })
+  let occupancy: ReturnType<typeof collectObstacles> | undefined
+
+  /** 首次实际推墙时收集障碍，单纯选中时无需计算楼层内的所有占用体 */
+  function collectObstacles() {
+    const obstacles = getFloorPlacementObstacles(snapshot, registry, wall.parentId, moving)
+    /* 弧墙按文档的平面独立性复核，其他构件即使提供弧带也使用实际高度 */
+    const planarArcs = new Map<string, ReturnType<typeof getAxisAlignedBounds>>()
+    for (const { nodeId, bounds } of obstacles) {
+      if (bounds.footprint?.arcBand && snapshot.nodes[nodeId]?.type === wall.type)
+        planarArcs.set(nodeId, { ...bounds, y: [0, 1] })
+    }
+    return { obstacles, planarArcs }
   }
 
   /** distance 是本次总位移，两面候选先一起收口，冲突时仍提供真实轮廓供预览 */
@@ -123,6 +129,8 @@ export function prepareWallCornerMove(
         return { status: 'invalid' as const, reason: '无法生成有效的直角轮廓' }
     }
 
+    occupancy ??= collectObstacles()
+    const { obstacles, planarArcs } = occupancy
     const preview = { replacements, footprints: joined }
     for (const candidate of replacements) {
       const footprint = joined.get(candidate.id)!
@@ -167,5 +175,5 @@ export function prepareWallCornerMove(
     return { ...preview, status: 'clear' as const }
   }
 
-  return { status: 'ready' as const, plan, validate }
+  return { status: 'ready' as const, neighbor, plan, validate }
 }

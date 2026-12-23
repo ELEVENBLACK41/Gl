@@ -93,7 +93,9 @@ export function SceneRenderer({
           const visible = node.id !== hiddenNodeId
           const selected = visible && node.id === selection?.selectedNodeId
           const mesh = selected ? selection?.mesh : undefined
-          const preview = selected ? selection?.meshPreview : undefined
+          const preview = selected
+            ? selection?.meshPreview
+            : selection?.meshPreview?.related?.get(node.id)
           const overlay = selected ? selection?.overlay : undefined
           /* 将子 Mesh 的短点击 event 归到当前节点，最近的有效命中消费事件 */
           function select(event: ThreeEvent<MouseEvent>) {
@@ -152,7 +154,7 @@ export function SceneRenderer({
               onPointerOut={visible && selection?.onHover ? leave : undefined}
             >
               {preview ? (
-                /** 网格编辑期间只让选中构件响应连续测量 */
+                /** 在原节点的拾取组内替换主构件和联动构件的几何 */
                 <MeshPreview source={preview}>
                   {/** 节点、组件和轮廓同步变化 */ ({ node, mesh, footprint }) =>
                     draw(node, mesh, footprint)}

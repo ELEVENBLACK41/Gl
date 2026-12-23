@@ -1,5 +1,5 @@
 /** 在局部空间绘制侧面和端点手柄，分别投影命中区并检查遮挡 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import { useThree } from '@react-three/fiber'
 import { type ReactNode, useMemo, useRef, useState } from 'react'
@@ -90,7 +90,7 @@ export function AxisHandleOverlay({
 }: {
   source: HandleSource
   offset: number
-  peer: { y: number; offset: number }
+  peer?: { y: number; offset: number }
   active: boolean
   colors: { dot: string; ring: string }
   arrow?: boolean
@@ -136,7 +136,7 @@ export function AxisHandleOverlay({
     }
     /* 投影过密时优先保留调厚圆点，拖动期间锁定当前手柄 */
     let hitRadius = Math.max(10, (radius * 1.18) / pixel)
-    for (let sign = -1; !active && sign <= 1; sign += 2) {
+    for (let sign = -1; peer && !active && sign <= 1; sign += 2) {
       neighbor
         .set(0, peer.y, sign * peer.offset)
         .applyMatrix4(group.matrixWorld)
