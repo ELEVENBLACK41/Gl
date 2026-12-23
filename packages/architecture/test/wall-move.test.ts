@@ -446,6 +446,96 @@ test('A4 拒绝错向、外部分支、不完整闭环及带挂载的对边', /*
   ).toBe('invalid')
 })
 
+/** 两个 4×3 m 矩形共用纵向的 main，坐标方向保持与矩形工具一致 */
+function sharedRectangles(): WallNode[] {
+  return [
+    { ...side, id: 'main' },
+    { ...main, id: 'bottom' },
+    { ...back },
+    { ...left, thickness: 0.2 },
+    { ...main, id: 'eastBottom', start: [4, 0], end: [8, 0] },
+    { ...main, id: 'eastTop', start: [8, 3], end: [4, 3] },
+    { ...main, id: 'east', start: [8, 0], end: [8, 3] },
+  ]
+}
+
+test('A7 整边共墙按原 ID 只动五面，方向和枚举顺序不改变两侧接缝', /** 分别推向两个围合区，核对外边和墙带 */ () => {
+  for (const reverse of [false, true]) {
+    const walls = sharedRectangles()
+    if (reverse) {
+      walls.reverse()
+      for (const wall of walls) [wall.start, wall.end] = [wall.end, wall.start]
+    }
+    const before = buildJoinedWallPlans(walls)
+    const move = prepare(...walls)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    for (const d of [-0.5, 0.5]) {
+      const result = move.validate(reverse ? -d : d)
+      if (result.status !== 'clear') throw new Error(result.reason)
+      expect(result.replacements).toHaveLength(5)
+      expect(result.footprints.size).toBe(7)
+      for (const original of walls) {
+        const candidate = result.replacements.find(
+          /** node 按原墙身份查找 */ (node) => node.id === original.id,
+        )
+        if (original.id === 'left' || original.id === 'east') {
+          expect(candidate).toBeUndefined()
+          expect(result.footprints.get(original.id)).toEqual(before.get(original.id))
+          continue
+        }
+        for (const key of ['start', 'end'] as const) {
+          const [x, z] = original[key]
+          expect(candidate?.[key]).toEqual([x === 4 ? x - d : x, z])
+        }
+        expect(result.footprints.get(original.id)?.joinedWallIds).toEqual(
+          before.get(original.id)?.joinedWallIds,
+        )
+      }
+    }
+  }
+})
+
+test('A7 异厚横墙的连续侧收口随接点平移', /** T 接背面使用原两侧半厚的平均值，不能误判为截短 */ () => {
+  const walls = sharedRectangles()
+  walls[1]!.thickness = 0.25
+  const move = prepare(...walls)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  const result = move.validate(0.5)
+  if (result.status !== 'clear') throw new Error(result.reason)
+  for (const id of ['bottom', 'eastBottom'])
+    expect(result.footprints.get(id)!.outer).toContainEqual([3.5, -0.1125])
+  expect(move.validate(3.81).status).toBe('invalid')
+})
+
+test('A7 极薄横墙不能让固定对边的直角被截短', /** 横墙半厚小于点位容差，不能把直角误判为异厚 T 接的连续侧 */ () => {
+  const walls = sharedRectangles()
+  walls[0]!.thickness = 0.05
+  walls[1]!.thickness = 1e-8
+  walls[2]!.thickness = 1e-8
+  walls[3]!.thickness = 0.3
+  const move = prepare(...walls)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  expect(move.validate(3.81).status).toBe('invalid')
+  expect(move.validate(3.6).status).toBe('clear')
+})
+
+test('A7 两侧净空、碰撞和闭合资格必须同时成立', /** 任何一侧受阻都要保留完整七墙预览或拒绝 */ () => {
+  const walls = sharedRectangles()
+  for (const d of [-1, 1]) {
+    const block = obstacle(4 - d, 1.5)
+    const move = prepare(...walls, block)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    expect(move.validate(d)).toMatchObject({ status: 'conflict', wallId: 'main', nodeId: block.id })
+    expect(move.validate(d * 0.5).status).toBe('clear')
+    for (const limit of [3.8, 4, 5]) expect(move.validate(limit * d).status).toBe('invalid')
+  }
+  expect(prepare(...walls.slice(0, -1)).status).toBe('invalid')
+  expect(prepare(...walls, { id: 'door', type: 'fixture', parentId: 'bottom' }).status).toBe(
+    'invalid',
+  )
+  expect(prepare(...walls, { ...main, id: 'diagonal', end: [4, 3] }).status).toBe('invalid')
+})
+
 test('A6 已分段 T/X 接只移动选中轴，另一轴保留远端和各段身份', /** 不同枚举顺序和方向均按原 ID 检查 */ () => {
   const next: WallNode = { ...main, id: 'next', start: main.end, end: [8, 0] }
   const lower: WallNode = { ...side, id: 'lower', start: [4, -2], end: main.end }

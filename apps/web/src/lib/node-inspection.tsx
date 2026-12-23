@@ -305,14 +305,14 @@ function getWallTitle(snapshot: SceneSnapshot, wallId: string) {
   return 'Wall'
 }
 
-/** initial 是原墙显示，corner 锁定两端关系，commit 仅在松手时接收最终法向距离 */
+/** initial 是原墙显示，corner 锁定联动组，ids 只含直接接角的墙，commit 在松手时接收最终法向距离 */
 function createCornerResize(
   initial: WallDisplay,
   corner: Extract<ReturnType<typeof prepareWallCornerMove>, { status: 'ready' }>,
+  ids: readonly string[],
   commit: (distance: number) => void,
 ) {
   const { neighbors, validate } = corner
-  const ids = neighbors.map(/** side 是原始邻墙 */ (side) => side.id)
   const source = createFaceResize<WallDisplay>(
     initial,
     /** 两侧箭头共用原墙 A 面法向，distance 已包含方向 */
@@ -539,6 +539,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       ? createCornerResize(
           initial,
           corner,
+          relation.connectedWallIds,
           /** distance 为松手时重新测量的总位移 */ (distance) =>
             operations.commitWallCornerMove(levels.snapshot, node.id, distance),
         )

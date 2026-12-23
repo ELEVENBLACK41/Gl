@@ -760,6 +760,89 @@ test('A6 未拆贯通墙仅接缝更新，提交保留原节点引用', /** 即�
   }
 })
 
+test('A7 整边和局部共墙一次提交，重开反推保留各区间 ID 和固定对边', /** 复用矩形工具的拆分与接角，原首段持有扩展字段 */ () => {
+  for (const inset of [0, 1]) {
+    const { level, registry, store, operations } = session()
+    const draw = operations.commitTwoPointDrawing
+    expect(draw(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+    const original = Object.values(store.getState().nodes).find(
+      /** node 是第一间矩形的右边 */ (node) => {
+        if (node.type !== wallDefinition.type) return false
+        const { start, end } = wallDefinition.schema.parse(node)
+        return start[0] === 4 && end[0] === 4
+      },
+    )!
+    expect(store.updateNode(original.id, { finish: 'oak' })).toBe(true)
+    expect(draw(rectangleTool, level, [4, inset], [8, 3 - inset])).toBeNull()
+    const before = store.getState()
+    const levels = getSceneLevels(before, registry, level)
+    const walls = levels.levelNodes
+      .filter(/** node 只取本层墙 */ (node) => node.type === wallDefinition.type)
+      .map(/** node 按正式存储方向读取区间 */ (node) => wallDefinition.schema.parse(node))
+    expect(walls).toHaveLength(inset ? 9 : 7)
+    const shared = walls.find(/** wall 的两个端点限定实际共用段 */ (wall) =>
+      wall.start[0] === 4 && wall.end[0] === 4 && wall.start[1] === inset,
+    )!
+    expect(shared.end).toEqual([4, 3 - inset])
+    expect(shared.id === original.id).toBe(!inset)
+    const drag = inspectNode(before.nodes[shared.id]!, levels, operations)!.resize!
+    expect(drag.related?.size).toBe(walls.length - 3)
+    const publish = vi.fn()
+    const stop = store.subscribe(publish)
+    expect(operations.commitWallCornerMove(before, shared.id, 4)).toBe(false)
+    expect(store.getState()).toBe(before)
+    expect(operations.commitWallCornerMove(before, shared.id, 0.5)).toBe(true)
+    expect(operations.commitWallCornerMove(before, shared.id, -0.5)).toBe(false)
+    expect(publish).toHaveBeenCalledTimes(1)
+    stop()
+    const after = store.getState()
+    expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes))
+    expect(after.nodes[original.id]).toMatchObject({ start: [3.5, 0], end: [3.5, inset || 3], finish: 'oak' })
+    for (const wall of walls) {
+      if (wall.start[0] !== 4 && wall.end[0] !== 4)
+        expect(after.nodes[wall.id]).toBe(before.nodes[wall.id])
+      for (const key of ['start', 'end'] as const) {
+        const [x, z] = wall[key]
+        expect(after.nodes[wall.id]?.[key]).toEqual([x === 4 ? 3.5 : x, z])
+      }
+    }
+    expectHistoryRoundTrip(store, [before, after])
+    const restored = openSceneFile(serializeSceneFile(after), registry)
+    const commands = createEditorOperations(restored, registry, /** 重开后按原层复核 */ () => level)
+    expect(commands.commitWallCornerMove(restored.getState(), shared.id, -0.5)).toBe(true)
+    expect(restored.getState().nodes).toEqual(before.nodes)
+  }
+})
+
+test.each([3, 2])('A7 四格左侧分界在 %d m 时各共用段均可推动整条轴', /** split 决定两侧分界对齐或错开 */ (split) => {
+  const { level, store, operations } = session()
+  for (const x of [0, 4]) {
+    const z = x === 0 ? split : 3
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [x, 0], [x + 4, z])).toBeNull()
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [x, z], [x + 4, 6])).toBeNull()
+  }
+  const before = store.getState()
+  const walls = Object.values(before.nodes)
+    .filter(/** node 只统计正式墙 */ (node) => node.type === wallDefinition.type)
+    .map(/** node 保留原轴方向 */ (node) => wallDefinition.schema.parse(node))
+  expect(walls).toHaveLength(split === 3 ? 12 : 13)
+  const shared = walls.filter(/** wall 是中轴上的共用段 */ (wall) => wall.start[0] === 4 && wall.end[0] === 4)
+  expect(shared).toHaveLength(split === 3 ? 2 : 3)
+  for (const part of shared) {
+    const distance = part.start[1] < part.end[1] ? 0.5 : -0.5
+    expect(operations.commitWallCornerMove(before, part.id, distance)).toBe(true)
+    const after = store.getState()
+    for (const wall of walls) {
+      for (const key of ['start', 'end'] as const) {
+        const [x, z] = wall[key]
+        expect(after.nodes[wall.id]?.[key]).toEqual([x === 4 ? 3.5 : x, z])
+      }
+    }
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(before)
+  }
+})
+
 test('推墙只发布一次，过期、回原位、切层和取消不写入', /** 两端共用同一位移，撤销恢复原墙 */ () => {
   const { level, store, registry, operations, selection, upper } = session()
   const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 2.7 })

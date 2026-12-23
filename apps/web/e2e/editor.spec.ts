@@ -1253,21 +1253,25 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle'] as const) {
   })
 }
 
-for (const shape of ['T', 'X'] as const) {
-  /** page 逐笔画两轴，选中左半段，验证另一半和支墙在同一帧改变 */
-  test(`S3-A6 ${shape} 接推墙保留分段、同步预览与一步撤销`, async ({ page }) => {
+for (const shape of ['T', 'X', '整边共墙', '局部共墙'] as const) {
+  const shared = shape === '整边共墙' || shape === '局部共墙'
+  const inset = shape === '局部共墙' ? 35 : 0
+  /** page 分别画两轴或相邻矩形，按原 ID 核对分段、两侧预览和历史 */
+  test(`S3-${shared ? 'A7' : 'A6'} ${shape} 推墙保留分段、同步预览与一步撤销`, async ({ page }) => {
     await page.goto('/editor')
     await page.getByRole('button', { name: 'Split' }).click()
     const plan = page.getByRole('group', { name: '场地平面图' })
     const scene = page.getByLabel('3D 视图')
-    const tool = page.getByRole('button', { name: 'Wall', exact: true })
+    const tool = page.getByRole('button', { name: shared ? 'Rectangle' : 'Wall', exact: true })
     if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
     await tool.click()
-    const points = [[140, 450], [355, 450], [247, shape === 'T' ? 450 : 343], [247, 557]] as const
+    const points = shared
+      ? [[106, 361], [248, 538], [248, 361 + inset], [389, 538 - inset]] as const
+      : [[140, 450], [355, 450], [247, shape === 'T' ? 450 : 343], [247, 557]] as const
     for (const [x, y] of points) await plan.click({ position: { x, y } })
     await page.keyboard.press('Escape')
     const paths = plan.locator('[data-plan-node-id] path')
-    await expect(paths).toHaveCount(shape === 'T' ? 3 : 4)
+    await expect(paths).toHaveCount(shared ? (inset ? 9 : 7) : shape === 'T' ? 3 : 4)
     /** 以正式墙 ID 对照拖动、取消和历史恢复的每一条路径 */
     function geometry() {
       return paths.evaluateAll(/** elements 为当前工作层的墙带 */ (elements) =>
@@ -1277,10 +1281,11 @@ for (const shape of ['T', 'X'] as const) {
       )
     }
     const original = await geometry()
-    await plan.click({ position: { x: 190, y: 450 } })
+    await plan.click({ position: { x: shared ? 248 : 190, y: 450 } })
     const panel = scene.locator('[data-inspector-node-id]')
-    await expect(panel.getByText(/^同轴联动/)).toHaveCount(1)
-    await expect(panel.getByText(/^伸缩/)).toHaveCount(shape === 'T' ? 1 : 2)
+    await expect(panel.getByText(/^同轴联动/)).toHaveCount(shared ? (inset ? 2 : 0) : 1)
+    await expect(panel.getByText(/^伸缩/)).toHaveCount(shared ? 4 : shape === 'T' ? 1 : 2)
+    const id = await panel.getAttribute('data-inspector-node-id')
     for (const view of [plan, scene]) {
       const arrow = view.locator('[data-move-face="A"]')
       await expect(arrow).toBeVisible()
@@ -1289,15 +1294,53 @@ for (const shape of ['T', 'X'] as const) {
       const y = rect.y + rect.height / 2
       await page.mouse.move(x, y)
       await page.mouse.down()
-      await page.mouse.move(x, y + 18, { steps: 3 })
+      await page.mouse.move(shared ? x + 18 : x, shared ? y : y + 18, { steps: 3 })
       await expect.poll(geometry).not.toEqual(original)
       const draft = await geometry()
       expect(Object.keys(draft).sort()).toEqual(Object.keys(original).sort())
-      for (const id of Object.keys(original)) expect(draft[id]).not.toBe(original[id])
+      const fixed = Object.keys(original).filter(/** key 为正式墙 ID */ (key) => draft[key] === original[key])
+      expect(fixed).toHaveLength(shared ? 2 : 0)
+      if (shared) {
+        const faces = panel.locator('dt:text-is("A 面") + dd, dt:text-is("B 面") + dd')
+        await expect(faces).toHaveText(inset ? ['3.00 m', '2.80 m'] : ['4.80 m', '4.80 m'])
+      }
       if (view === plan) await page.keyboard.press('Escape')
       await page.mouse.up()
       if (view === scene) {
         await expect.poll(geometry).toEqual(draft)
+        if (shared) {
+          /* 退出选择后在新接缝中段重新拾取，只应选回原共用段 */
+          await page.keyboard.press('Escape')
+          await expect(panel).toHaveCount(0)
+          const path = plan.locator(`[data-plan-node-id="${id}"] path`)
+          await path.click()
+          await expect(panel).toHaveAttribute('data-inspector-node-id', id!)
+          /* 三维两侧箭头中间是墙顶，退出编辑后从同一位置拾取正式墙 */
+          const handles = scene.locator('[data-move-face]')
+          await expect(handles.nth(0)).toBeVisible()
+          await expect(handles.nth(1)).toBeVisible()
+          const top = await handles.evaluateAll(
+            /** buttons 是墙顶两侧的投影手柄 */ (buttons) => buttons.reduce(
+              /** point 累加两个按钮中心各一半的坐标 */ (point, button) => {
+                const rect = button.getBoundingClientRect()
+                return { x: point.x + (rect.left + rect.right) / 4, y: point.y + (rect.top + rect.bottom) / 4 }
+              }, { x: 0, y: 0 },
+            ),
+          )
+          await page.keyboard.press('Escape')
+          await expect(panel).toHaveCount(0)
+          await expect(handles).toHaveCount(0)
+          await expect.poll(
+            /** 等待取消选择后的正式网格恢复拾取，再确认墙顶中心对应的原 ID */
+            async () => {
+              await page.mouse.move(top.x - 1, top.y)
+              await page.mouse.move(top.x, top.y)
+              return path.locator('..').getAttribute('stroke')
+            },
+          ).toBe('var(--editor-node-hover)')
+          await page.mouse.click(top.x, top.y)
+          await expect(panel).toHaveAttribute('data-inspector-node-id', id!)
+        }
         await page.getByRole('button', { name: '撤销', exact: true }).click()
       }
       await expect.poll(geometry).toEqual(original)

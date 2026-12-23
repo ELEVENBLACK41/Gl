@@ -25,6 +25,7 @@ import {
   prepareWallBranchMove,
 } from './wall-branch-move.js'
 import { getWallCorner, getWallIndependence, wallJunctionTolerance } from './wall-junctions.js'
+import { prepareSharedWallMove } from './wall-shared-move.js'
 
 /* 单位方向的舍入容差与接角计算 joinRightAngle 一致 */
 const directionTolerance = 1e-10
@@ -40,14 +41,28 @@ function fitsCorner(length: number, thickness: number) {
   return length > wallJunctionTolerance && length >= thickness - rounding
 }
 
-/** wall 的两条纵边必须仍在原半厚偏移线上，footprint 中被限长截短的斜角不能当成完整墙面 */
-function hasFullFaces(wall: WallNode, footprint?: WallFootprint) {
+/** 核对 wall 的两条纵边，footprint 中被限长截短的斜角不能当成完整墙面，shared 允许异厚 T 接背面过渡 */
+function hasFullFaces(wall: WallNode, footprint?: WallFootprint, shared = false) {
   const axis = getWallGeometry(wall)
   if (!axis || footprint?.sideEdges?.length !== 2) return false
   const [nx, nz] = axis.normal
-  /** point 在有向中心线左侧为正，右侧为负 */
-  function offset(point: FloorPlanPoint) {
-    return (point[0] - wall.start[0]) * nx + (point[1] - wall.start[1]) * nz
+  const half = axis.halfThickness
+  const { outer } = footprint
+  /** point 为纵边角点，joint 是对应轴端，sign 指定墙面。异厚 T 接背面在轴端法线上共用平均半厚 */
+  function fitsFace(point: FloorPlanPoint, joint: FloorPlanPoint, sign: number) {
+    const x = point[0] - joint[0]
+    const z = point[1] - joint[1]
+    const offset = -sign * (x * nx + z * nz)
+    return (
+      Math.abs(offset - half) <= wallJunctionTolerance ||
+      (shared &&
+        offset > 0 &&
+        Math.abs(x * nz - z * nx) <= wallJunctionTolerance &&
+        outer.some(
+          /** 分支接缝经过真实轴端，普通 L 接不含这个顶点 */ (vertex) =>
+            vertex[0] === joint[0] && vertex[1] === joint[1],
+        ))
+    )
   }
   for (const [index, edge] of footprint.sideEdges.entries()) {
     const from = footprint.outer[edge]!
@@ -57,8 +72,8 @@ function hasFullFaces(wall: WallNode, footprint?: WallFootprint) {
     const length = sign * ((to[0] - from[0]) * nz - (to[1] - from[1]) * nx)
     if (
       length <= wallJunctionTolerance ||
-      Math.abs(offset(from) + sign * axis.halfThickness) > wallJunctionTolerance ||
-      Math.abs(offset(to) + sign * axis.halfThickness) > wallJunctionTolerance
+      !fitsFace(from, index === 0 ? wall.start : wall.end, sign) ||
+      !fitsFace(to, index === 0 ? wall.end : wall.start, sign)
     )
       return false
   }
@@ -235,15 +250,25 @@ export function prepareWallCornerMove(
   const corner = getWallCorner(wall, nodesByLevel, footprints)
   const prepared = corner
     ? prepareEndMove(wall, corner, footprints)
-    : prepareWallBranchMove(wall, nodesByLevel, footprints)
+    : (prepareSharedWallMove(wall, snapshot, nodesByLevel, footprints) ??
+      prepareWallBranchMove(wall, nodesByLevel, footprints))
   if (prepared.status !== 'ready') return prepared
   const { neighbors, plan: generate } = prepared
   const roles = 'roles' in prepared ? prepared.roles : undefined
   const passive = 'passive' in prepared ? prepared.passive : undefined
   const oblique = 'oblique' in prepared && prepared.oblique
-  const opposite = corner?.opposite
+  const shared = 'fixed' in prepared
+  const fixed = shared ? prepared.fixed : corner?.opposite ? [corner.opposite] : []
+  if (
+    shared &&
+    [wall, ...neighbors, ...fixed].some(
+      /** source 的原墙面若已截短，推移会改变未参与写入的对边 */ (source) =>
+        !hasFullFaces(source, footprints.get(source.id), true),
+    )
+  )
+    return { status: 'invalid' as const, reason: '原共墙接角不完整，无法保持两侧墙面' }
 
-  /** distance 为当前帧总位移，两类墙组共用无效输入和回原位判定 */
+  /** distance 为当前帧总位移，所有墙组共用无效输入和回原位判定 */
   function plan(distance: number) {
     if (!Number.isFinite(distance)) return { status: 'invalid' as const, reason: '推墙距离无效' }
     if (Math.abs(distance) < 1e-6) return { status: 'unchanged' as const }
@@ -252,9 +277,9 @@ export function prepareWallCornerMove(
 
   /* 对边参与局部收口和占用复核，只有联动墙组退出原件比较 */
   const moving = new Set([wall.id, ...neighbors.map(/** side 保留原 ID */ (side) => side.id)])
+  const localIds = new Set([...moving, ...fixed.map(/** back 只参与接角 */ (back) => back.id)])
   const otherWalls = (nodesByLevel.get(wall.parentId) ?? []).filter(
-    /** node 排除已确认的连接关系 */ (node) =>
-      node.type === wall.type && !moving.has(node.id) && node.id !== opposite?.id,
+    /** node 排除已确认的连接关系 */ (node) => node.type === wall.type && !localIds.has(node.id),
   )
   const external = new Map([[wall.parentId, otherWalls]])
   let occupancy: ReturnType<typeof collectObstacles> | undefined
@@ -276,20 +301,43 @@ export function prepareWallCornerMove(
     const result = plan(distance)
     if (result.status !== 'candidate') return result
     const { replacements } = result
-    const local = opposite ? [...replacements, opposite] : replacements
+    const local = fixed.length ? [...replacements, ...fixed] : replacements
     const joined = buildJoinedWallPlans(local)
     /* 冲突预览也必须保留所有接角，包括邻墙固定端与对边的接缝 */
     for (const candidate of local) {
       const footprint = joined.get(candidate.id)
-      if (roles && !hasBranchJoin(candidate, local, footprint))
+      if (passive && !hasBranchJoin(candidate, local, footprint))
         return { status: 'invalid' as const, reason: '推墙后无法保留原分支接角' }
       if (
         !footprint ||
-        (roles ? !hasBranchOutline(footprint) : getSimpleRingWinding(footprint.outer) !== 1)
+        (passive ? !hasBranchOutline(footprint) : getSimpleRingWinding(footprint.outer) !== 1)
       )
         return { status: 'invalid' as const, reason: '无法生成有效的接角轮廓' }
       if (oblique && !hasFullFaces(candidate, footprint))
         return { status: 'invalid' as const, reason: '墙面净长不足，无法保持完整斜接' }
+      if (shared) {
+        const original: WallFootprint | undefined = footprints.get(candidate.id)
+        const ids = original?.joinedWallIds
+        if (
+          !ids ||
+          ids.size !== footprint.joinedWallIds?.size ||
+          [...ids].some(/** id 必须仍在同一接缝 */ (id) => !footprint.joinedWallIds?.has(id)) ||
+          !hasFullFaces(candidate, footprint, true)
+        )
+          return { status: 'invalid' as const, reason: '共墙两侧净空不足或接角发生变化' }
+        /* 对边不订阅草稿，正式重算也必须与拖动前的轮廓一致 */
+        if (
+          !moving.has(candidate.id) &&
+          (original.outer.length !== footprint.outer.length ||
+            original.outer.some(
+              /** point 与候选同序顶点 index 比较，容纳旋转求交的舍入误差 */ (point, index) => {
+                const next = footprint.outer[index]!
+                return Math.hypot(next[0] - point[0], next[1] - point[1]) > wallJunctionTolerance
+              },
+            ))
+        )
+          return { status: 'invalid' as const, reason: '推墙后无法保持原对边收口' }
+      }
     }
 
     occupancy ??= collectObstacles()
