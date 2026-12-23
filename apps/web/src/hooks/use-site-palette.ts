@@ -1,5 +1,5 @@
 /** 读取主题对应的场地、构件与辅助显示颜色 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 'use client'
 
@@ -12,7 +12,6 @@ interface SitePalette {
   groundColor: string
   wallFaceColor: string
   wallCapColor: string
-  wallOutlineColor: string
   fillColor: string
   edgeColor: string
   selectionColor: string
@@ -53,7 +52,6 @@ export function useSitePalette() {
           groundColor: styles.getPropertyValue('--editor-ground').trim(),
           wallFaceColor: styles.getPropertyValue('--editor-wall-face').trim(),
           wallCapColor: styles.getPropertyValue('--editor-wall-cap').trim(),
-          wallOutlineColor: styles.getPropertyValue('--editor-wall-outline').trim(),
           fillColor: styles.getPropertyValue('--editor-site-fill').trim(),
           edgeColor: styles.getPropertyValue('--editor-site-edge').trim(),
           selectionColor: styles.getPropertyValue('--editor-site-selection').trim(),

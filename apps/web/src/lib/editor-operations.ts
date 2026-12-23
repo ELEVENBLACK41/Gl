@@ -2,6 +2,7 @@
 /* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
+  createWallCurveValidator,
   createWallEndpointValidator,
   createWallMoveValidator,
   createWallPolygonValidator,
@@ -310,6 +311,47 @@ export function createEditorOperations(
     )
   }
 
+  /** snapshot 和 wallId 锁定菜单目标，取点复用中点手柄的弓高与占用判定 */
+  function prepareWallCurve(snapshot: SceneSnapshot, wallId: string) {
+    const validator = createWallCurveValidator(wallId, snapshot, registry)
+    if (validator.status !== 'ready') return
+    const source = snapshot.nodes[wallId]!
+    const [x, z] = validator.center
+    const node: PlacementNode = { ...source, position: [x, 0, z] }
+    return {
+      node,
+      shape: {
+        hint: '沿墙体法向取点调整弧度，左键确认，Esc 取消',
+        /** point 来自两侧工作面，非法几何保留原墙，碰撞仍预览实际候选 */
+        evaluate(point: PlanPoint) {
+          const offset = validator.offsetAtPoint(point)
+          const result = validator.validate(offset)
+          if (result.status === 'unchanged')
+            return { candidate: node, result: checkFloorPlacement(source, snapshot, registry, { movingNodeId: wallId }) }
+          if (result.status === 'invalid') return { candidate: node, result }
+          const candidate: PlacementNode = { ...result.candidate, position: [point[0], 0, point[1]] }
+          return { candidate, result }
+        },
+      },
+      /** candidate 仅交付弓高，临时锚点不写回墙节点 */
+      commit(candidate: PlacementNode) {
+        if (candidate === node) return null
+        return commitWallCurve(snapshot, wallId, candidate.curveOffset as number)
+          ? null
+          : '墙体或楼层已变化，请取消后重新弯曲'
+      },
+    }
+  }
+
+  /** snapshot 锁定手势来源，wallId 指定原墙，curveOffset 是已完成指针吸附的最终弓高 */
+  function commitWallCurve(snapshot: SceneSnapshot, wallId: string, curveOffset: number) {
+    const current = sceneStore.getState()
+    if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
+    const validator = createWallCurveValidator(wallId, current, registry)
+    if (validator.status !== 'ready' || validator.validate(curveOffset).status !== 'clear') return false
+    return sceneStore.updateNode(wallId, { curveOffset })
+  }
+
   /** snapshot 锁定手势来源，wallId 与 endpoint 指定活动端，point 是最终落点，join 表示命中了正式墙 */
   function commitWallEndpoint(
     snapshot: SceneSnapshot,
@@ -374,7 +416,9 @@ export function createEditorOperations(
 
   return {
     prepareWallMove,
+    prepareWallCurve,
     commitWallMove,
+    commitWallCurve,
     commitWallEndpoint,
     commitWallThickness,
     commitBlockRotation,

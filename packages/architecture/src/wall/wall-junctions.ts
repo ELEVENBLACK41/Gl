@@ -90,7 +90,9 @@ export function getWallIndependence(
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
   footprints?: ReadonlyMap<string, FloorPlanPolygon>,
 ) {
-  const axis = wall.curveOffset || footprints?.get(wall.id)?.arcBand ? null : createAxis(wall)
+  /* 显式零弓高表示拉直候选，不能把旧快照的弧带当成当前形状 */
+  const curved = wall.curveOffset ?? footprints?.get(wall.id)?.arcBand
+  const axis = curved ? null : createAxis(wall)
   const hasAttachments = !!nodesByLevel.get(wall.id)?.length
   let startConnected = false
   let endConnected = false
@@ -129,7 +131,8 @@ export function getWallIndependence(
   const connected = connectedWallIds.length > 0
   return {
     connectedWallIds,
-    independent: !!axis && !connected && !hasAttachments,
+    /* 正式弧墙在文档校验时已排除接墙，和独立直墙共用编辑资格 */
+    independent: (!!axis || !!wall.curveOffset) && !connected && !hasAttachments,
     connected,
     startConnected,
     endConnected,

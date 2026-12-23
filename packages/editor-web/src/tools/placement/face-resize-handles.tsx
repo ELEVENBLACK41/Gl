@@ -1,5 +1,5 @@
-/** 平面与三维共用的调厚圆点、平移箭头和端点手柄，坐标按楼层局部法向和按下时的视口换算 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/** 绘制侧面、端点和中点手柄，坐标按楼层局部法向和按下时的视口换算 */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import { Button } from '@gl/ui-web/components/button'
 import {
@@ -16,9 +16,10 @@ import type { FaceResize, ResizeFace } from './face-resize'
 type Pointer = Pick<PointerEvent, 'clientX' | 'clientY'>
 type Measure = (pointer: Pointer) => number | null
 
-/** source 为共用手势，endpoints 提供可拖动的两端，center、angle 确定局部轴，size 是实时厚度，height 指定三维锚点高度，reference 定位三维工作面，plan 提供平面取景，colors 提供三维手柄颜色 */
+/** source 为共用手势，endpoints 提供两端，curve 启用弯曲手柄，center、angle 确定局部轴，size 是实时厚度，height 指定三维锚点高度，reference 定位三维工作面，plan 提供平面取景，colors 提供三维手柄颜色 */
 export function FaceResizeHandles({
   source,
+  curve,
   center,
   endpoints,
   angle,
@@ -29,6 +30,7 @@ export function FaceResizeHandles({
   colors,
 }: {
   source: FaceResize
+  curve?: boolean
   endpoints?: { start: PlanPoint; end: PlanPoint }
   center: PlanPoint
   angle: number
@@ -48,6 +50,24 @@ export function FaceResizeHandles({
 )) {
   const capture = usePointerDrag(source)
   const state = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
+  const bending = state.action === 'curve'
+  /* 短墙按四分之一弦长划分端点和中点的命中区，缩小时不覆盖相邻手柄 */
+  const quarter = endpoints
+    ? Math.hypot(endpoints.end[0] - endpoints.start[0], endpoints.end[1] - endpoints.start[1]) / 4
+    : Infinity
+  const midpointHit = plan && curve
+    ? Math.min(quarter, Math.max(0.055, 6 / plan.pixelsPerMeter))
+    : 0
+
+  /** origin 固定抓取起点，heading 和 pixelsPerMeter 冻结按下时的方向与比例 */
+  function projectNormal(origin: Pointer, heading: number, pixelsPerMeter: number) {
+    const { clientX, clientY } = origin
+    const x = -Math.sin(angle + heading) / pixelsPerMeter
+    const z = Math.cos(angle + heading) / pixelsPerMeter
+    /** pointer 沿按下时的单位法向投影，忽略切向位移 */
+    return (pointer: Pointer) =>
+      (pointer.clientX - clientX) * x + (pointer.clientY - clientY) * z
+  }
 
   /** event 确定捕获元素，start、move 和 end 分别处理按下、移动和结束 */
   function captureHandle(
@@ -99,9 +119,50 @@ export function FaceResizeHandles({
     )
   }
 
+  /** 中点相对按下点沿局部法向移动，保留指针在菱形命中区内的初始偏差 */
+  function midpoint() {
+    if (!plan || !curve || (state.action && !bending)) return null
+    const { heading, pixelsPerMeter } = plan
+    const radius = Math.min(midpointHit, Math.max(0.05, 3 / pixelsPerMeter))
+    return (
+      <g className="group" data-curve-offset-handle={state.node.id}>
+        <path
+          d="M0 -1 L1 0 0 1 -1 0 Z"
+          transform={`scale(${radius})`}
+          fill={state.reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-selection)'}
+          stroke="var(--background)"
+          strokeWidth={0.22}
+          pointerEvents="none"
+        />
+        <circle
+          r={midpointHit}
+          aria-label="拖动中点弯曲墙体"
+          data-plan-action-bounds={state.node.id}
+          fill="transparent"
+          className="touch-none cursor-grab active:cursor-grabbing"
+          onPointerDown={
+            /** event 冻结按下时的视口方向和比例 */
+            (event) => {
+              const measure = projectNormal(event, heading, pixelsPerMeter)
+              captureHandle(
+                event,
+                source.startCurve,
+                /** pointer 只保留最新位置 */ (pointer) =>
+                  source.move(/** 按帧测量 */ () => measure(pointer)),
+                /** pointer 为空表示取消 */ (pointer) => source.end(pointer && measure(pointer)),
+              )
+            }
+          }
+        >
+          <title>弯曲墙体 · Curve</title>
+        </circle>
+      </g>
+    )
+  }
+
   /** key 决定活动端，另一端始终取原墙坐标 */
   function endpoint(key: 'start' | 'end') {
-    if (!endpoints || state.face || (state.endpoint && key !== state.endpoint)) return null
+    if (bending || !endpoints || state.face || (state.endpoint && key !== state.endpoint)) return null
     const point = endpoints[key]
     const label = key === 'start' ? '拖动起点' : '拖动终点'
     /** event 锁定抓取元素，measure 还原楼层落点，distance 复用绘墙拾取 */
@@ -154,7 +215,7 @@ export function FaceResizeHandles({
     if (plan) {
       const { heading, pixelsPerMeter, distanceFrom } = plan
       const radius = Math.min(
-        Math.hypot(point[0] - center[0], point[1] - center[1]),
+        curve ? quarter : Math.hypot(point[0] - center[0], point[1] - center[1]),
         Math.max(0.065, 10 / pixelsPerMeter),
       )
       return (
@@ -224,7 +285,7 @@ export function FaceResizeHandles({
 
   /** face 只决定位置和命中身份，法向符号由构件领域处理 */
   function handle(face: ResizeFace) {
-    if (state.endpoint || (state.face && state.face !== face)) return null
+    if (bending || state.endpoint || (state.face && state.face !== face)) return null
     const offset = ((face === 'A' ? 1 : -1) * size) / 2
     const label = `${face} 面调厚手柄`
     const moveLabel = `${face} 面平移墙体`
@@ -236,22 +297,14 @@ export function FaceResizeHandles({
     if (plan) {
       const { heading, pixelsPerMeter } = plan
       /* 视觉大小和间距用米，透明命中区在缩小时扩至相邻手柄的分界 */
-      const dotOffset = Math.max(0.09, Math.abs(offset))
-      const dotHit = Math.min(dotOffset, Math.max(0.09, 9 / pixelsPerMeter), 0.11)
+      /* 两个圆点和菱形共用中点法线，缩小时按屏幕距离平分相邻命中区 */
+      const dotOffset = Math.max(0.1, Math.abs(offset), curve ? 6 / pixelsPerMeter : 0)
+      const dotHit = Math.min(curve ? dotOffset / 2 : dotOffset, 0.11)
       const arrowHit = Math.min(0.17, Math.max(0.15, 10 / pixelsPerMeter))
+      const arrowGap = Math.max(0.28, dotHit + arrowHit)
       /** event 冻结屏幕起点，action 选定圆点或箭头，投影始终沿 A 面法向 */
       function beginPlan(event: ReactPointerEvent<SVGCircleElement>, action: 'resize' | 'move') {
-        const { clientX, clientY } = event
-        const direction = angle + heading
-        begin(
-          event,
-          face,
-          /** pointer 为当前屏幕坐标，点乘旋转后的单位法向 */ (pointer) =>
-            ((pointer.clientY - clientY) * Math.cos(direction) -
-              (pointer.clientX - clientX) * Math.sin(direction)) /
-            pixelsPerMeter,
-          action,
-        )
+        begin(event, face, projectNormal(event, heading, pixelsPerMeter), action)
       }
       return (
         <g key={face} transform={`translate(0 ${Math.sign(offset) * dotOffset})`}>
@@ -280,7 +333,7 @@ export function FaceResizeHandles({
           )}
           {/* 箭头位于墙面与尺寸线之间，反侧只翻转图形 */}
           {state.action !== 'resize' && (
-            <g transform={`scale(1 ${Math.sign(offset)}) translate(0 0.28)`} className="group">
+            <g transform={`scale(1 ${Math.sign(offset)}) translate(0 ${arrowGap})`} className="group">
               <path
                 d="M-0.047 -0.14 H0.047 V-0.005 H0.12 L0 0.15 L-0.12 -0.005 H-0.047 Z"
                 fill={color}
@@ -375,6 +428,7 @@ export function FaceResizeHandles({
     <>
       {plan ? (
         <g transform={`translate(${center.join(' ')}) rotate(${(angle * 180) / Math.PI})`}>
+          {midpoint()}
           {handle('A')}
           {handle('B')}
         </g>

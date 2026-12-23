@@ -1,4 +1,4 @@
-/** 为独立直墙的调厚、平移和端点编辑复用原墙与同层占用检查 */
+/** 为独立墙的调厚、平移、端点和弯曲编辑复用原墙与同层占用检查 */
 /* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -17,7 +17,8 @@ import { createWallNode } from './create.js'
 import { getWallGeometry } from './geometry.js'
 import { createWallPolygonChanges, createWallPolygonValidator } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
-import { getWallIndependence } from './wall-junctions.js'
+import { getWallCurveFootprint, getWallCurveOffset } from './wall-curve.js'
+import { getWallIndependence, touchesCurveEnd } from './wall-junctions.js'
 
 type WallPlacement = Exclude<FloorPlacementResult, { status: 'unsupported' }> & {
   candidate: WallNode
@@ -29,17 +30,20 @@ export type WallEditResult =
   | { status: 'unchanged' }
   | { status: 'invalid'; reason: string }
 
-/** wallId 指定 snapshot 中的原墙，registry 提供与快照配套的楼层查询 */
-export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registry: NodeRegistry) {
+/** wallId 指定 snapshot 中的原墙，registry 提供楼层查询，curve 表示直墙也可能生成弧形候选 */
+export function prepareWallEdit(
+  wallId: string,
+  snapshot: SceneSnapshot,
+  registry: NodeRegistry,
+  curve = false,
+) {
   const source = snapshot.nodes[wallId]
   if (source?.type !== WallNodeSchema.shape.type.value)
-    return { status: 'invalid' as const, reason: '未找到目标直墙' }
+    return { status: 'invalid' as const, reason: '未找到目标墙体' }
 
   /* 正式快照已经通过节点校验，直接沿用原墙端点和扩展字段 */
   const wall = source as WallNode
   const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
-  if (footprints.get(wallId)?.arcBand)
-    return { status: 'invalid' as const, reason: '弧墙暂不支持直墙编辑' }
   const geometry = getWallGeometry(wall)
   if (!geometry) return { status: 'invalid' as const, reason: '墙段尺寸无效' }
   const relation = getWallIndependence(wall, nodesByLevel, footprints)
@@ -52,11 +56,12 @@ export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registr
   /* 只有极低墙会被三维高度容差排除，按快照提取需补做平面复核的同层弧带 */
   const planarArcs = new Map<string, ReturnType<typeof getAxisAlignedBounds>>()
   for (const node of nodesByLevel.get(wall.parentId) ?? []) {
-    if (node.type !== wall.type) continue
+    if (node.type !== wall.type || node.id === wallId) continue
     if (Math.min(wall.height, (node as WallNode).height) > CONTACT_TOLERANCE) continue
     const footprint = footprints.get(node.id)
-    if (footprint?.arcBand)
-      planarArcs.set(node.id, getAxisAlignedBounds({ footprint, minY: 0, maxY: 1 }))
+    if (!curve && !wall.curveOffset && !footprint?.arcBand) continue
+    const volume = registry.get(node.type)?.getFloorPlacementVolume?.(node, footprint)
+    if (volume) planarArcs.set(node.id, { ...getAxisAlignedBounds(volume), y: [0, 1] })
   }
 
   /** candidate 继承原墙身份，alignmentMode 控制参考线和吸附，查询排除自身 */
@@ -79,11 +84,15 @@ export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registr
 
   /** result 使用最终落点，action 用于提示共线相接等没有面积重叠的新接点 */
   function checkJunction(result: WallPlacement, action: string): WallPlacement {
-    if (
-      result.status === 'clear' &&
-      result.candidate !== wall &&
-      !getWallIndependence(result.candidate, nodesByLevel, footprints).independent
-    )
+    if (result.status !== 'clear' || result.candidate === wall) return result
+    /* 弧墙沿最终占用轮廓检查端盖，不能把弦当成直墙接入墙网 */
+    if (result.candidate.curveOffset && 'footprint' in result.volume) {
+      for (const other of nodesByLevel.get(wall.parentId) ?? []) {
+        if (other.type !== wall.type || other.id === wall.id) continue
+        if (touchesCurveEnd(other as WallNode, result.volume.footprint.outer))
+          return { ...result, status: 'invalid', reason: `${action}暂不支持形成新接点` }
+      }
+    } else if (!getWallIndependence(result.candidate, nodesByLevel, footprints).independent)
       return { ...result, status: 'invalid', reason: `${action}暂不支持形成新接点` }
     return result
   }
@@ -91,13 +100,50 @@ export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registr
   return {
     status: 'ready' as const,
     wall,
-    center: geometry.center,
+    center: getWallCurveFootprint(wall)?.curve.midpoint ?? geometry.center,
+    length: geometry.length,
     normal: geometry.normal,
     nodesByLevel,
     footprints,
     checkJunction,
     check,
   }
+}
+
+/** wallId 固定原墙，snapshot 与 registry 负责排除自身并复核同层真实墙带 */
+export function createWallCurveValidator(
+  wallId: string,
+  snapshot: SceneSnapshot,
+  registry: NodeRegistry,
+) {
+  const edit = prepareWallEdit(wallId, snapshot, registry, true)
+  if (edit.status !== 'ready') return edit
+  const { wall, length, check, checkJunction } = edit
+  const original = wall.curveOffset ?? 0
+  const limit = length / 2
+  const straightSnap = Math.min(0.03, Math.max(0.005, length * 0.005))
+
+  /** distance 是指针相对按下点沿弦左法向的总位移，只对手势限制半圆和近弦回直 */
+  function offsetAtDistance(distance: number) {
+    /* 与法向平移一致，先去掉纯切向投影尾差，保留文件中的精确浅弧 */
+    if (Math.abs(distance) < 1e-6) return original
+    const offset = original - distance
+    if (Math.abs(offset) <= straightSnap) return 0
+    return Math.max(-limit, Math.min(limit, offset))
+  }
+
+  /** point 是菜单取点的楼层坐标，按有向弦投影后与手柄共用吸附范围 */
+  function offsetAtPoint(point: FloorPlanPoint) {
+    const offset = getWallCurveOffset(wall, point)
+    return offset === null ? NaN : offsetAtDistance(original - offset)
+  }
+
+  /** curveOffset 是精确的有符号弓高，输入非法时不替用户选择另一个落点 */
+  function validate(curveOffset: number): WallEditResult {
+    if (curveOffset === original) return { status: 'unchanged' }
+    return checkJunction(check({ ...wall, curveOffset }), curveOffset ? '弯曲' : '拉直')
+  }
+  return { status: 'ready' as const, center: edit.center, offsetAtDistance, offsetAtPoint, validate }
 }
 
 /** wallId 绑定按下时的目标，snapshot 和 registry 决定同层墙网及碰撞范围 */
@@ -171,7 +217,7 @@ export function createWallEndpointValidator(
   ): WallEditResult | ReturnType<typeof connect> {
     if (point[0] === original[0] && point[1] === original[1]) return { status: 'unchanged' }
     const candidate = { ...wall, [endpoint]: [point[0], point[1]] }
-    if (join && getWallIndependence(candidate, nodesByLevel, footprints)[`${endpoint}Connected`])
+    if (!wall.curveOffset && join && getWallIndependence(candidate, nodesByLevel, footprints)[`${endpoint}Connected`])
       return connect(candidate)
     return checkJunction(check(candidate), '拖动端点')
   }

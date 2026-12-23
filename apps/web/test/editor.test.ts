@@ -1,7 +1,7 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
 /* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
-import { createWallNode, wallDefinition } from '@gl/architecture'
+import { createWallCurveValidator, createWallNode, wallDefinition } from '@gl/architecture'
 import {
   CONTACT_TOLERANCE,
   checkFloorPlacement,
@@ -638,6 +638,167 @@ test('单端点每帧只计算最后一次输入，自由拖动仍检查冲突�
   }
 })
 
+test('墙属性标题跨层连续编号，接角、弯曲和文件往返不改变编号', /** 其他构件不占用墙号 */ () => {
+  const { store, registry, level, upper, operations } = session()
+  const first = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
+  const second = createWallNode({ parentId: upper, start: [0, 0], end: [4, 0], height: 3 })
+  const third = createWallNode({ parentId: level, start: [4, 0], end: [4, 3], height: 3 })
+  const block = createBlockNode({ parentId: level, position: [-3, 0, 1] })
+  expect(store.addNodes([first, block, second]).success).toBe(true)
+  /** snapshot 只提供已提交的墙体顺序，wall 指定查看的构件与楼层 */
+  function title(snapshot: SceneSnapshot, wall: typeof first) {
+    const levels = getSceneLevels(snapshot, registry, wall.parentId)
+    return inspectNode(snapshot.nodes[wall.id]!, levels, operations)?.title
+  }
+  expect(title(store.getState(), first)).toBe('Wall 1')
+  expect(title(store.getState(), second)).toBe('Wall 2')
+  expect(store.addNodes([third]).success).toBe(true)
+  expect(store.updateNode(second.id, { curveOffset: 0.5 })).toBe(true)
+  const saved = store.getState()
+  const reopened = openSceneFile(serializeSceneFile(saved), registry).getState()
+  for (const snapshot of [saved, reopened]) {
+    expect(title(snapshot, first)).toBe('Wall 1')
+    expect(title(snapshot, second)).toBe('Wall 2')
+    expect(title(snapshot, third)).toBe('Wall 3')
+  }
+})
+
+test('弯曲只改弓高，拖回拉直和反向弯曲各记一步', /** 斜墙保留高度、两端、ID 和扩展字段 */ () => {
+  const { store, registry, level, upper, selection, operations } = session()
+  const wall = {
+    ...createWallNode({ parentId: level, start: [-1, 1], end: [2, 5], height: 2.8 }),
+    material: '砖墙',
+  }
+  expect(store.addNodes([wall]).success).toBe(true)
+  const before = store.getState()
+  const validator = createWallCurveValidator(wall.id, before, registry)
+  if (validator.status !== 'ready') throw new Error(validator.reason)
+  expect(validator.offsetAtDistance(-3)).toBe(2.5)
+  expect(validator.offsetAtDistance(0.02)).toBe(0)
+  expect(validator.validate(-2.51).status).toBe('invalid')
+  expect(validator.validate(0.001).status).toBe('clear')
+  const commit = operations.commitWallCurve
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  selection.level = upper
+  expect(commit(before, wall.id, 0.5)).toBe(false)
+  selection.level = level
+  expect(commit(before, wall.id, 0)).toBe(false)
+  expect(commit(before, wall.id, NaN)).toBe(false)
+  expect(publish).not.toHaveBeenCalled()
+  expect(commit(before, wall.id, 0.5)).toBe(true)
+  const bent = store.getState()
+  expect(bent.nodes[wall.id]).toEqual({ ...wall, curveOffset: 0.5 })
+  expect(commit(before, wall.id, 0.75)).toBe(false)
+  const reverse = createWallCurveValidator(wall.id, bent, registry)
+  if (reverse.status !== 'ready') throw new Error(reverse.reason)
+  expect(reverse.offsetAtDistance(0)).toBe(0.5)
+  expect(reverse.offsetAtDistance(0.49)).toBe(0)
+  expect(commit(bent, wall.id, reverse.offsetAtDistance(1))).toBe(true)
+  const reversed = store.getState()
+  expect(reversed.nodes[wall.id]).toEqual({ ...wall, curveOffset: -0.5 })
+  expect(commit(reversed, wall.id, 0)).toBe(true)
+  const straight = store.getState()
+  expect(straight.nodes[wall.id]).toEqual({ ...wall, curveOffset: 0 })
+  expect(publish).toHaveBeenCalledTimes(3)
+  stop()
+  expectHistoryRoundTrip(store, [before, bent, reversed, straight])
+})
+
+test('浅弧沿弦拖动的投影残差不触发拉直', /** 垂直弦的屏幕纯切向位移仍有余弦尾差 */ () => {
+  const { store, registry, level, operations } = session()
+  const wall = createWallNode({
+    parentId: level, start: [0, 0], end: [0, 4], height: 3, curveOffset: 0.001,
+  })
+  expect(store.addNodes([wall]).success).toBe(true)
+  const before = store.getState()
+  const validator = createWallCurveValidator(wall.id, before, registry)
+  if (validator.status !== 'ready') throw new Error(validator.reason)
+  const offset = validator.offsetAtDistance(20 * Math.cos(Math.PI / 2) / 36)
+  expect(offset).toBe(wall.curveOffset)
+  expect(operations.commitWallCurve(before, wall.id, offset)).toBe(false)
+  expect(store.getState()).toBe(before)
+})
+
+test('弧身碰撞、空弦拉直冲突和连接墙禁弯均不发布', /** 障碍在手势开始后出现时旧快照不得提交 */ () => {
+  const { store, registry, level, operations } = session()
+  const wall = createWallNode({ parentId: level, start: [-2, 0], end: [2, 0], height: 3 })
+  const block = createBlockNode({ parentId: level, position: [0, 0, -1], size: [0.3, 1, 0.3] })
+  expect(store.addNodes([wall]).success).toBe(true)
+  const before = store.getState()
+  const commit = operations.commitWallCurve
+  expect(store.addNodes([block]).success).toBe(true)
+  const blocked = store.getState()
+  const validator = createWallCurveValidator(wall.id, blocked, registry)
+  if (validator.status !== 'ready') throw new Error(validator.reason)
+  expect(validator.validate(1)).toMatchObject({ status: 'conflict', nodeId: block.id })
+  expect(commit(before, wall.id, 1)).toBe(false)
+  expect(commit(blocked, wall.id, 1)).toBe(false)
+  expect(store.getState()).toBe(blocked)
+  expect(commit(blocked, wall.id, -1)).toBe(true)
+  expect(store.updateNode(block.id, { position: [0, 0, 0] })).toBe(true)
+  const arc = store.getState()
+  expect(commit(arc, wall.id, 0)).toBe(false)
+  expect(store.getState()).toBe(arc)
+  const first = createWallNode({ parentId: level, start: [3, 0], end: [5, 0], height: 3 })
+  const next = createWallNode({ parentId: level, start: [5, 0], end: [5, 2], height: 3 })
+  expect(store.addNodes([first, next]).success).toBe(true)
+  const joined = store.getState()
+  expect(commit(joined, first.id, 0.5)).toBe(false)
+  expect(store.getState()).toBe(joined)
+})
+
+test('弧度菜单按真实弦投影，点选取消、冲突重选和再次拉直保留身份', /** 两个视口传入相同的楼层坐标 */ () => {
+  const { store, level, operations } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
+  const block = createBlockNode({ parentId: level, position: [2, 0, -1], size: [0.3, 1, 0.3] })
+  expect(store.addNodes([wall, block]).success).toBe(true)
+  const before = store.getState()
+  const edit = operations.prepareWallCurve(before, wall.id)!
+  expect(edit.shape.evaluate([3, -1]).result.status).toBe('conflict')
+  const preview = edit.shape.evaluate([0, 0.5])
+  expect(preview.candidate.curveOffset).toBe(-0.5)
+  expect(store.getState()).toBe(before)
+  expect(edit.commit(preview.candidate)).toBeNull()
+  const bent = store.getState()
+  expect(bent.nodes[wall.id]).toEqual({ ...wall, curveOffset: -0.5 })
+  expect(edit.commit(preview.candidate)).not.toBeNull()
+  const straighten = operations.prepareWallCurve(bent, wall.id)!
+  expect(straighten.commit(straighten.shape.evaluate([2, 0]).candidate)).toBeNull()
+  const after = store.getState()
+  expect(after.nodes[wall.id]).toEqual({ ...wall, curveOffset: 0 })
+  expectHistoryRoundTrip(store, [before, bent, after])
+})
+
+test('独立弧墙保留两种平移、调厚和端点编辑，移动锚点取弧中点', /** 弓高和原节点扩展字段始终保留 */ () => {
+  const { store, registry, level, operations } = session()
+  const arc = {
+    ...createWallNode({ parentId: level, start: [-2, 0], end: [2, 0], height: 3, curveOffset: 1 }),
+    label: '弧墙',
+  }
+  expect(store.addNodes([arc]).success).toBe(true)
+  const before = store.getState()
+  const move = operations.prepareWallMove(before, arc.id)!
+  expect(move.node.position).toEqual([0, 0, -1])
+  const preview = move.evaluateMove([1, -1])
+  expect(preview.result.status).toBe('clear')
+  expect(move.commit(preview.candidate)).toBeNull()
+  const moved = store.getState()
+  expect(moved.nodes[arc.id]).toEqual({ ...arc, start: [-1, 0], end: [3, 0] })
+  expect(operations.commitWallMove(moved, arc.id, 1)).toBe(true)
+  const pushed = store.getState()
+  expect(pushed.nodes[arc.id]).toEqual({ ...arc, start: [-1, 1], end: [3, 1] })
+  expect(operations.commitWallThickness(pushed, arc.id, 'A', [0, 0.1])).toBe(true)
+  const thick = store.getState()
+  expect(operations.commitWallEndpoint(thick, arc.id, 'end', [0, 1])).toBe(false)
+  expect(store.getState()).toBe(thick)
+  expect(operations.commitWallEndpoint(thick, arc.id, 'end', [4, 1])).toBe(true)
+  const after = store.getState()
+  expect(after.nodes[arc.id]).toEqual({ ...arc, start: [-1, 1], end: [4, 1], thickness: 0.4 })
+  expect(openSceneFile(serializeSceneFile(after), registry).getState()).toEqual(after)
+  expectHistoryRoundTrip(store, [before, moved, pushed, thick, after])
+})
+
 test('混合墙网只拆直墙，接入弧墙不发布，穿过空弦保留原弧', /** 使用正式节点派生半圆 */ () => {
   const { store, level, operations, registry } = session()
   const arc = createWallNode({ parentId: level, height: 3, start: [-2, 0], end: [2, 0], curveOffset: 2 })
@@ -650,9 +811,11 @@ test('混合墙网只拆直墙，接入弧墙不发布，穿过空弦保留原�
   const levels = getSceneLevels(before, registry, level)
   const curve = levels.footprints.get(arc.id)
   expect(curve?.arcBand).toBeDefined()
-  expect(inspectNode(before.nodes[arc.id]!, levels, operations)).toBeUndefined()
-  expect(operations.prepareWallMove(before, arc.id)).toBeUndefined()
-  expect(operations.commitWallEndpoint(before, arc.id, 'end', [3, 0])).toBe(false)
+  const inspection = inspectNode(before.nodes[arc.id]!, levels, operations)
+  expect(inspection?.title).toBe('Wall 1')
+  expect(inspection?.wallMove?.disabledReason).toBeUndefined()
+  expect(operations.prepareWallMove(before, arc.id)).toBeDefined()
+  expect(operations.commitWallEndpoint(before, arc.id, 'end', [1, -0.5], true)).toBe(false)
   expect(operations.commitWallEndpoint(before, line.id, 'end', [0, -2], true)).toBe(false)
   expect(operations.commitWallMove(before, near.id, [2.05, 0.5])).toBe(false)
   expect(operations.commitWallMove(before, low.id, [0, -2])).toBe(false)

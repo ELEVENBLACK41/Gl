@@ -121,8 +121,8 @@ export const PlanSceneRenderer = memo(
             ? 'var(--editor-node-hover)'
             : 'var(--muted-foreground)'
 
-        /** display 为当前帧的显示节点，feedback 在候选非法时覆盖选中色 */
-        const draw = (display: SceneNode, feedback?: string) => {
+        /** display 为当前帧节点，feedback 覆盖选中色，plan 只属于当前候选 */
+        const draw = (display: SceneNode, feedback?: string, plan?: FloorPlanPolygon) => {
           return (
             <g
               key={node.id}
@@ -137,7 +137,7 @@ export const PlanSceneRenderer = memo(
               <PlanNodeGeometry
                 node={display}
                 renderer={renderer}
-                footprint={footprints?.get(node.id)}
+                footprint={display === node ? footprints?.get(node.id) : plan}
               />
             </g>
           )
@@ -146,7 +146,8 @@ export const PlanSceneRenderer = memo(
         return (
           /** 当前构件读取实时轮廓，其他节点沿用正式轮廓 */
           <MeshPreview key={node.id} source={meshPreview}>
-            {/** node 和 stroke 来自同一次预览判定 */ ({ node, stroke }) => draw(node, stroke)}
+            {/** 节点、颜色和轮廓来自同一候选 */ ({ node, stroke, footprint }) =>
+              draw(node, stroke, footprint)}
           </MeshPreview>
         )
       },

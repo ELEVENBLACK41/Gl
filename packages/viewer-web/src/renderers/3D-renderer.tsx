@@ -1,5 +1,5 @@
 /** 按宿主注册的构件渲染器与楼层轮廓绘制三维节点并分派拾取 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon, SceneSnapshot } from '@gl/core'
 import type { ThreeEvent } from '@react-three/fiber'
@@ -113,12 +113,12 @@ export function SceneRenderer({
             selection?.onHover?.(null)
           }
 
-          /** display 提供本帧节点，markers 与本体几何共用同一拓扑 */
-          const draw = (display: SceneNode, markers?: MeshSelection) => (
+          /** display 提供本帧节点，markers 为组件选择，plan 与候选本体使用同一轮廓 */
+          const draw = (display: SceneNode, markers?: MeshSelection, plan?: FloorPlanPolygon) => (
             /** 当前节点在宿主注册的三维显示组件 */
             <Renderer
               node={display}
-              footprint={footprints?.get(node.id)}
+              footprint={display === node ? footprints?.get(node.id) : plan}
               renderMeshOverlay={
                 markers
                   ? /** geometry 为本体网格，origin 是显示补偿，faceAt 将三角形映射为业务面 */
@@ -154,7 +154,8 @@ export function SceneRenderer({
               {preview ? (
                 /** 网格编辑期间只让选中构件响应连续测量 */
                 <MeshPreview source={preview}>
-                  {/** node 与 mesh 同步变化 */ ({ node, mesh }) => draw(node, mesh)}
+                  {/** 节点、组件和轮廓同步变化 */ ({ node, mesh, footprint }) =>
+                    draw(node, mesh, footprint)}
                 </MeshPreview>
               ) : (
                 draw(node, mesh)

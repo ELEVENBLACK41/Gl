@@ -1,5 +1,5 @@
-/** 管理选中构件的一次侧面或端点拖动，合并指针输入并向两侧和属性面板发布同一份预览 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/** 管理选中构件的侧面、端点或弯曲拖动，合并指针输入并向两侧和属性面板发布同一份预览 */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, SceneSnapshot } from '@gl/core'
 import type { PlanScreenDistance } from '@gl/viewer-web'
@@ -25,18 +25,28 @@ type Endpoint = 'start' | 'end'
 type Action = 'resize' | 'move'
 type Display = { node: SceneSnapshot['nodes'][string]; reason?: string; conflictId?: string }
 
-/** initial 为正式显示，prepare 在按下时锁定面并准备本次测量，confirm 复核侧面提交，prepareEndpoint 按端点准备预览 */
+/** initial 为正式显示，prepare 和 confirm 负责侧面编辑，prepareEndpoint 和 prepareCurve 分别准备端点与弯曲手势 */
 export function createFaceResize<T extends Display>(
   initial: T,
   prepare: (face: ResizeFace, action: Action) => (distance: number) => T,
   confirm: (face: ResizeFace, distance: number, action: Action) => void,
   prepareEndpoint?: (endpoint: Endpoint) => EndpointPreview<T>,
+  prepareCurve?: () => {
+    evaluate: (distance: number) => T
+    confirm: (distance: number) => void
+  },
 ) {
   const store = createStore<
-    T & { face?: ResizeFace; action?: Action | 'endpoint'; endpoint?: Endpoint }
+    T & { face?: ResizeFace; action?: Action | 'endpoint' | 'curve'; endpoint?: Endpoint }
   >(/** 初始不占用手势 */ () => initial)
   let active:
     | { face: ResizeFace; action: Action; release: () => void; evaluate: (distance: number) => T }
+    | {
+        action: 'curve'
+        release: () => void
+        evaluate: (distance: number) => T
+        confirm: (distance: number) => void
+      }
     | {
         endpoint: Endpoint
         action: 'endpoint'
@@ -56,6 +66,14 @@ export function createFaceResize<T extends Display>(
     if (active) return false
     active = { face, action, release, evaluate: prepare(face, action) }
     store.setState({ ...initial, face, action }, true)
+    return true
+  }
+
+  /** release 归还中点手柄的指针捕获，预览和确认共用按下时的投影基准 */
+  function startCurve(release: () => void) {
+    if (active || !prepareCurve) return false
+    active = { action: 'curve', release, ...prepareCurve() }
+    store.setState({ ...initial, action: 'curve' }, true)
     return true
   }
 
@@ -116,8 +134,9 @@ export function createFaceResize<T extends Display>(
         if (!active || !latest) return
         const next = latest() ?? { ...initial, reason: '当前视角无法测量，请调整视角' }
         latest = undefined
-        const handle =
-          active.action === 'endpoint' ? { endpoint: active.endpoint } : { face: active.face }
+        const handle = active.action === 'endpoint'
+          ? { endpoint: active.endpoint }
+          : active.action === 'curve' ? {} : { face: active.face }
         store.setState({ ...next, ...handle, action: active.action }, true)
       },
     )
@@ -133,12 +152,14 @@ export function createFaceResize<T extends Display>(
     frame = undefined
     latest = undefined
     store.setState(initial, true)
-    if (distance !== null && gesture.action !== 'endpoint')
-      confirm(gesture.face, distance, gesture.action)
+    if (distance === null || gesture.action === 'endpoint') return
+    if (gesture.action === 'curve') gesture.confirm(distance)
+    else confirm(gesture.face, distance, gesture.action)
   }
 
   return {
     start,
+    startCurve,
     /** settings 跟随摆放档位，静止切换时从上一原始落点重算 */
     setSnapping(settings: PlacementSnapping) {
       snapping = settings

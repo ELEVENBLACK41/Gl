@@ -1,5 +1,5 @@
-/** Web 宿主安装通用移动、直墙与 Block 操作，按编辑器会话隔离注册表 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/** Web 宿主安装通用移动、墙体与 Block 操作，按编辑器会话隔离注册表 */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import { wallDefinition } from '@gl/architecture'
 import type { SceneSnapshot } from '@gl/core'
@@ -27,6 +27,7 @@ import {
   CheckIcon,
   Grid2X2Icon,
   MoveIcon,
+  SplineIcon,
   SquareDashedTopSolidIcon,
   SquareIcon,
   VectorSquareIcon,
@@ -158,6 +159,21 @@ const wallActions: EditorNodeActionPlugin = {
         },
         wallMove.disabledReason,
       ),
+      {
+        id: 'curve',
+        label: '弧度',
+        tooltip: '弯曲墙体 · Curve',
+        icon: (
+          /** 在原有操作栏追加弯曲取点入口 */
+          <SplineIcon aria-hidden="true" />
+        ),
+        disabledReason: wallMove.disabledReason && '仅支持没有挂载构件的独立墙',
+        /** 两侧视口共享一次弯曲预览，确认时由宿主复核 */
+        run() {
+          const curve = operations.prepareWallCurve(wallMove.snapshot, node.id)
+          if (curve) toolSession.startPlacement(curve.node, curve.commit, { shape: curve.shape })
+        },
+      },
     ]
   },
 }

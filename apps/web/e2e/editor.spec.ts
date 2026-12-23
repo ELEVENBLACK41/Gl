@@ -174,11 +174,153 @@ test('S3-5b 真实弧墙在双视口命中同一 ID，空弦不选墙', async ({
   const canvas = page.getByLabel('3D 视图').locator('canvas').first()
   await canvas.click({ position: { x: 245, y: 375 } })
   await expect(target).toHaveAttribute('stroke-width', '3')
-  await expect(page.locator('[data-wall-selection]')).toHaveCount(0)
+  await expect(plan.locator('[data-wall-selection]')).toHaveAttribute('data-wall-selection', wall.id)
+  await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(1)
+  await expect(plan.locator('[data-resize-face]')).toHaveCount(2)
+  await expect(plan.locator('[data-move-face]')).toHaveCount(2)
+  await expect(plan.locator('[data-edit-endpoint]')).toHaveCount(2)
+  const scene = page.getByLabel('3D 视图')
+  const menu = scene.getByRole('group', { name: '构件操作' })
+  await expect(menu.getByRole('button', { name: '移动', exact: true })).toBeVisible()
+  await expect(menu.getByRole('button', { name: '弧度', exact: true })).toBeVisible()
+  const info = scene.locator('[data-inspector-node-id]')
+  await expect(info).toContainText('墙面净长')
+  await expect(info).toContainText('弧度')
+  await expect(info).toContainText('1.287 rad')
+  await expect(info).toContainText('6.31 m')
+  await expect(info).toContainText('6.56 m')
   const saved = await download()
   expect(saved.schemaVersion).toBe(2)
   expect(saved.nodes[wall.id]).toEqual(wall)
   expect(saved.nodes[shallow.id]).toEqual(shallow)
+})
+
+/** page 从同一个操作栏发起两侧取点，弯曲后继续调厚并核对中心手柄 */
+test('S3-5c 操作栏保留移动并追加弧度，弧墙可继续编辑', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const canvas = scene.locator('canvas').first()
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const x of [140, 355]) await plan.click({ position: { x, y: 450 } })
+  await page.keyboard.press('Escape')
+  await plan.click({ position: { x: 200, y: 450 } })
+  const wall = plan.locator('[data-plan-node-id] path')
+  const original = await wall.getAttribute('d')
+  const selected = plan.locator('[data-wall-selection]')
+  await expect(selected).toHaveAttribute('stroke', 'var(--editor-node-selection)')
+  const curve = page.getByRole('button', { name: '弧度', exact: true })
+  const preview = plan.locator('[data-plan-placement-preview] path')
+  await curve.click()
+  await canvas.hover({ position: { x: 210, y: 305 } })
+  await expect(preview).toHaveAttribute('d', /A/)
+  await page.keyboard.press('Escape')
+  await expect(wall).toHaveAttribute('d', original!)
+  await canvas.hover({ position: { x: 80, y: 260 } })
+  await scene.locator('[data-action="curve"]').click()
+  await expect(page.getByRole('status').filter({ hasText: '调整弧度' })).toBeVisible()
+  await plan.hover({ position: { x: 250, y: 414 } })
+  await expect(preview).toHaveAttribute('d', /A/)
+  const bent = (await preview.getAttribute('d'))!
+  await plan.click({ position: { x: 250, y: 414 } })
+  await expect(wall).toHaveAttribute('d', bent)
+  await expect(selected).toBeVisible()
+  const grip = plan.locator('[data-curve-offset-handle] circle')
+  const middle = (await grip.boundingBox())!
+  const a = (await plan.locator('[data-resize-face="A"]').boundingBox())!
+  const b = (await plan.locator('[data-resize-face="B"]').boundingBox())!
+  const x = middle.x + middle.width / 2
+  const y = middle.y + middle.height / 2
+  expect(a.x + a.width / 2).toBeCloseTo(x, 2)
+  expect(b.x + b.width / 2).toBeCloseTo(x, 2)
+  expect((a.y + b.y + a.height) / 2).toBeCloseTo(y, 2)
+  await page.mouse.move(x, a.y + a.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(x, a.y + a.height / 2 + 8, { steps: 3 })
+  await expect(page.getByRole('status').filter({ hasText: '墙厚预览' })).toBeVisible()
+  await page.mouse.up()
+  await expect(wall).not.toHaveAttribute('d', bent)
+  await expect(wall).toHaveAttribute('d', /A/)
+  await expect(curve).toHaveCount(1)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(wall).toHaveAttribute('d', bent)
+})
+
+/** page 在分屏拖动同一中点，核对最终指针、弧墙再编辑、跨视口读数与历史 */
+test('S3-5c 中点拖弯、取消、反向与拉直共享同一面墙', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible()))
+    await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const x of [140, 355]) await plan.click({ position: { x, y: 450 } })
+  await page.keyboard.press('Escape')
+  await plan.click({ position: { x: 205, y: 450 } })
+  const wall = plan.locator('[data-plan-node-id]')
+  const id = (await wall.getAttribute('data-plan-node-id'))!
+  const path = wall.locator('path')
+  const original = (await path.getAttribute('d'))!
+  const handle = plan.locator('[data-curve-offset-handle] circle')
+  const info = scene.locator('[data-inspector-node-id]')
+  const status = page.getByRole('status').filter({ hasText: '弓高' })
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  const redo = page.getByRole('button', { name: '重做', exact: true })
+  /** dy 为向下的屏幕距离，按下时稍偏离中心，水平分量不得影响弓高 */
+  async function pull(dy: number) {
+    await expect(handle).toBeVisible()
+    const rect = (await handle.boundingBox())!
+    const x = rect.x + rect.width / 2
+    const y = rect.y + rect.height / 2 + 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 21, y + dy, { steps: 4 })
+    await expect(status).toContainText('松手确认')
+    await expect(page.locator('[data-resize-face]')).toHaveCount(0)
+    await expect(page.locator('[data-edit-endpoint]')).toHaveCount(0)
+    return y
+  }
+  const origin = await pull(-36)
+  await expect(path).toHaveAttribute('d', /A/)
+  await expect(info).toContainText('弧长')
+  await expect(info).toContainText('弓高')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(path).toHaveAttribute('d', original)
+  await expect(handle).toBeVisible()
+  await pull(-36)
+  await page.mouse.up()
+  await expect(info).toHaveAttribute('data-inspector-node-id', id)
+  await expect(info.getByRole('heading', { name: 'Wall 1', exact: true })).toBeVisible()
+  const bent = (await path.getAttribute('d'))!
+  await pull(72)
+  await expect(path).not.toHaveAttribute('d', bent)
+  await expect(status).toContainText('弓高 -')
+  await page.mouse.up()
+  const reversed = (await path.getAttribute('d'))!
+  const rect = (await handle.boundingBox())!
+  const y = rect.y + rect.height / 2 + 2
+  await pull(origin - y)
+  await expect(path).toHaveAttribute('d', original)
+  await expect(info).toContainText('弓高')
+  await expect(info).not.toContainText('连接墙暂不支持独立编辑')
+  await page.mouse.up()
+  await expect(info.getByRole('heading', { name: 'Wall 1', exact: true })).toBeVisible()
+  await expect(plan.locator('[data-resize-face]')).toHaveCount(2)
+  await undo.click()
+  await expect(path).toHaveAttribute('d', reversed)
+  await undo.click()
+  await expect(path).toHaveAttribute('d', bent)
+  await undo.click()
+  await expect(path).toHaveAttribute('d', original)
+  await redo.click()
+  await expect(path).toHaveAttribute('d', bent)
+  await expect(wall).toHaveAttribute('data-plan-node-id', id)
 })
 
 /** page 保持 Build 面板展开，检查窄屏历史按钮与左侧两组控件不相交 */
@@ -399,7 +541,7 @@ test('S3-1a 平面长度标注与三维属性面板同步选墙', async ({ page 
   await expect(marker.locator('circle')).toHaveCount(2)
   await expect(info).toHaveAttribute('data-inspector-node-id', id)
   await expect(marker.locator('text')).toHaveText('6.00 m')
-  await expect(info.getByRole('heading', { name: '独立墙' })).toBeVisible()
+  await expect(info.getByRole('heading', { name: 'Wall 1', exact: true })).toBeVisible()
   await expect(info.locator('dd')).toHaveText(['4.00 m', '6.00 m', '0.20 m', '6.00 m', '6.00 m'])
   await info.getByRole('button', { name: '折叠构件属性' }).click()
   await expect(info.locator('dl')).toBeHidden()
@@ -423,6 +565,7 @@ test('S3-1a 平面长度标注与三维属性面板同步选墙', async ({ page 
   await expect(info).toHaveCount(0)
   await canvas.click({ position: { x: 245, y: 335 } })
   await expect(info).toHaveAttribute('data-inspector-node-id', backId)
+  await expect(info.getByRole('heading', { name: 'Wall 2', exact: true })).toBeVisible()
   /* 推墙箭头移到墙顶，原来被箭头占据的位置应直接命中前墙 */
   await expect(scene.locator('[data-resize-face="A"]')).toBeVisible()
   await expect(scene.locator('[data-move-face="A"]')).toBeVisible()
@@ -512,6 +655,19 @@ test('S3-3 平面尺线、长度、圆点和箭头随墙等比缩小', async ({ 
   await expect.poll(/** 等待视口采用缩放结果 */ async () => (await widths())[0]!).toBeLessThan(before[0]! * 0.6)
   await checkMenuAnchor()
   const after = await widths()
+  /* 缩小时中点、两侧调厚、平移和端点的命中区不能相互遮挡中心 */
+  const blocked = await plan.locator('[data-plan-action-bounds]').evaluateAll(
+    /** elements 为当前墙的可抓取区域，检查真实屏幕命中 */
+    (elements) => elements.flatMap(
+      /** element 的屏幕中心必须仍属于自身 */
+      (element) => {
+        const { x, y, width, height } = element.getBoundingClientRect()
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2)
+        return hit === element ? [] : [element.getAttribute('aria-label')]
+      },
+    ),
+  )
+  expect(blocked).toEqual([])
   const ratio = after[0]! / before[0]!
   for (const [index, width] of before.entries()) {
     expect(width).toBeGreaterThan(0)
@@ -536,10 +692,18 @@ test('2D 操作栏只为相交手柄让位，靠边保留原始锚点', async ({
   const wall = plan.locator('[data-wall-selection] > path')
   await expect(menu).toBeVisible()
   await plan.hover({ position: { x: 247, y: 450 } })
+  /* 新增弧度入口后，此比例下两个按钮仍与箭头横向相交，菜单应先避让 */
   await page.mouse.wheel(0, -715)
   await expect.poll(/** 等待投影放大 */ async () => (await wall.boundingBox())!.height).toBeGreaterThan(700)
+  const lifted = (await menu.boundingBox())!
+  const arrow = plan.locator('[data-move-face="B"]')
+  expect(lifted.y + lifted.height).toBeLessThan((await arrow.boundingBox())!.y)
+  /* 继续放大到两者横向分离，菜单应回到墙心上方的原始间距 */
+  await page.mouse.wheel(0, -385)
+  await expect.poll(/** 等待手柄完成投影 */ async () => (await wall.boundingBox())!.height).toBeGreaterThan(1200)
   const body = (await wall.boundingBox())!
   const bar = (await menu.boundingBox())!
+  expect((await arrow.boundingBox())!.x).toBeGreaterThan(bar.x + bar.width)
   expect(Math.abs(bar.y + bar.height + 32 - body.y - body.height / 2)).toBeLessThan(1)
   /* 平移到上边缘，墙仍部分可见，菜单不翻到下方或贴住视口 */
   await plan.hover({ position: { x: 60, y: 650 } })

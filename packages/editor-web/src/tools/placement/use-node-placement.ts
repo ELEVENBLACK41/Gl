@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 /** 摆放协调器，管理构件新建与移动的草稿、吸附和确认
  *  主要负责构件得hover和选中状态，鼠标当前悬停在哪个构件，当前选中了哪个构件，2D，3D同步hoverh和选中状态
  *
@@ -55,6 +55,8 @@ interface EvaluatedPlacement {
 }
 
 export interface PlacementGesture {
+  /** 形状取点由领域解释原始楼层坐标，预览使用候选几何，不平移原始模型 */
+  shape?: { evaluate: (point: PlanPoint) => EvaluatedPlacement; hint: string }
   /** 由领域根据楼层落点生成非 position 型构件的移动候选及占用结果 */
   evaluateMove?: (point: PlanPoint, alignmentMode?: FloorAlignmentMode) => EvaluatedPlacement
   cancelDrag?: () => void
@@ -99,6 +101,7 @@ function getPlacementFeedback(draft: PlacementDraft | null) {
   if (draft.error) return draft.error
 
   const result = draft.placement?.result
+  if (draft.shape && (!result || result.status === 'clear')) return draft.shape.hint
   if (draft.rotation && (!result || result.status === 'clear'))
     return draft.rotation.free ? '自由旋转 · 松开 Alt 恢复吸附' : '15° 吸附 · 按住 Alt 自由旋转'
   switch (result?.status) {
@@ -230,7 +233,7 @@ export function useNodePlacement(
         node, //当前构建
         intent: moveCommit ? 'move' : 'create', //是新建的还是移动的
         commit: moveCommit ?? onCommit, // 确认回调
-        snapProfile: gesture?.rotation ? undefined : registry.get(node.type)?.snapProfile,
+        snapProfile: gesture?.rotation || gesture?.shape ? undefined : registry.get(node.type)?.snapProfile,
         rawPoint: null, // 鼠标原始落点
         pointView: null, // 哪个视口提供的落点
         placement: null, // 计算后的摆放结果
@@ -253,6 +256,7 @@ export function useNodePlacement(
     point: PlanPoint,
     snapping: PlacementSnapping,
   ): EvaluatedPlacement {
+    if (draft.shape) return draft.shape.evaluate(point)
     if (draft.rotation) {
       const { initial, free, angleAt } = draft.rotation
       /* 以抓取方向为零点，沿用领域返回的最短有向夹角，不累计圈数 */

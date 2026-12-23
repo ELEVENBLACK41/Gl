@@ -1,5 +1,5 @@
 /** 从正式墙带派生选中斜线、端点和三维竖向虚线，所有标记均不参与拾取 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon } from '@gl/core'
 import type {} from '@react-three/fiber'
@@ -8,6 +8,7 @@ import { getWallGeometry } from './geometry.js'
 import type { WallFootprint } from './joins.js'
 import { buildWallRing } from './plan.js'
 import type { WallNode } from './schema.js'
+import { getWallCurveFootprint, type WallCurveFootprint } from './wall-curve.js'
 import type { getWallIndependence } from './wall-junctions.js'
 import { measureWallFaces, type WallFaceSpan } from './wall-measurements.js'
 
@@ -17,17 +18,28 @@ export function getWallSelection(
   footprint?: FloorPlanPolygon,
   connectedWallIds: readonly string[] = [],
 ) {
-  const geometry = getWallGeometry(wall)
+  const band = wall.curveOffset
+    ? (footprint && 'curve' in footprint ? footprint as WallCurveFootprint : getWallCurveFootprint(wall))
+    : undefined
+  if (wall.curveOffset && !band) return
+  const curve = band?.curve
+  const geometry = curve?.chord ?? getWallGeometry(wall)
   if (!geometry) return
-  const { center } = geometry
-  const polygon: WallFootprint = footprint ?? {
+  const center = curve?.midpoint ?? geometry.center
+  const polygon: WallFootprint = band ?? footprint ?? {
     outer: buildWallRing(wall.start, wall.end, geometry),
   }
   const { outer, holes, sideEdges } = polygon
+  /* 正弓高时 A 面靠近圆心，反向时互换，面长沿各自的同心圆弧量取 */
+  const arc = curve?.arc
+  const arcFaces = arc && [
+    { label: 'A', length: (arc.sign > 0 ? arc.innerRadius : arc.outerRadius) * arc.angle },
+    { label: 'B', length: (arc.sign > 0 ? arc.outerRadius : arc.innerRadius) * arc.angle },
+  ]
   const complete = connectedWallIds.every(
     /** id 必须出现在实际接角中 */ (id) => polygon.joinedWallIds?.has(id),
   )
-  const { sideA, sideB } = complete
+  const { sideA, sideB } = complete && !curve
     ? measureWallFaces(geometry.normal, polygon)
     : { sideA: [], sideB: [] }
   /** spans 已按原墙方向排列，face 与三维材质一致，编号不随相机翻转 */
@@ -50,7 +62,7 @@ export function getWallSelection(
   const path = [outer, ...(holes ?? [])]
     .map(/** ring 与正式墙带共用楼层局部坐标 */ (ring) => `M${ring.join('L')}Z`)
     .join(' ')
-  const sides = new Set(sideEdges ?? [0, 2])
+  const sides = new Set(curve ? [] : sideEdges ?? [0, 2])
   const positions: number[] = []
   const distances: number[] = []
   for (const index of sides) {
@@ -75,6 +87,9 @@ export function getWallSelection(
   }
   return {
     wall,
+    curve,
+    arcFaces,
+    chordCenter: geometry.center,
     normal: geometry.normal,
     length: geometry.length,
     sideA,
@@ -145,17 +160,19 @@ function dimension(
   )
 }
 
-/** selection 提供选中轮廓，relation 标记连接端，heading 只保持文字正向，invalid 提示非法候选 */
+/** selection 提供选中轮廓，relation 标记连接端，heading 保持文字正向，invalid 提示非法候选，bending 标记中点拖动 */
 export function WallPlanSelection({
   selection,
   relation,
   heading,
   invalid,
+  bending,
 }: {
   selection: Selection
   relation: ReturnType<typeof getWallIndependence>
   heading: number
   invalid?: boolean
+  bending?: boolean
 }) {
   const id = useId()
   const spacing = 0.14
@@ -184,7 +201,7 @@ export function WallPlanSelection({
     <g
       pointerEvents="none"
       data-wall-selection={wall.id}
-      stroke={invalid ? 'var(--editor-site-invalid)' : 'var(--editor-wall-plan-selection)'}
+      stroke={invalid ? 'var(--editor-site-invalid)' : 'var(--editor-node-selection)'}
     >
       <defs>
         <pattern
@@ -209,7 +226,7 @@ export function WallPlanSelection({
             r={0.05}
             fill={
               relation[`${end}Connected`]
-                ? 'var(--editor-wall-plan-selection)'
+                ? 'var(--editor-node-selection)'
                 : 'var(--editor-wall-endpoint)'
             }
             stroke="var(--background)"
@@ -217,8 +234,25 @@ export function WallPlanSelection({
           />
         ),
       )}
-      {/* 接角墙逐面标注，独立墙只标一条；未生成接角时明确提示中心线 */}
-      {selection.joined
+      {/* 弯曲时固定弦端，弓高线从弦中点连到实际弧中点 */}
+      {bending ? (
+        <g data-wall-curve-guide={wall.id} strokeWidth={0.018} fill="none">
+          <path d={`M${wall.start}L${wall.end}`} strokeDasharray="0.09 0.065" />
+          <path d={`M${selection.chordCenter}L${center}`} />
+          <text
+            transform={`translate(${center.join(' ')}) rotate(${-heading * 180 / Math.PI}) translate(0 -0.34) scale(0.01)`}
+            textAnchor="middle"
+            fill={invalid ? 'var(--editor-site-invalid)' : 'var(--editor-wall-dimension)'}
+            stroke="var(--background)"
+            strokeWidth={3.5}
+            paintOrder="stroke"
+            fontSize={20}
+            fontWeight={500}
+          >
+            弓高 {(wall.curveOffset ?? 0).toFixed(3)} m
+          </text>
+        </g>
+      ) : selection.curve ? null : selection.joined
         ? faceDimensions()
         : dimension(
             {
@@ -238,9 +272,38 @@ export function WallPlanSelection({
 /** 竖向标记只提供视觉反馈，射线继续命中真实墙面 */
 function skipRaycast() {}
 
-/** selection 的端棱与墙体共用楼层变换，color 来自当前主题的选中色 */
-export function WallSceneSelection({ selection, color }: { selection: Selection; color: string }) {
-  const { positions, distances, center } = selection
+/** selection 的端棱与墙体共用楼层变换，color 来自主题，bending 时标记弧中点竖线 */
+export function WallSceneSelection({
+  selection,
+  color,
+  bending,
+}: {
+  selection: Selection
+  color: string
+  bending?: boolean
+}) {
+  const { positions, distances, center, wall } = selection
+  if (selection.curve && !bending) return null
+  if (bending)
+    return (
+      <group position={[center[0], 0, center[1]]}>
+        {/* 弧中点从墙脚到墙顶的引导线 */}
+        <lineSegments raycast={skipRaycast} renderOrder={2}>
+          <bufferGeometry>
+            <bufferAttribute
+              attach="attributes-position"
+              args={[new Float32Array([0, 0, 0, 0, wall.height, 0]), 3]}
+            />
+          </bufferGeometry>
+          <lineBasicMaterial color={color} depthTest={false} depthWrite={false} toneMapped={false} />
+        </lineSegments>
+        {/* 墙脚活动点不参与实体拾取 */}
+        <mesh raycast={skipRaycast} renderOrder={3}>
+          <sphereGeometry args={[0.07, 16, 12]} />
+          <meshBasicMaterial color={color} depthTest={false} depthWrite={false} toneMapped={false} />
+        </mesh>
+      </group>
+    )
   return (
     <lineSegments position={[center[0], 0, center[1]]} raycast={skipRaycast} renderOrder={1}>
       {/* 端棱按成对顶点绘制，避免相邻端点之间连线 */}

@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 /** 在三维视口中显示摆放候选、局部网格、占用体和对齐标注 */
 
 import {
@@ -35,10 +35,11 @@ export function NodePlacementPreview({
   const { draft, snapping } = useStore(source)
   const node = draft?.node
   const rotating = !!draft?.rotation
+  const shape = draft?.shape
   const preview = useMemo(
     /* 两种变换都复用初始模型，避免逐帧重新三角化 */
     () => {
-      if (!node) return null
+      if (!node || shape) return null
       if (rotating) {
         /* 复用辅助标注的亮色和正式外轮廓，预览不绑定悬停与选择事件 */
         const selectionColor = getComputedStyle(document.documentElement)
@@ -63,11 +64,12 @@ export function NodePlacementPreview({
         </>
       )
     },
-    [node, renderers, rotating],
+    [node, renderers, rotating, shape],
   )
   if (!draft?.placement) return null
 
   const { candidate, result } = draft.placement
+  const Renderer = shape && renderers.get(candidate.type)
   const [x, , z] = candidate.position
   const [startX, , startZ] = draft.node.position
   const turn =
@@ -84,10 +86,18 @@ export function NodePlacementPreview({
         {draft.snapProfile && snapping.mode === 'grid' && gridColor && (
           <PlacementGrid position={candidate.position} step={snapping.step} color={gridColor} />
         )}
-        {/* 先抵消原始 XZ，再绕节点原点旋转并移至候选位置，保留局部高度 */}
-        <group position={[x, 0, z]} rotation={[0, turn, 0]}>
-          <group position={[-startX, 0, -startZ]}>{preview}</group>
-        </group>
+        {/* 形状候选已在楼层坐标中，平移和旋转则继续复用原始模型 */}
+        {Renderer ? (
+          <Renderer
+            node={candidate}
+            footprint={'volume' in result && 'footprint' in result.volume ? result.volume.footprint : undefined}
+            preview
+          />
+        ) : (
+          <group position={[x, 0, z]} rotation={[0, turn, 0]}>
+            <group position={[-startX, 0, -startZ]}>{preview}</group>
+          </group>
+        )}
         {/* 占用体已经位于候选的楼层局部位置，直接交给公共反馈组件 */}
         {(!rotating || result.status !== 'clear') && 'volume' in result && color && (
           <PlacementVolumeFeedback volume={result.volume} color={color} />

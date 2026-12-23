@@ -425,7 +425,7 @@ function EditableSite({
       ? undefined
       : resizeInvalid
         ? palette?.invalidColor
-        : palette && (inspection?.outline?.(palette) ?? palette.nodeSelectionColor),
+        : palette?.nodeSelectionColor,
     onHover: selectionEnabled && !meshMode ? hoverFromScene : undefined,
     onSelect: selectionEnabled ? selectLevelNode : undefined,
   }

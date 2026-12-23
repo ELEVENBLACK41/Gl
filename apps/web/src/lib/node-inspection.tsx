@@ -3,6 +3,7 @@
 
 import {
   collectWallSnapTargets,
+  createWallCurveValidator,
   createWallEndpointValidator,
   createWallMoveValidator,
   createWallThicknessValidator,
@@ -12,6 +13,7 @@ import {
 import { getWallSelection, WallPlanSelection, WallSceneSelection } from '@gl/architecture/render'
 import {
   type FloorAlignmentGuide,
+  type FloorPlanPolygon,
   resolveFloorPointAlignment,
   type SceneSnapshot,
   snapPointToGrid,
@@ -54,7 +56,6 @@ interface NodeInspection {
     },
   ) => ReactNode
   scene?: (palette: Palette, reference: PlanReference) => ReactNode
-  outline?: (palette: Palette) => string
   wallMove?: { snapshot: SceneSnapshot; disabledReason?: string }
   resize?: FaceResize
   feedback?: ReactNode
@@ -66,17 +67,20 @@ export type InspectNode = (
   operations: ReturnType<typeof createEditorOperations>,
 ) => NodeInspection | undefined
 
-/** selection 来自正式墙或当前候选，relation 给出连接和挂载限制，preview 时与拖动提示共用毫米精度 */
+/** selection 来自正式墙或候选，relation 给出编辑限制，preview 使用毫米精度，bending 在回直时保留弓高读数 */
 function WallSelectionInfo({
   selection,
   relation,
   preview,
+  bending,
 }: {
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   relation: ReturnType<typeof getWallIndependence>
   preview: boolean
+  bending: boolean
 }) {
-  const { wall, length } = selection
+  const { wall, length, curve } = selection
+  const faces = selection.arcFaces ?? selection.faces
   return (
     <>
       {/* 墙长按中心线量测，接角延伸不计入长度 */}
@@ -84,16 +88,22 @@ function WallSelectionInfo({
         title="尺寸"
         fields={{
           高度: `${wall.height.toFixed(2)} m`,
-          中心线长度: `${length.toFixed(2)} m`,
+          [curve || bending ? '中心线长度（弧长）' : '中心线长度']:
+            `${(curve?.length ?? length).toFixed(curve || bending ? 3 : 2)} m`,
           厚度: `${wall.thickness.toFixed(preview ? 3 : 2)} m`,
+          ...(curve || bending ? {
+            弧度: `${(curve?.arc?.angle ?? 0).toFixed(3)} rad`,
+            弦长: `${length.toFixed(3)} m`,
+            弓高: `${(wall.curveOffset ?? 0).toFixed(3)} m`,
+          } : {}),
         }}
       />
-      {selection.faces.length ? (
+      {faces.length ? (
         /** 按原墙方向列出各段，隔墙占用的缺口不计入墙面长度 */
         <NodePropertyGroup
           title="墙面净长"
           fields={Object.fromEntries(
-            selection.faces.map(
+            faces.map(
               /** label 与平面尺寸线共用同一编号 */ ({ label, length }) => [
                 `${label} 面`,
                 `${length.toFixed(2)} m`,
@@ -117,6 +127,7 @@ function WallSelectionInfo({
 
 type WallDisplay = {
   node: SceneSnapshot['nodes'][string]
+  footprint?: FloorPlanPolygon
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   reason?: string
   conflictId?: string
@@ -140,16 +151,25 @@ function WallPreview({
   return render(useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot))
 }
 
+/** 按 snapshot 中墙体的顺序跨楼层编号，wallId 仍是选择、编辑和文件引用的唯一身份 */
+function getWallTitle(snapshot: SceneSnapshot, wallId: string) {
+  let number = 0
+  for (const node of Object.values(snapshot.nodes)) {
+    if (node.type !== WallNodeSchema.shape.type.value) continue
+    number++
+    if (node.id === wallId) return `Wall ${number}`
+  }
+  return 'Wall'
+}
+
 /** 从 node 和同一快照的 levels 计算正式轮廓，operations 只在松手时提交 */
 export const inspectWall: InspectNode = (node, levels, operations) => {
   const wall = WallNodeSchema.parse(node)
   const footprint = levels.footprints.get(wall.id)
-  /* 独立弧墙保留视口拾取，不显示按直线推导的尺寸与编辑手柄 */
-  if (footprint?.arcBand) return
   const relation = getWallIndependence(wall, levels.nodesByLevel, levels.footprints)
   const selection = getWallSelection(wall, footprint, relation.connectedWallIds)
   if (!selection) return
-  const initial: WallDisplay = { node, selection }
+  const initial: WallDisplay = { node, selection, footprint }
   const { normal } = selection
   /** face 固定抓取面，move 决定沿法向平移还是对称调厚，两个视口共用一次准备 */
   function prepare(face: 'A' | 'B', move: boolean) {
@@ -172,7 +192,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     if (result.status === 'unchanged') return initial
     if (result.status === 'invalid' && !('candidate' in result))
       return { ...initial, reason: result.reason }
-    const selection = getWallSelection(result.candidate)
+    const footprint = 'volume' in result && result.volume && 'footprint' in result.volume
+      ? result.volume.footprint
+      : undefined
+    const selection = getWallSelection(result.candidate, footprint)
     const conflictId = result.status === 'conflict' ? result.nodeId : undefined
     const reason =
       result.status === 'invalid'
@@ -182,6 +205,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           : undefined
     return {
       node: selection ? result.candidate : node,
+      footprint: selection ? footprint : initial.footprint,
       selection: selection ?? initial.selection,
       conflictId,
       reason,
@@ -234,7 +258,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             const grid = !free && mode === 'grid'
             const lines = !free && mode === 'lines'
             /* 正式端点、中点和墙身优先于网格和普通对齐，命中后不再平移接点 */
-            const picking = !atOrigin && (grid || lines) && distance
+            const picking = !wall.curveOffset && !atOrigin && (grid || lines) && distance
             if (picking) cursor.onMove(point, undefined, picking, { step, grid })
             const hit = cursor.store.getState()
             const joined = picking && (hit.endpoint || hit.midpoint || hit.body) ? hit.point : null
@@ -278,6 +302,22 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             }
           }
         },
+        /** 按下时冻结原始弓高，松手同步投影并交给宿主复核 */
+        () => {
+          const validator = createWallCurveValidator(node.id, levels.snapshot, levels.registry)
+          return {
+            /** distance 沿原始弦法向量取，双视口使用同一份弧带 */
+            evaluate(distance: number) {
+              if (validator.status !== 'ready') return preview(validator)
+              return preview(validator.validate(validator.offsetAtDistance(distance)))
+            },
+            /** distance 使用释放时的总位移，取消时不会进入此处 */
+            confirm(distance: number) {
+              if (validator.status === 'ready')
+                operations.commitWallCurve(levels.snapshot, node.id, validator.offsetAtDistance(distance))
+            },
+          }
+        },
       )
     : undefined
 
@@ -302,16 +342,15 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           ? '挂载墙暂不支持移动'
           : '连接墙暂不支持独立移动',
     },
-    /** palette 区分墙的冷色轮廓和其他构件的选中色 */
-    outline: (palette) => palette.wallOutlineColor,
-    title: relation.independent ? '独立墙' : relation.connected ? '连接墙' : '挂载墙',
+    title: getWallTitle(levels.snapshot, wall.id),
     content: display(
-      /** selection 与画布同帧更新 */ ({ selection }) => (
+      /** selection 和 action 与画布同帧更新 */ ({ selection, action }) => (
         /** 墙体专属尺寸和限制 */
         <WallSelectionInfo
           selection={selection}
           relation={relation}
           preview={selection !== initial.selection}
+          bending={action === 'curve'}
         />
       ),
     ),
@@ -328,7 +367,9 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           data-conflict-node-id={conflictId}
           className={reason ? 'text-destructive' : undefined}
         >
-          {action === 'endpoint'
+          {action === 'curve'
+            ? `弓高 ${(selection.wall.curveOffset ?? 0).toFixed(3)} m · ${reason ?? '松手确认'}`
+            : action === 'endpoint'
             ? `端点预览 ${selection.length.toFixed(3)} m · ${((selection.angle * 180) / Math.PI).toFixed(1)}° · ${snapLabel ? `${snapLabel} · ` : ''}${reason ?? '松手确认'}`
             : reason && selection === initial.selection
               ? reason
@@ -341,13 +382,14 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     /** view 提供本帧平面比例、朝向和可见区域 */
     plan: (view) =>
       display(
-        /** selection 提供同一墙带与手柄位置 */ ({ selection, reason, guides, cursor }) => (
+        /** selection 提供同一墙带与手柄位置 */ ({ selection, reason, guides, cursor, action }) => (
           <>
             {/* 墙带斜线、端点和长度标注 */}
             <WallPlanSelection
               selection={selection}
               relation={relation}
               invalid={!!reason}
+              bending={action === 'curve'}
               heading={view.heading}
             />
             {/* 楼层角点到当前活动端的参考线 */}
@@ -373,6 +415,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             {resize && (
               <FaceResizeHandles
                 source={resize}
+                curve
                 endpoints={selection.wall}
                 center={selection.center}
                 angle={selection.angle}
@@ -387,7 +430,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     /** palette 提供主题颜色，reference 为标注提供世界参考 */
     scene: (palette, reference) =>
       display(
-        /** selection 同时控制端棱和侧面圆点 */ ({ selection, reason, guides, grid, cursor }) => (
+        /** selection 同时控制端棱和侧面圆点 */ ({ selection, reason, guides, grid, cursor, action }) => (
           <>
             {/* 端点网格沿用楼层局部坐标 */}
             {grid && (
@@ -409,6 +452,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             {/* 墙端竖向虚线 */}
             <WallSceneSelection
               selection={selection}
+              bending={action === 'curve'}
               color={reason ? palette.invalidColor : palette.resize.ring}
             />
             {/* 三维标签和竖线与平面共享唯一命中 */}
@@ -424,7 +468,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               />
             )}
             {/* 三维端点、调厚圆点和平移箭头 */}
-            {resize && (
+            {resize && relation.independent && action !== 'curve' && (
               <FaceResizeHandles
                 source={resize}
                 endpoints={selection.wall}
