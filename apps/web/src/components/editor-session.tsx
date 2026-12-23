@@ -28,7 +28,7 @@ import { WallMaterialProvider } from '@gl/architecture/render'
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
  * createEditorOperations 复核每次确认操作
  */
-import { createSceneStore, type NodeRegistry } from '@gl/core'
+import type { createSceneStore, NodeRegistry } from '@gl/core'
 /**
  * 整个场景的文档的数据结构
  */
@@ -51,7 +51,7 @@ import {
   useFaceResize,
   useToolSession,
 } from '@gl/editor-web'
-import { migrateBoxNodes, SiteNodeSchema } from '@gl/nodes'
+import { SiteNodeSchema } from '@gl/nodes'
 import { type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
 import {
   type ReactNode,
@@ -67,6 +67,7 @@ import type { DrawTool } from '@/lib/drawing-tools'
 import { createEditorOperations } from '@/lib/editor-operations'
 import { createMeshPreviewSource, type MeshState } from '@/lib/mesh-preview'
 import { createEditorNodeActions, useEditorNodeActions } from '@/lib/node-actions'
+import { loadSceneDocument } from '@/lib/scene-file'
 import { getSceneLevels } from '@/lib/scene-levels'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { inspectNode, planRenderers, sceneRenderers } from '@/lib/scene-renderers'
@@ -631,7 +632,7 @@ export function EditorSession({
   const [{ sceneStore, sessionId }, setSession] = useState(
     /** 初始文档与文件导入共用 Box 迁移和完整的 Store 校验 */
     () => ({
-      sceneStore: createSceneStore(migrateBoxNodes(initialDocument), registry),
+      sceneStore: loadSceneDocument(initialDocument, registry),
       sessionId: 0,
     }),
   )

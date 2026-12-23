@@ -1,5 +1,5 @@
 /** 派生直墙在楼层平面的共享几何 */
-/* 最后修改时间：2026-12-10；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, measurePlanSegment } from '@gl/core'
 
@@ -22,4 +22,22 @@ export function getWallGeometry(node: WallSegment & { readonly thickness: number
     halfThickness,
     rotation: -Math.atan2(end[1] - start[1], end[0] - start[0]),
   }
+}
+
+/** 将 start、end 沿 geometry 的法向各偏移半墙厚，依次得到起点右、终点右、终点左、起点左 */
+export function buildWallRing(
+  start: FloorPlanPoint,
+  end: FloorPlanPoint,
+  geometry: NonNullable<ReturnType<typeof getWallGeometry>>,
+): FloorPlanPoint[] {
+  const { normal, halfThickness } = geometry
+  const offsetX = normal[0] * halfThickness
+  const offsetZ = normal[1] * halfThickness
+
+  return [
+    [start[0] - offsetX, start[1] - offsetZ],
+    [end[0] - offsetX, end[1] - offsetZ],
+    [end[0] + offsetX, end[1] + offsetZ],
+    [start[0] + offsetX, start[1] + offsetZ],
+  ]
 }

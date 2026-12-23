@@ -8,8 +8,7 @@ import {
   getSimpleRingWinding,
   measurePlanSegment,
 } from '@gl/core'
-import { getWallGeometry, type WallSegment } from './geometry.js'
-import { buildWallRing } from './plan.js'
+import { buildWallRing, getWallGeometry, type WallSegment } from './geometry.js'
 
 type WallCurveGeometry = NonNullable<ReturnType<typeof getWallCurveGeometry>>
 
@@ -42,7 +41,7 @@ function offsetPoint(
 
 /**
  * wall 提供有向弦与厚度，curveOffset 为精确弓高，不在几何层做拖动吸附
- * 弓高单独传入，避免把旧版文档中同名的扩展字段当作已确认的曲线
+ * 弓高单独传入，允许在不修改原墙的情况下计算候选
  */
 export function getWallCurveGeometry(
   wall: WallSegment & { readonly thickness: number },
@@ -188,7 +187,7 @@ export function buildWallCurveRing(geometry: WallCurveGeometry) {
   return ring
 }
 
-/** wall 提供原墙尺寸，curveOffset 由隔离样例显式指定，无效轮廓不回退成直墙 */
+/** wall 提供原墙尺寸，curveOffset 显式指定弓高，无效轮廓不回退成直墙 */
 export function buildWallCurveFootprint(
   wall: WallSegment & { readonly thickness: number },
   curveOffset: number,
@@ -228,4 +227,20 @@ export function buildWallCurveFootprint(
     }
   }
   return { outer, curve }
+}
+
+/* 正式快照按冻结节点身份复用，弓高、端点或厚度更新时 Store 会替换节点 */
+const curvePlans = new WeakMap<WallSegment, WallCurveFootprint>()
+
+/** wall 来自已识别版本的节点或编辑候选，直墙不创建弧带，非法弧墙返回 null */
+export function getWallCurveFootprint(
+  wall: WallSegment & { readonly thickness: number; readonly curveOffset?: number },
+) {
+  if (!wall.curveOffset) return undefined
+  const cached = curvePlans.get(wall)
+  if (cached) return cached
+  const plan = buildWallCurveFootprint(wall, wall.curveOffset)
+  if (plan && Object.isFrozen(wall) && Object.isFrozen(wall.start) && Object.isFrozen(wall.end))
+    curvePlans.set(wall, plan)
+  return plan
 }

@@ -7,7 +7,8 @@ import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import { getWallGeometry } from './geometry.js'
 import { buildWallRing } from './plan.js'
-import type { WallCurveFootprint } from './wall-curve.js'
+import { type WallNode, WallNodeSchema } from './schema.js'
+import { getWallCurveFootprint } from './wall-curve.js'
 import { wallJunctionSegments } from './wall-junctions.js'
 
 interface WallEnd {
@@ -324,23 +325,19 @@ function joinWallSides(parts: WallEnd[]) {
   return { outer, sideEdges }
 }
 
-/** 按 nodes 的楼层和分段端点求接角，curves 显式提供的独立弧带按原 ID 和引用保留 */
-export function buildJoinedWallPlans(
-  nodes: readonly Readonly<BaseNode>[],
-  curves?: ReadonlyMap<string, WallCurveFootprint>,
-) {
+/** 从 nodes 按原 ID 派生独立弧带，仅让直墙进入接角扫描 */
+export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
   const plans = new Map<string, WallFootprint>()
-  const straight = curves?.size
-    ? nodes.filter(
-        /** 独立弧墙 node 不参与直墙交点扫描，零弓高仍走直墙路径 */
-        (node) => {
-          const footprint = curves.get(node.id)
-          if (!footprint?.arcBand) return true
-          plans.set(node.id, footprint)
-          return false
-        },
-      )
-    : nodes
+  const straight = nodes.filter(
+    /** node 来自已校验快照，弧墙不能按弦参与直墙分段 */
+    (node) => {
+      if (node.type !== WallNodeSchema.shape.type.value) return false
+      const footprint = getWallCurveFootprint(node as WallNode)
+      if (footprint === undefined) return true
+      if (footprint) plans.set(node.id, footprint)
+      return false
+    },
+  )
   const ends = new Map<string, WallEnd[]>()
   const parts = new Map<string, WallEnd[]>()
   const joined = new Map<string, Set<string>>()

@@ -18,6 +18,7 @@ import { getWallGeometry, type WallSegment } from './geometry.js'
 import { buildJoinedWallPlans } from './joins.js'
 import { buildPolygonWallSegments, planWallPolygonClosure } from './polygon.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
+import { getWallCurveFootprint } from './wall-curve.js'
 import {
   hasShortPart,
   planWallIntersections,
@@ -53,7 +54,7 @@ export function collectWallSnapTargets(
     if (!levelId || node.parentId !== levelId || node.type !== WallNodeSchema.shape.type.value)
       continue
     /* 光标会从墙身两端推导直线中点和投影，不能向它提供空弦 */
-    if (footprints?.get(node.id)?.arcBand) continue
+    if ((node as WallNode).curveOffset || footprints?.get(node.id)?.arcBand) continue
     const { start, end, height } = WallNodeSchema.parse(node)
     bodies.set(node.id, { start, end, height })
     endpoints.push(
@@ -175,7 +176,7 @@ export function createWallPolygonValidator(
     if (node.parentId !== levelId) continue
     if (node.type === WallNodeSchema.shape.type.value) {
       /* 弧带只参与占用复核，绝不把弦送入直墙接角、借墙或分段 */
-      const footprint = placement?.footprints?.get(node.id)
+      const footprint = placement?.footprints?.get(node.id) ?? getWallCurveFootprint(node as WallNode)
       if (footprint?.arcBand) {
         curveRings.push(footprint.outer)
         obstacles.push({
@@ -217,8 +218,7 @@ export function createWallPolygonValidator(
   function hasConflict(plan: WallPlan, pending: Set<WallNode>) {
     if ((!obstacles.length && !pending.size) || !levelId) return false
     /* 仅做平面校验时沿用待复核墙高，实际绘制由宿主提供楼层高度 */
-    const height = placement?.height ?? pending.values().next().value?.height
-    if (height === undefined) return false
+    const height = placement?.height ?? pending.values().next().value?.height ?? 1
     indexEndpoints()
     const network = new Map<string, WallNode>()
     const affected = new Set<string>()

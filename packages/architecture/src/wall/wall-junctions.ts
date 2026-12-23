@@ -6,6 +6,7 @@ import type { BaseNode } from '@gl/core/schema'
 import { defaultWallThickness } from './create.js'
 import { getWallGeometry, type WallSegment } from './geometry.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
+import { getWallCurveFootprint, getWallCurveFrame } from './wall-curve.js'
 
 type WallAxisInput = WallSegment & { thickness: number }
 
@@ -17,11 +18,13 @@ interface Axis<T extends WallAxisInput = WallAxisInput> {
   cuts: Map<number, { point: FloorPlanPoint }>
 }
 
+type ProjectionAxis = Pick<Axis, 'wall' | 'dx' | 'dz' | 'length'>
+
 /* 与绘墙时判断墙身落点的米制容差一致，不使用屏幕吸附半径 */
 const tolerance = 1e-8
 
 /** 判断 point 是否落在墙段 axis 上，同时保留有向侧距供两墙穿越检查 */
-function locateWallPoint(axis: Axis, point: FloorPlanPoint) {
+function locateWallPoint(axis: ProjectionAxis, point: FloorPlanPoint) {
   const x = point[0] - axis.wall.start[0]
   const z = point[1] - axis.wall.start[1]
   const side = axis.dx * z - axis.dz * x
@@ -34,7 +37,7 @@ function locateWallPoint(axis: Axis, point: FloorPlanPoint) {
  * 将弧带 outer 的两个端盖投影到直墙 axis，检查轴上接点和偏心续接
  * 两个端盖共面且横向重合才算续接，单个角点擦边仍允许
  */
-function curveEndContact(axis: Axis, outer: readonly FloorPlanPoint[]) {
+function curveEndContact(axis: ProjectionAxis, outer: readonly FloorPlanPoint[]) {
   const half = axis.wall.thickness / 2
   let start = false
   let end = false
@@ -56,6 +59,28 @@ function curveEndContact(axis: Axis, outer: readonly FloorPlanPoint[]) {
   return { touches, start, end }
 }
 
+/** 检查同层 wall 与另一面弧墙 outer 的零穿透接点 */
+export function touchesCurveEnd(wall: WallNode, outer: readonly FloorPlanPoint[]) {
+  if (!wall.curveOffset) {
+    const axis = createAxis(wall)
+    return !!axis && curveEndContact(axis, outer).touches
+  }
+  const plan = getWallCurveFootprint(wall)
+  if (!plan) return false
+  /* 弧端只取端点截面，沿切向的检查长度为零，不把切线延长成墙身 */
+  for (const t of [0, 1]) {
+    const { point, tangent } = getWallCurveFrame(plan.curve, t)!
+    const axis = {
+      wall: { ...wall, start: point },
+      dx: tangent[0],
+      dz: tangent[1],
+      length: 0,
+    }
+    if (curveEndContact(axis, outer).touches) return true
+  }
+  return false
+}
+
 /**
  * 从同一正式快照的墙 wall 和楼层上下文 nodesByLevel 读取连接端与独立编辑限制
  * 直属子节点按挂载处理，footprints 标识独立弧带，直墙关系仍按中心线判定
@@ -65,7 +90,7 @@ export function getWallIndependence(
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
   footprints?: ReadonlyMap<string, FloorPlanPolygon>,
 ) {
-  const axis = footprints?.get(wall.id)?.arcBand ? null : createAxis(wall)
+  const axis = wall.curveOffset || footprints?.get(wall.id)?.arcBand ? null : createAxis(wall)
   const hasAttachments = !!nodesByLevel.get(wall.id)?.length
   let startConnected = false
   let endConnected = false
@@ -76,7 +101,7 @@ export function getWallIndependence(
     const other = node as WallNode
     if (!axis) continue
     /* 弧身穿入由真实占用复核，端盖相接还需排除没有穿透的切向续接 */
-    const footprint = footprints?.get(other.id)
+    const footprint = footprints?.get(other.id) ?? getWallCurveFootprint(other)
     if (footprint?.arcBand) {
       const contact = curveEndContact(axis, footprint.outer)
       if (contact.touches) connectedWallIds.push(node.id)

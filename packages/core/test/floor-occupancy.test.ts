@@ -1,5 +1,5 @@
 /** 用测试节点验证楼层占用契约、双向碰撞和吸附后的实际轮廓 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
@@ -49,7 +49,7 @@ type Solid = z.infer<typeof prism> | z.infer<typeof box>
 test('可写文档原地修改位置后重新计算碰撞', () => {
   const neighbor = box.parse({ id: 'a', type: 'test:box', parentId: null, position: [10, 0, 0] })
   const result = validateSceneDocument(
-    { schemaVersion: 1, units: 'meters', nodes: { a: neighbor }, rootNodeIds: ['a'] },
+    { schemaVersion: 2, units: 'meters', nodes: { a: neighbor }, rootNodeIds: ['a'] },
     registry,
   )
   if (!result.success) throw result.error
@@ -91,7 +91,7 @@ test('摆放复用同层占用与参考点，移动排除自身，提交后读�
   const b = { ...a, id: 'b', parentId: 'B', level: 'B' }
   const store = createSceneStore(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       units: 'meters',
       rootNodeIds: ['A', 'B'],
       nodes: {
@@ -154,7 +154,7 @@ function solid(id: string, outer: z.infer<typeof ring>, holes?: z.infer<typeof r
 function check(moving: Solid, neighbor: Solid, snap = false) {
   const store = createSceneStore(
     {
-      schemaVersion: 1,
+      schemaVersion: 2,
       units: 'meters',
       rootNodeIds: [moving.id, neighbor.id],
       nodes: { [moving.id]: moving, [neighbor.id]: neighbor },

@@ -1,5 +1,5 @@
 /** 验证场景加载、正式提交、快照引用与文档历史 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import { expect, test, vi } from 'vitest'
 import {
@@ -26,7 +26,7 @@ function readScene(nodeIds: string[]) {
     (id) => [id, { id, type: 'test', parentId: id === 'root' ? null : 'root' }],
   )
   const scene = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     units: 'meters',
     rootNodeIds: ['root'],
     nodes: Object.fromEntries(nodes),

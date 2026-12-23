@@ -154,7 +154,7 @@ test('弧身与空弦分开判定，端盖和上下贴合只算接触', /** 半�
   }
 })
 
-test('双向摆放按同一显式弧带排除原件，旧文档仍按直墙读取', /** 在隔离注册表提供弓高，不向正式节点增添字段 */ () => {
+test('双向摆放按同一弧带排除原件，拉直后恢复直墙盒体', /** 候选与正式墙都由注册定义提供轮廓 */ () => {
   const registry = new NodeRegistry()
   for (const definition of [siteDefinition, buildingDefinition, levelDefinition, blockDefinition])
     registry.register(definition)
@@ -163,22 +163,17 @@ test('双向摆放按同一显式弧带排除原件，旧文档仍按直墙读�
   const parentId = Object.values(scene.data.nodes).find(
     /** 取默认工作层 */ (n) => n.type === levelDefinition.type,
   )!.id
-  const wall = createWallNode({ parentId, start: [-2, 0], end: [2, 0], height: 3 })
-  const plan = buildWallCurveFootprint(wall, 0.5)!
-  registry.register({
-    ...wallDefinition,
-    /** 本样例只有一面正式墙，显示和邻居查询共用这一份轮廓 */
-    buildFloorPlans: () => new Map([[wall.id, plan]]),
-    /** node 为当前墙，候选没有正式轮廓时显式提供独立弧带 */
-    getFloorPlacementVolume(node: typeof wall, footprint = plan) {
-      return wallDefinition.getFloorPlacementVolume(node, footprint)
-    },
-  })
+  const wall = createWallNode({ parentId, start: [-2, 0], end: [2, 0], height: 3, curveOffset: 0.5 })
+  registry.register(wallDefinition)
   const store = createSceneStore(scene.data, registry)
   const block = createBlockNode({ parentId, position: [0, 0, 0], size: [0.15, 0.2, 0.15] })
   expect(store.addNodes([wall, block]).success).toBe(true)
   const snapshot = store.getState()
-  expect(getFloorContext(snapshot, registry).footprints.get(wall.id)).toBe(plan)
+  const plan = getFloorContext(snapshot, registry).footprints.get(wall.id)
+  expect(plan?.arcBand).toBeDefined()
+  expect(wallDefinition.floorplan(wall)).toEqual([plan])
+  expect(collectWallSnapTargets([wall], parentId).bodies.size).toBe(0)
+  expect(createWallPolygonValidator([wall], parentId)([[0, 1]], [0, -1], 'line').kind).toBe('invalid')
   expect(checkFloorPlacement(block, snapshot, registry, { movingNodeId: block.id }).status).toBe(
     'clear',
   )
@@ -200,16 +195,15 @@ test('双向摆放按同一显式弧带排除原件，旧文档仍按直墙读�
       nodeId: obstacle.id,
     })
   }
-  const legacy = { ...wall, curveOffset: 0.5 }
-  expect(wallDefinition.getFloorPlacementVolume(legacy, undefined)).toMatchObject({
+  expect(wallDefinition.getFloorPlacementVolume({ ...wall, curveOffset: 0 }, undefined)).toMatchObject({
     size: [4, 3, 0.2],
   })
 })
 
-test('空弦不吸附、不分段、不借墙，旧扩展字段仍按直墙处理', /** 弧带只由同一快照的轮廓提供 */ () => {
+test('空弦不吸附、不分段、不借墙，零弓高仍按直墙处理', /** 对比同一组端点 */ () => {
   const { wall, plan } = sample()
   const footprints = new Map([[wall.id, plan]])
-  const legacy = { ...wall, curveOffset: 0.5 }
+  const legacy = { ...wall, curveOffset: 0 }
   const level = wall.parentId
   const placement = { registry: new NodeRegistry(), height: 3, footprints }
   const validate = createWallPolygonValidator([wall], level, placement)

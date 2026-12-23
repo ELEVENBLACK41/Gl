@@ -1,11 +1,13 @@
-/* 最后修改时间：2026-11-27；Edit By 性感蟑螂-Sliye */
+/** 定义直墙与独立弧墙共用的节点字段及单墙尺寸约束 */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import { BaseNodeSchema } from '@gl/core/schema'
 import { z } from 'zod'
+import { getWallCurveGeometry } from './wall-curve.js'
 
 /*
- ******  直墙Wall  ******
- * 定义楼层内的直墙，start 和 end 是中心线两端的局部 [x, z] 坐标，各尺寸以米计
+ ******  墙体 Wall  ******
+ * 定义楼层内的墙，start 和 end 是中心线两端的局部 [x, z] 坐标，各尺寸以米计
  * thickness厚度
  */
 export const WallNodeSchema = BaseNodeSchema.extend({
@@ -15,11 +17,21 @@ export const WallNodeSchema = BaseNodeSchema.extend({
   end: z.tuple([z.number(), z.number()]),
   thickness: z.number().positive(),
   height: z.number().positive(),
+  /* 有向弦右侧为正，缺省或零表示直墙，单位为米 */
+  curveOffset: z.number().optional(),
 }).refine(
   /* 比较墙的 start 和 end，确保中心线具有方向 */
   ({ start, end }) => start[0] !== end[0] || start[1] !== end[1],
-  { path: ['end'], message: '直墙的起点和终点不能重合' },
+  { path: ['end'], message: '墙的起点和终点不能重合' },
+).refine(
+  /** wall 的弓高、弦长和厚度共同决定内弧是否有效 */
+  (wall) => !wall.curveOffset || !!getWallCurveGeometry(wall, wall.curveOffset),
+  { path: ['curveOffset'], message: '弓高不能超过半弦长，且内弧半径必须大于零' },
+).refine(
+  /** 弧墙直接把 wall.height 写入单精度网格，不能让墙顶塌到底面或溢出 */
+  (wall) => !wall.curveOffset || (Math.fround(wall.height) > 0 && Number.isFinite(Math.fround(wall.height))),
+  { path: ['height'], message: '弧墙高度超出可显示范围' },
 )
 
-/* 从字段约束推导直墙节点类型 */
+/* 从字段约束推导墙节点类型 */
 export type WallNode = z.infer<typeof WallNodeSchema>;

@@ -1,14 +1,12 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
 /* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
-import { buildJoinedWallPlans, createWallNode, wallDefinition } from '@gl/architecture'
-import { buildWallCurveFootprint, type WallCurveFootprint } from '@gl/architecture/render'
+import { createWallNode, wallDefinition } from '@gl/architecture'
 import {
   CONTACT_TOLERANCE,
   checkFloorPlacement,
   createSceneStore,
   getFloorContext,
-  NodeRegistry,
   type SceneSnapshot,
   validateSceneDocument,
 } from '@gl/core'
@@ -28,19 +26,19 @@ import {
   scaleBlockComponents,
   siteDefinition,
   translateBlockComponents,
-  validateBuildingDocument,
 } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
 import { rectangleTool, wallTool } from '../src/lib/drawing-tools'
 import { createEditorOperations } from '../src/lib/editor-operations'
 import { createMeshPreviewSource, type MeshState } from '../src/lib/mesh-preview'
-import { openSceneFile, serializeSceneFile } from '../src/lib/scene-file'
+import { openSceneFile, sceneFileError, serializeSceneFile } from '../src/lib/scene-file'
 import { getSceneLevels } from '../src/lib/scene-levels'
 import { createEditorSceneRegistry, sceneDefinitions } from '../src/lib/scene-registry'
 import { inspectNode, planRenderers, sceneRenderers } from '../src/lib/scene-renderers'
 
-/** registry 默认采用正式注册表，弧墙样例仅替换同层轮廓提供者 */
-function session(registry = createEditorSceneRegistry()) {
+/** 使用与编辑器一致的正式注册表和默认楼层 */
+function session() {
+  const registry = createEditorSceneRegistry()
   const scene = createDefaultScene(registry)
   if (!scene.success) throw scene.error
   const store = createSceneStore(scene.data, registry)
@@ -218,6 +216,8 @@ test('H5 文件迁移后保留墙网、拓扑和扩展字段，新文档历史�
   expect(operations.commitTwoPointDrawing(rectangleTool, level, [4, 1], [7, 3])).toBeNull()
   const original = store.getState()
   const data = JSON.parse(serializeSceneFile(original))
+  expect(data.schemaVersion).toBe(2)
+  data.schemaVersion = 1
   expect(Object.keys(data).sort()).toEqual(['nodes', 'rootNodeIds', 'schemaVersion', 'units'])
   data.nodes.box_old = {
     type: blockDefinition.type,
@@ -228,6 +228,7 @@ test('H5 文件迁移后保留墙网、拓扑和扩展字段，新文档历史�
     custom: { label: '上层' },
   }
   const loaded = openSceneFile(JSON.stringify(data), registry)
+  expect(loaded.getState().schemaVersion).toBe(2)
   expect(loaded.getState().nodes.box_old).toMatchObject({
     parentId: upper,
     custom: { label: '上层' },
@@ -241,6 +242,87 @@ test('H5 文件迁移后保留墙网、拓扑和扩展字段，新文档历史�
   expect(reopened.redo()).toBe(false)
   expect(store.undo()).toBe(true)
   expect(reopened.getState()).toEqual(loaded.getState())
+})
+
+test('v2 弧墙往返保留身份、弓高和扩展字段，非法更新不发布', /** 正反半圆与极浅弧都按原值读取 */ () => {
+  const { registry, store, level } = session()
+  const wall = createWallNode({ parentId: level, start: [-2, 0], end: [2, 0], height: 3 })
+  const input = {
+    ...store.getState(),
+    nodes: { ...store.getState().nodes, [wall.id]: { ...wall, label: '外墙', curveOffset: 0.5 } },
+  }
+  const loaded = openSceneFile(JSON.stringify(input), registry)
+  const before = loaded.getState()
+  expect(getFloorContext(before, registry).footprints.get(wall.id)?.arcBand).toBeDefined()
+  expect(loaded.updateNode(wall.id, { curveOffset: 2.01 })).toBe(false)
+  expect(loaded.updateNode(wall.id, { curveOffset: 2, thickness: 4 })).toBe(false)
+  expect(loaded.updateNode(wall.id, { curveOffset: 2, thickness: 1e-9 })).toBe(false)
+  expect(loaded.updateNode(wall.id, { height: 1e39 })).toBe(false)
+  expect(loaded.getState()).toBe(before)
+  expect(loaded.undo()).toBe(false)
+  for (const curveOffset of [-2, 2, 1e-9, 0]) {
+    expect(loaded.updateNode(wall.id, { curveOffset })).toBe(true)
+    const text = serializeSceneFile(loaded.getState())
+    const restored = openSceneFile(text, registry).getState()
+    expect(restored.nodes[wall.id]).toEqual({ ...wall, label: '外墙', curveOffset })
+    expect(!!getFloorContext(restored, registry).footprints.get(wall.id)?.arcBand).toBe(!!curveOffset)
+  }
+  expect(loaded.undo()).toBe(true)
+  expect(loaded.getState().nodes[wall.id]?.curveOffset).toBe(1e-9)
+  expect(loaded.redo()).toBe(true)
+  expect(loaded.getState().nodes[wall.id]?.curveOffset).toBe(0)
+})
+
+test('v2 文件和正式提交都不允许弧墙接入墙网', /** 弧端续接、墙身穿越、弧弧连接分别复核 */ () => {
+  const { registry, store, level, upper } = session()
+  const arc = createWallNode({
+    parentId: level,
+    start: [-2, 0],
+    end: [2, 0],
+    height: 3,
+    curveOffset: 2,
+  })
+  const tangent = createWallNode({ parentId: level, start: [2, 0], end: [2, 1], height: 3 })
+  const crossing = createWallNode({ parentId: level, start: [0, -1], end: [0, -3], height: 3 })
+  const offsetArc = createWallNode({
+    parentId: level,
+    start: [2.05, 0],
+    end: [6.05, 0],
+    height: 3,
+    curveOffset: -2,
+  })
+  const before = store.getState()
+  for (const other of [tangent, crossing, { ...tangent, curveOffset: 0.2 }, offsetArc]) {
+    const nodes = { ...before.nodes, [arc.id]: arc, [other.id]: other }
+    const text = JSON.stringify({ ...before, nodes })
+    expect(/** 走 H5 完整加载入口 */ () => openSceneFile(text, registry)).toThrow('独立弧墙')
+    expect(store.addNodes([other, arc]).success).toBe(false)
+    expect(store.getState()).toBe(before)
+  }
+  const touch = createWallNode({ parentId: level, start: [1.5, 0.1], end: [2.5, 0.1], height: 3 })
+  expect(store.addNodes([arc, touch, { ...crossing, parentId: upper }]).success).toBe(true)
+  const valid = store.getState()
+  expect(store.updateNode(touch.id, { start: [1.5, 0.09], end: [2.5, 0.09] })).toBe(false)
+  expect(store.getState()).toBe(valid)
+})
+
+test('v1 同名墙扩展有歧义时指出路径，v2 拒绝无效弧墙', /** 版本必须先于曲线解释 */ () => {
+  const { registry, store, level } = session()
+  const wall = createWallNode({ parentId: level, start: [-2, 0], end: [2, 0], height: 3 })
+  const before = store.getState()
+  for (const [schemaVersion, offsets] of [[1, [0, 0.5, '备注']], [2, [2.1, null, '0.5']]] as const) {
+    for (const curveOffset of offsets) {
+      const nodes = { ...before.nodes, [wall.id]: { ...wall, curveOffset } }
+      const text = JSON.stringify({ ...before, nodes, schemaVersion })
+      try {
+        openSceneFile(text, registry)
+        expect.fail('不应打开有歧义或不合法的弧墙')
+      } catch (error) {
+        expect(sceneFileError(error)).toContain(`nodes.${wall.id}.curveOffset`)
+      }
+    }
+  }
+  expect(store.getState()).toBe(before)
 })
 
 /** 拒绝错误文件，版本判断早于旧节点迁移，保留原文档的重做分支 */
@@ -266,7 +348,7 @@ test('H5 拒绝坏 JSON、未来版本、未知类型、非法父链和坏拓扑
   expect(
     /** 未来版本不得套用当前迁移 */ () =>
       openSceneFile(
-        '{"schemaVersion":2,"nodes":{"bad":{"type":"primitive:box","topology":{}}}}',
+        '{"schemaVersion":3,"nodes":{"bad":{"type":"primitive:box","topology":{}}}}',
         registry,
       ),
   ).toThrow('版本')
@@ -556,28 +638,18 @@ test('单端点每帧只计算最后一次输入，自由拖动仍检查冲突�
   }
 })
 
-test('混合墙网只拆直墙，接入弧墙不发布，穿过空弦保留原弧', /** 隔离轮廓不写入 v1 节点 */ () => {
-  const registry = new NodeRegistry(validateBuildingDocument)
-  const curves = new Map<string, WallCurveFootprint>()
-  for (const definition of sceneDefinitions) {
-    if (definition.type !== wallDefinition.type) registry.register(definition)
-  }
-  registry.register({
-    ...wallDefinition,
-    /** nodes 包含同层直墙和由 curves 显式标记的弧墙 */
-    buildFloorPlans: (nodes) => buildJoinedWallPlans(nodes, curves),
-  })
-  const { store, level, operations } = session(registry)
-  const arc = createWallNode({ parentId: level, height: 3, start: [-2, 0], end: [2, 0] })
+test('混合墙网只拆直墙，接入弧墙不发布，穿过空弦保留原弧', /** 使用正式节点派生半圆 */ () => {
+  const { store, level, operations, registry } = session()
+  const arc = createWallNode({ parentId: level, height: 3, start: [-2, 0], end: [2, 0], curveOffset: 2 })
   const line = createWallNode({ parentId: level, height: 3, start: [0, 2], end: [0, 1] })
   const host = createWallNode({ parentId: level, height: 3, start: [-1, -0.5], end: [1, -0.5] })
-  const curve = buildWallCurveFootprint(arc, 2)!
-  curves.set(arc.id, curve)
   const near = createWallNode({ parentId: level, height: 3, start: [2.25, 1], end: [2.25, 0] })
   const low = createWallNode({ parentId: level, height: 0.5e-6, start: [-3, 1], end: [-3, 0] })
   expect(store.addNodes([arc, line, host, near, low]).success).toBe(true)
   const before = store.getState()
   const levels = getSceneLevels(before, registry, level)
+  const curve = levels.footprints.get(arc.id)
+  expect(curve?.arcBand).toBeDefined()
   expect(inspectNode(before.nodes[arc.id]!, levels, operations)).toBeUndefined()
   expect(operations.prepareWallMove(before, arc.id)).toBeUndefined()
   expect(operations.commitWallEndpoint(before, arc.id, 'end', [3, 0])).toBe(false)
@@ -1481,7 +1553,7 @@ test('旧 Box 与新建 Block 共用正式拓扑，重载保留组件身份和�
 test('加载缺失节点索引的场景保留文档错误路径', () => {
   const registry = createEditorSceneRegistry()
   const invalid = JSON.parse('{"schemaVersion":1,"units":"meters","rootNodeIds":[],"nodes":null}')
-  expect(() => createSceneStore(migrateBoxNodes(invalid), registry)).toThrowError(
+  expect(() => openSceneFile(JSON.stringify(invalid), registry)).toThrowError(
     expect.objectContaining({ issues: [expect.objectContaining({ path: ['nodes'] })] }),
   )
 })

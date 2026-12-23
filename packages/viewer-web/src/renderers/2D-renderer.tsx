@@ -32,6 +32,9 @@ function toClosedPath(ring: FloorPlanRing) {
 
 /** ring 保留真实端盖，band 的方向决定两侧 SVG 圆弧的扫向，半圆在中点分开以免半径舍入翻向 */
 function arcBandPath(ring: FloorPlanRing, band: NonNullable<FloorPlanPolygon['arcBand']>) {
+  /* SVG 单精度角度在极浅弧上可能合并，半径也可能溢出，此时用同一墙带的采样边界 */
+  if (Math.abs(band.sweep) < 1e-6 || !Number.isFinite(Math.fround(band.radius + band.halfWidth)))
+    return toClosedPath(ring)
   const end = ring.length / 2 - 1
   const direction = Math.sign(band.sweep)
   /** start 为当前侧首点，sign 为沿轮廓的扫向 */

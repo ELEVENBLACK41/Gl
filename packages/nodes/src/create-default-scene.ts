@@ -1,8 +1,8 @@
 /** 创建并校验默认场地、楼栋和楼层 */
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import { type NodeRegistry, validateSceneDocument } from "@gl/core";
-import type { SceneDocument } from "@gl/core/schema";
+import { type SceneDocument, SceneDocumentSchema } from "@gl/core/schema";
 import { type BuildingNode, BuildingNodeSchema } from "./building/schema.js";
 import { defaultLevelHeight } from "./level/height.js";
 import { type LevelNode, LevelNodeSchema } from "./level/schema.js";
@@ -50,7 +50,7 @@ export function createDefaultScene(registry: NodeRegistry) {
   };
 
   const document: SceneDocument = {
-    schemaVersion: 1,
+    schemaVersion: SceneDocumentSchema.shape.schemaVersion.value,
     units: "meters",
     nodes: {
       [site.id]: site,

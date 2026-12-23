@@ -1,5 +1,5 @@
 /** 验证旧 Box 单节点迁移、拓扑往返、输入隔离与拒绝路径 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import { SceneDocumentSchema } from '@gl/core/schema'
 import { expect, test } from 'vitest'
@@ -62,7 +62,7 @@ test('非零楼层中的节点迁移不改变文档版本、楼层或原始输�
   }
   const old = { ...identity, size: [2, 3, 4], position: [1, 0.5, 2] }
   const source = SceneDocumentSchema.parse({
-    schemaVersion: 1,
+    schemaVersion: 2,
     units: 'meters',
     rootNodeIds: ['site'],
     nodes: {

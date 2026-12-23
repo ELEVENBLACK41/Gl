@@ -9,8 +9,8 @@ import { type BufferGeometry, Mesh, MeshStandardMaterial, Shape, Vector2 } from 
 import { buildWallCurveMesh, createWallCurveRaycast } from './curve-mesh.js'
 import { getWallGeometry } from './geometry.js'
 import type { WallFootprint } from './joins.js'
-import { WallNodeSchema } from './schema.js'
-import type { WallCurveFootprint } from './wall-curve.js'
+import { type WallNode, WallNodeSchema } from './schema.js'
+import { getWallCurveFootprint, type WallCurveFootprint } from './wall-curve.js'
 
 const slots = { cap: 0, a: 1, b: 2 } as const
 const WallMaterials = createContext<MeshStandardMaterial[] | undefined>(undefined)
@@ -121,29 +121,34 @@ export function WallRenderer({
 }) {
   const wall = WallNodeSchema.parse(node)
   const materials = useContext(WallMaterials)
-  const geometry = footprint && 'curve' in footprint ? footprint.curve.chord : getWallGeometry(wall)
+  const plan = useMemo(
+    /** 正式墙优先复用楼层轮廓，单独渲染候选时从节点派生弧带 */
+    () => footprint ?? getWallCurveFootprint(node as WallNode),
+    [node, footprint],
+  )
+  const geometry = plan && 'curve' in plan ? plan.curve.chord : getWallGeometry(wall)
   const centerX = geometry?.center[0]
   const centerZ = geometry?.center[1]
   const extrusion = useMemo(
     /* 以墙中心为局部原点保留远坐标精度，将 XZ 映射到形状的 X、负 Y */
     () => {
-      if (!footprint || centerX === undefined || centerZ === undefined) return null
-      if ('curve' in footprint) {
-        if (!footprint.curve.arc) return null
+      if (!plan || centerX === undefined || centerZ === undefined) return null
+      if ('curve' in plan) {
+        if (!plan.curve.arc) return null
         return {
-          mesh: buildWallCurveMesh(footprint, wall.height, slots),
-          raycast: createWallCurveRaycast(footprint, wall.height),
+          mesh: buildWallCurveMesh(plan, wall.height, slots),
+          raycast: createWallCurveRaycast(plan, wall.height),
         }
       }
       const shape = new Shape(
-        footprint.outer.map(
+        plan.outer.map(
           /* x、z 是平面图也使用的接角顶点 */
           ([x, z]) => new Vector2(x - centerX, centerZ - z),
         ),
       )
       return { shape, options: { depth: wall.height, bevelEnabled: false } }
     },
-    [footprint, wall.height, centerX, centerZ],
+    [plan, wall.height, centerX, centerZ],
   )
   const curveMesh = extrusion?.mesh
   useEffect(
@@ -151,7 +156,7 @@ export function WallRenderer({
     () => () => curveMesh?.dispose(),
     [curveMesh],
   )
-  if (!geometry) return null
+  if (!geometry || plan === null) return null
 
   const { id, height, thickness } = wall
   const { center, length, rotation } = geometry

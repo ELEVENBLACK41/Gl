@@ -1,5 +1,5 @@
 /** 验证双视口共用草稿与历史、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
@@ -32,6 +32,7 @@ test('H5 导出不含摆放草稿，导入失败或取消保留重做，成功�
   expect(file.suggestedFilename()).toBe('gl-scene.json')
   const buffer = await readFile(await file.path())
   const data = JSON.parse(buffer.toString())
+  expect(data.schemaVersion).toBe(2)
   expect(
     Object.keys(data.nodes).filter(/** key 是节点 ID */ (key) => key.startsWith('box_')),
   ).toEqual([id])
@@ -52,7 +53,15 @@ test('H5 导出不含摆放草稿，导入失败或取消保留重做，成功�
   const alert = page.getByRole('region', { name: '场景文件' }).getByRole('alert')
   for (const [text, message] of [
     ['{', 'JSON 格式错误'],
-    [JSON.stringify({ ...data, schemaVersion: 2 }), '版本不受支持'],
+    [JSON.stringify({ ...data, schemaVersion: 3 }), '版本不受支持'],
+    [
+      JSON.stringify({
+        ...data,
+        schemaVersion: 1,
+        nodes: { ...data.nodes, wall_old: { type: 'architecture:wall', curveOffset: 0.5 } },
+      }),
+      'nodes.wall_old.curveOffset',
+    ],
     [
       JSON.stringify({
         ...data,
@@ -89,6 +98,87 @@ test('H5 导出不含摆放草稿，导入失败或取消保留重做，成功�
   await choose(buffer)
   await expect(mesh).toHaveCount(0)
   await expect(page.getByRole('button', { name: '编辑网格' })).toHaveCount(0)
+})
+
+/** page 经 H5 打开独立弧墙，核对两个视口的选中身份、空弦和再次导出 */
+test('S3-5b 真实弧墙在双视口命中同一 ID，空弦不选墙', async ({ page }) => {
+  await page.goto('/editor')
+  const save = page.getByRole('button', { name: '导出 JSON' })
+  /** 只读取编辑器实际下载的文件 */
+  async function download() {
+    const pending = page.waitForEvent('download')
+    await save.click()
+    return JSON.parse(await readFile(await (await pending).path(), 'utf8'))
+  }
+  const data = await download()
+  const parentId = Object.keys(data.nodes).find(
+    /** id 指向默认首层 */ (id) =>
+      data.nodes[id].type === 'architecture:level' && data.nodes[id].elevation === 0,
+  )
+  const wall = {
+    id: 'wall_arc',
+    type: 'architecture:wall',
+    parentId,
+    start: [-3, 0],
+    end: [3, 0],
+    curveOffset: 1,
+    thickness: 0.2,
+    height: 4,
+    label: '外墙',
+  }
+  data.nodes[wall.id] = wall
+  const shallow = {
+    ...wall,
+    id: 'wall_shallow',
+    start: [-2, -3],
+    end: [2, -3],
+    height: 0.5,
+    curveOffset: 1e-50,
+  }
+  data.nodes[shallow.id] = shallow
+  page.once('dialog', /** dialog 确认替换默认场景 */ (dialog) => dialog.accept())
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '导入 JSON' }).click()
+  await (await chooser).setFiles({
+    name: 'arc.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(data)),
+  })
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  if (!(await plan.isVisible())) await page.getByRole('button', { name: 'Split' }).click()
+  const target = plan.locator('[data-plan-node-id="wall_arc"]')
+  const path = target.locator('path')
+  await expect(path).toHaveAttribute('d', /A/)
+  const thin = plan.locator('[data-plan-node-id="wall_shallow"] path')
+  expect(await thin.evaluate(
+    /** element 为极浅弧墙，真实路径必须覆盖弧中点 */
+    (element) => (element as SVGPathElement).isPointInFill(new DOMPoint(0, -3)),
+  )).toBe(true)
+  /** z 是弦中点或弧中点的楼层坐标，按当前 SVG 投影点击 */
+  async function clickPlan(z: number) {
+    const point = await path.evaluate(
+      /** element 提供楼层到屏幕的变换，depth 为楼层 Z */
+      (element, depth) => {
+        const matrix = (element as SVGPathElement).getScreenCTM()!
+        const { x, y } = new DOMPoint(0, depth).matrixTransform(matrix)
+        return { x, y }
+      },
+      z,
+    )
+    await page.mouse.click(point.x, point.y)
+  }
+  await clickPlan(-1)
+  await expect(target).toHaveAttribute('stroke-width', '3')
+  await clickPlan(0)
+  await expect(target).toHaveAttribute('stroke-width', '1.5')
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  await canvas.click({ position: { x: 245, y: 375 } })
+  await expect(target).toHaveAttribute('stroke-width', '3')
+  await expect(page.locator('[data-wall-selection]')).toHaveCount(0)
+  const saved = await download()
+  expect(saved.schemaVersion).toBe(2)
+  expect(saved.nodes[wall.id]).toEqual(wall)
+  expect(saved.nodes[shallow.id]).toEqual(shallow)
 })
 
 /** page 保持 Build 面板展开，检查窄屏历史按钮与左侧两组控件不相交 */
