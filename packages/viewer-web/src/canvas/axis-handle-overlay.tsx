@@ -9,6 +9,7 @@ import {
   DoubleSide,
   type Group,
   Matrix4,
+  Quaternion,
   Raycaster,
   Shape,
   Vector2,
@@ -241,6 +242,38 @@ export function AxisHandleOverlay({
   )
 }
 
+/* 局部 XY 正六边形，给倒角留出外扩空间，使最终轮廓仍在单位圆内 */
+const endpointShape = new Shape()
+for (let i = 0; i < 6; i++) {
+  const angle = (i * Math.PI) / 3
+  const x = 0.86 * Math.cos(angle)
+  const y = 0.86 * Math.sin(angle)
+  if (i === 0) endpointShape.moveTo(x, y)
+  else endpointShape.lineTo(x, y)
+}
+endpointShape.closePath()
+const endpointExtrusion = { depth: 0.22, bevelSize: 0.11, bevelThickness: 0.1, bevelSegments: 1 }
+
+/** camera 投影相机空间的 center，radius 是实体半径，width 和 height 是画布像素尺寸 */
+export function getEndpointHitRadius(
+  camera: Camera,
+  center: Vector3,
+  radius: number,
+  width: number,
+  height: number,
+) {
+  const m = camera.projectionMatrix.elements
+  const sx = (m[0] * width) / 2
+  const sy = (m[5] * height) / 2
+  /* 正交时 w 恒为 1，透视时按观察深度缩放，并补入前侧倒角相对锚点的偏心量 */
+  const w = m[11] * center.z + m[15]
+  const depth =
+    Math.abs(m[11]) * radius * (endpointExtrusion.depth / 2 + endpointExtrusion.bevelThickness)
+  if (w <= depth) return 0
+  const shift = (Math.hypot(sx * center.x, sy * center.y) * depth) / w
+  return (radius * Math.max(sx, sy) + shift) / (w - depth)
+}
+
 /** reference 定位正式墙，source 确定遮挡例外，point 和 peer 为楼层两端，color 为抓点颜色，active 保留捕获，children 使用按下时的平面测量器 */
 export function EndpointHandleOverlay({
   source,
@@ -271,6 +304,11 @@ export function EndpointHandleOverlay({
   const marker = useRef<Group>(null)
   const hit = useRef<HTMLDivElement>(null)
   const [opposite] = useState(/** 复用另一端的投影向量 */ () => new Vector3())
+  const [cameraRotation] = useState(/** 复用相机世界朝向 */ () => new Quaternion())
+  const rim = useMemo(
+    /** 倒角沿用当前主题色 */ () => new Color(color).multiplyScalar(0.72),
+    [color],
+  )
   const [hovered, setHovered] = useState(false)
   const radius = active || hovered ? 0.23 : 0.15
 
@@ -280,17 +318,19 @@ export function EndpointHandleOverlay({
     root.current.getWorldPosition(target)
     marker.current.visible = active || !blocked(camera, target)
     if (!marker.current.visible) return false
-    const { size, viewport } = get()
-    const { width, height } = size
-    const pixel = viewport.getCurrentViewport(get().camera, target, size).width / width
-    target.project(camera)
+    /* 只抵消可见抓点的父级旋转，根组保留楼层方向供拖动投影 */
+    root.current.getWorldQuaternion(marker.current.quaternion)
+    marker.current.quaternion.invert().multiply(camera.getWorldQuaternion(cameraRotation))
+    const { width, height } = get().size
+    target.applyMatrix4(camera.matrixWorldInverse)
+    const hitRadius = Math.max(10, getEndpointHitRadius(camera, target, radius, width, height))
+    target.applyMatrix4(camera.projectionMatrix)
     /* 近景覆盖整个六边形，静止时限制在两端投影的中线以内 */
     opposite
       .set(peer[0] - point[0], 0, peer[1] - point[1])
       .applyMatrix4(root.current.matrixWorld)
       .project(camera)
     const gap = Math.hypot((opposite.x - target.x) * width, (opposite.y - target.y) * height) / 2
-    const hitRadius = Math.max(10, radius / pixel)
     if (hit.current) {
       const scale = (active ? hitRadius : Math.min(hitRadius, gap / 2)) / 10
       hit.current.style.transform = `translate(-50%, -50%) scale(${scale})`
@@ -318,18 +358,28 @@ export function EndpointHandleOverlay({
 
   return (
     <group ref={root} position={[point[0], 0, point[1]]}>
-      {/* 六边形平贴楼层，悬停或抓取时放大，拾取只交给投影命中区 */}
+      {/* 六边形实体朝向相机，悬停或抓取时放大，拾取只交给投影命中区 */}
       <group ref={marker} scale={radius}>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} renderOrder={1002} raycast={skipPick}>
-          <circleGeometry args={[1, 6]} />
+        <mesh position-z={-endpointExtrusion.depth / 2} renderOrder={1002} raycast={skipPick}>
+          {/* 前后端面与倒角分槽，浅色面保留墙角透视 */}
+          <extrudeGeometry args={[endpointShape, endpointExtrusion]} />
           <meshBasicMaterial
+            attach="material-0"
             color={color}
             transparent
             opacity={0.88}
             depthTest={false}
             depthWrite={false}
             toneMapped={false}
-            side={DoubleSide}
+          />
+          <meshBasicMaterial
+            attach="material-1"
+            color={rim}
+            transparent
+            opacity={0.97}
+            depthTest={false}
+            depthWrite={false}
+            toneMapped={false}
           />
         </mesh>
       </group>

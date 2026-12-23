@@ -1,4 +1,4 @@
-/** 按楼层局部 XZ 坐标计算单墙圆弧、有限中心线投影和可视墙带 */
+/** 按楼层局部 XZ 坐标计算单墙圆弧、有限中心线投影和双视口共享墙带 */
 /* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import { cornerTurn, type FloorPlanPoint, getSimpleRingWinding, measurePlanSegment } from '@gl/core'
@@ -6,6 +6,12 @@ import { getWallGeometry, type WallSegment } from './geometry.js'
 import { buildWallRing } from './plan.js'
 
 type WallCurveGeometry = NonNullable<ReturnType<typeof getWallCurveGeometry>>
+
+/** outer 由平面直接绘制，三维按同一顺序连接左右采样点，curve 只用于局部坐标与法向 */
+export interface WallCurveFootprint {
+  readonly outer: readonly FloorPlanPoint[]
+  readonly curve: WallCurveGeometry
+}
 
 /* 仅约束可视采样的误差和单次分配量，不作为接触容差或墙体尺寸限制 */
 const visualTolerance = 0.0005
@@ -175,4 +181,29 @@ export function buildWallCurveRing(geometry: WallCurveGeometry) {
       return null
   }
   return ring
+}
+
+/** wall 提供原墙尺寸，curveOffset 由隔离样例显式指定，无效轮廓不回退成直墙 */
+export function buildWallCurveFootprint(
+  wall: WallSegment & { readonly thickness: number },
+  curveOffset: number,
+): WallCurveFootprint | null {
+  const curve = getWallCurveGeometry(wall, curveOffset)
+  if (!curve) return null
+  const outer = buildWallCurveRing(curve)
+  if (!outer) return null
+  if (curve.arc) {
+    /* 顶底按弦中点转为 GPU 局部坐标，舍入后仍需保持截面顺序和宽度 */
+    const [cx, cz] = curve.chord.center
+    const local = outer.map(
+      /** x、z 与三维顶点缓冲使用相同精度 */
+      ([x, z]) => [Math.fround(x - cx), Math.fround(z - cz)] as const,
+    )
+    for (let i = 1; i < local.length / 2; i++) {
+      const j = local.length - 1 - i
+      if (!isForwardStrip(local[i - 1]!, local[i]!, local[j]!, local[j + 1]!, curve.tangent))
+        return null
+    }
+  }
+  return { outer, curve }
 }

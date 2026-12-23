@@ -1,5 +1,5 @@
-/** 验证墙面槽位、方向、节点拾取与三维选中标记 */
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/** 验证直墙和弧墙的墙面槽位、方向、节点拾取与三维选中标记 */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import {
   BoxGeometry,
@@ -13,8 +13,85 @@ import {
 } from 'three'
 import { expect, test } from 'vitest'
 import { buildJoinedWallPlans, buildRectangleWallSegments, createWallNode } from '../src/index.js'
+import { buildWallCurveFootprint } from '../src/render.js'
+import { buildWallCurveMesh } from '../src/wall/curve-mesh.js'
 import { groupWallFaces } from '../src/wall/render.js'
 import { getWallSelection } from '../src/wall/selection.js'
+
+test('双视口拒绝转为局部 Float32 后内外边重合的弧墙', /** 半圆在墙端附近的两面会合并 */ () => {
+  const thin = { start: [0, 0], end: [4, 0], thickness: 1e-9 } as const
+  expect(buildWallCurveFootprint(thin, 2)).toBeNull()
+})
+
+test('弧墙顶底逐点复用二维墙带，正反弯与半圆的所有三角形均朝外', /** 远坐标斜墙在弦中点附近建网 */ () => {
+  const wall = { start: [1e8, 1e8], end: [1e8 + 3, 1e8 + 4], thickness: 0.2 } as const
+  for (const offset of [0.5, -0.5, 2.5, -2.5, 1e-12]) {
+    const plan = buildWallCurveFootprint(wall, offset)!
+    const geometry = buildWallCurveMesh(plan, 2.7, { cap: 0, a: 1, b: 2 })
+    const positions = geometry.getAttribute('position')
+    const normals = geometry.getAttribute('normal')
+    const index = geometry.getIndex()!
+    const [cx, cz] = plan.curve.chord.center
+    const footprint = new Set(
+      plan.outer.map(
+        /** p 与网格采用相同的局部浮点精度 */ (p) =>
+          [Math.fround(p[0] - cx), Math.fround(p[1] - cz)].join(','),
+      ),
+    )
+    const levels = [new Set<string>(), new Set<string>()]
+    for (let i = 0; i < positions.count; i++) {
+      const y = positions.getY(i)
+      expect(y === 0 || y === Math.fround(2.7)).toBe(true)
+      levels[y === 0 ? 0 : 1]!.add([positions.getX(i), positions.getZ(i)].join(','))
+    }
+    expect(levels).toEqual([footprint, footprint])
+    expect(index.count).toBe((4 * (plan.outer.length / 2 - 1) + 2) * 6)
+    const a = new Vector3()
+    const b = new Vector3()
+    const c = new Vector3()
+    const normal = new Vector3()
+    for (let i = 0; i < index.count; i += 3) {
+      a.fromBufferAttribute(positions, index.getX(i))
+      b.fromBufferAttribute(positions, index.getX(i + 1))
+      c.fromBufferAttribute(positions, index.getX(i + 2))
+      const outward = b.sub(a).cross(c.sub(a)).normalize()
+      for (let k = i; k < i + 3; k++) {
+        normal.fromBufferAttribute(normals, index.getX(k))
+        expect(outward.dot(normal)).toBeGreaterThan(0.999)
+      }
+    }
+    geometry.dispose()
+  }
+})
+
+test('弧墙保持 A/B 面、端盖硬边与空弦，零弓高和非法输入不生成假弧', /** 从真实弧中点和端点射入 */ () => {
+  const wall = { start: [-2, 0], end: [2, 0], thickness: 0.2 } as const
+  expect(buildWallCurveFootprint(wall, 0)?.curve.arc).toBeNull()
+  expect(buildWallCurveFootprint(wall, 2.1)).toBeNull()
+  for (const offset of [0.5, -0.5, 2, -2]) {
+    const plan = buildWallCurveFootprint(wall, offset)!
+    const geometry = buildWallCurveMesh(plan, 3, { cap: 0, a: 1, b: 2 })
+    const materials = [
+      new MeshStandardMaterial(),
+      new MeshStandardMaterial(),
+      new MeshStandardMaterial(),
+    ]
+    const mesh = new Mesh(geometry, materials)
+    const middle = new Vector3(0, 1.5, -offset)
+    expect(geometry.groups).toHaveLength(3)
+    expect(hit(mesh, new Vector3(0, 0, 0.5), middle)).toBe(1)
+    expect(hit(mesh, new Vector3(0, 0, -0.5), middle)).toBe(2)
+    expect(hit(mesh, new Vector3(0, 3, 0), middle)).toBe(0)
+    expect(hit(mesh, new Vector3(0, -3, 0), middle)).toBe(0)
+    const halfAngle = plan.curve.arc!.angle / 2
+    const outward = new Vector3(-Math.cos(halfAngle), 0, Math.sign(offset) * Math.sin(halfAngle))
+    expect(hit(mesh, outward, new Vector3(-2, 1.5, 0))).toBe(0)
+    const empty = new Raycaster(new Vector3(0, 5, 0), new Vector3(0, -1, 0))
+    expect(empty.intersectObject(mesh)).toHaveLength(0)
+    geometry.dispose()
+    for (const material of materials) material.dispose()
+  }
+})
 
 test('远坐标墙的两侧虚线保留墙厚与端部间距', /** 绝对坐标直接转 Float32 会丢失两侧偏移 */ () => {
   const wall = createWallNode({

@@ -1,14 +1,16 @@
-/** 使用楼层平面几何绘制直墙，按中心线方向绑定两侧与封边材质 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/** 使用楼层平面几何绘制直墙和独立弧墙，按中心线方向绑定两侧与封边材质 */
+/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import type {} from '@react-three/fiber'
 import { createContext, type ReactNode, useContext, useEffect, useMemo } from 'react'
 import { type BufferGeometry, MeshStandardMaterial, Shape, Vector2 } from 'three'
+import { buildWallCurveMesh } from './curve-mesh.js'
 import { getWallGeometry } from './geometry.js'
 import type { WallFootprint } from './joins.js'
 import { WallNodeSchema } from './schema.js'
+import type { WallCurveFootprint } from './wall-curve.js'
 
 const slots = { cap: 0, a: 1, b: 2 } as const
 const WallMaterials = createContext<MeshStandardMaterial[] | undefined>(undefined)
@@ -107,25 +109,29 @@ export function groupWallFaces(
 /* 让预览墙体退出射线拾取 */
 function skipRaycast() {}
 
-/* 根据 node 的中心线绘制直墙，footprint 提供同层接角后的占地，preview 表示工具预览 */
+/** node 提供身份与尺寸，footprint 提供接角轮廓或显式弧带，preview 表示工具预览 */
 export function WallRenderer({
   node,
   footprint,
   preview = false,
 }: {
   node: Readonly<BaseNode>
-  footprint?: WallFootprint
+  footprint?: WallFootprint | WallCurveFootprint
   preview?: boolean
 }) {
   const wall = WallNodeSchema.parse(node)
   const materials = useContext(WallMaterials)
-  const geometry = getWallGeometry(wall)
+  const geometry = footprint && 'curve' in footprint ? footprint.curve.chord : getWallGeometry(wall)
   const centerX = geometry?.center[0]
   const centerZ = geometry?.center[1]
   const extrusion = useMemo(
     /* 以墙中心为局部原点保留远坐标精度，将 XZ 映射到形状的 X、负 Y */
     () => {
       if (!footprint || centerX === undefined || centerZ === undefined) return null
+      if ('curve' in footprint) {
+        if (!footprint.curve.arc) return null
+        return { mesh: buildWallCurveMesh(footprint, wall.height, slots) }
+      }
       const shape = new Shape(
         footprint.outer.map(
           /* x、z 是平面图也使用的接角顶点 */
@@ -135,6 +141,12 @@ export function WallRenderer({
       return { shape, options: { depth: wall.height, bevelEnabled: false } }
     },
     [footprint, wall.height, centerX, centerZ],
+  )
+  const curveMesh = extrusion?.mesh
+  useEffect(
+    /** 手动创建的弧墙几何随轮廓替换或卸载释放，材质仍由视口共享 */
+    () => () => curveMesh?.dispose(),
+    [curveMesh],
   )
   if (!geometry) return null
 
@@ -147,13 +159,15 @@ export function WallRenderer({
       name={id}
       material={preview ? undefined : materials}
       position={[center[0], extrusion ? 0 : height / 2, center[1]]}
-      rotation={extrusion ? [-Math.PI / 2, 0, 0] : [0, rotation, 0]}
+      rotation={curveMesh ? [0, 0, 0] : extrusion ? [-Math.PI / 2, 0, 0] : [0, rotation, 0]}
       castShadow={!preview}
       receiveShadow={!preview}
       raycast={preview ? skipRaycast : undefined}
     >
-      {/* 接角墙拉伸共享轮廓，平端墙沿用局部长方体 */}
-      {extrusion ? (
+      {/* 弧墙沿楼层 XZ 成网，接角墙拉伸共享轮廓，平端墙沿用局部长方体 */}
+      {extrusion?.mesh ? (
+        <primitive object={extrusion.mesh} attach="geometry" />
+      ) : extrusion ? (
         <extrudeGeometry
           key={rotation}
           args={[extrusion.shape, extrusion.options]}
