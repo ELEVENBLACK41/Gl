@@ -1171,6 +1171,77 @@ test('S3-A3 等高直角推墙同步预览，取消和撤销恢复两面墙', as
   await expect(linked).toHaveAttribute('d', saved)
 })
 
+for (const shape of ['Wall', 'Rectangle'] as const) {
+  /** page 用独立直墙画 U 形或用矩形工具闭合，逐帧核对各 ID 对应的路径 */
+  test(`S3-A4 ${shape} 两端同步推移，取消与历史保持对边和远端`, async ({ page }) => {
+    await page.goto('/editor')
+    await page.getByRole('button', { name: 'Split' }).click()
+    const plan = page.getByRole('group', { name: '场地平面图' })
+    const scene = page.getByLabel('3D 视图')
+    const tool = page.getByRole('button', { name: shape, exact: true })
+    if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+    await tool.click()
+    const closed = shape === 'Rectangle'
+    const points = closed
+      ? [[140, 450], [355, 592]]
+      : [[140, 450], [355, 450], [355, 450], [355, 592], [140, 592], [140, 450]]
+    for (const [x, y] of points) await plan.click({ position: { x: x!, y: y! } })
+    await page.keyboard.press('Escape')
+    const paths = plan.locator('[data-plan-node-id] path')
+    await expect(paths).toHaveCount(closed ? 4 : 3)
+    /** 以原节点 ID 比较几何，避免依赖节点枚举顺序 */
+    async function geometry() {
+      return paths.evaluateAll(
+        /** elements 是当前工作层的墙带 */ (elements) => Object.fromEntries(
+          elements.map(/** path 的父组持有墙 ID */ (path) => [
+            path.parentElement!.getAttribute('data-plan-node-id')!, path.getAttribute('d')!,
+          ]),
+        ),
+      )
+    }
+    const initial = await geometry()
+    const back = closed ? paths.nth(2) : null
+    const fixed = await back?.getAttribute('d')
+    const select = { position: { x: 220, y: 450 } }
+    await plan.click(select)
+    const panel = scene.locator('[data-inspector-node-id]')
+    const id = await panel.getAttribute('data-inspector-node-id')
+    const lengths = panel.getByText(/^(起点|终点)邻墙长$/).locator('..')
+    await expect(lengths).toHaveCount(2)
+    await expect(lengths).toContainText(['4.000 m', '4.000 m'])
+    await expect(page.locator('[data-resize-face],[data-edit-endpoint],[data-curve-offset-handle]')).toHaveCount(0)
+    const undo = page.getByRole('button', { name: '撤销', exact: true })
+    for (const view of [plan, scene]) {
+      const arrow = view.locator('[data-move-face="A"]')
+      await expect(arrow).toBeVisible()
+      const rect = (await arrow.boundingBox())!
+      const x = rect.x + rect.width / 2
+      const y = rect.y + rect.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x, y + 24, { steps: 3 })
+      await expect(lengths).toContainText([/3\.\d+ m/, /3\.\d+ m/])
+      const draft = await geometry()
+      const changed = Object.keys(initial).filter(/** key 是原墙 ID */ (key) => initial[key] !== draft[key])
+      expect(changed).toHaveLength(3)
+      if (back) await expect(back).toHaveAttribute('d', fixed!)
+      if (view === plan) {
+        await page.keyboard.press('Escape')
+        await page.mouse.up()
+        expect(await geometry()).toEqual(initial)
+        continue
+      }
+      await page.mouse.up()
+      await expect(panel).toHaveAttribute('data-inspector-node-id', id!)
+      expect(await geometry()).toEqual(draft)
+      await undo.click()
+      await expect.poll(geometry).toEqual(initial)
+      await page.getByRole('button', { name: '重做', exact: true }).click()
+      await expect.poll(geometry).toEqual(draft)
+    }
+  })
+}
+
 /** page 在分屏中依次从平面和三维推墙，验证投影方向、取消与一步撤销 */
 test('S3-3 双侧箭头平移原墙，圆点保持调厚语义', async ({ page }) => {
   await page.goto('/editor')
@@ -1398,7 +1469,7 @@ test('S3-1a 直角墙按真实内外角标注，中心线保持 3 m', async ({ p
   const labels = plan.locator('[data-wall-dimension] text')
   await expect(labels).toHaveCount(2)
   await expect(page.locator('[data-resize-face]')).toHaveCount(0)
-  await expect(page.locator('[data-move-face]')).toHaveCount(0)
+  await expect(plan.locator('[data-move-face]')).toHaveCount(2)
   await expect(page.getByRole('button', { name: '移动', exact: true })).toBeDisabled()
   const values = await panel.locator('dd').allTextContents()
   expect(values.slice(3).sort()).toEqual(['2.80 m', '3.20 m'])

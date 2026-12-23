@@ -1,4 +1,4 @@
-/** 核对等高直墙 L 接的端点联动、真实接角和整组占用 */
+/** 核对等高直墙 L 接、U 形和矩形的端点联动、真实接角与整组占用 */
 /* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -354,4 +354,86 @@ test('转向和异厚不影响接角验收，松开前不会修改正式节点',
   }
   expect(a.start).toEqual([3, 4])
   expect(b.end).toEqual([3, 4])
+})
+
+const left: WallNode = { ...main, id: 'left', start: [0, 3], end: [0, 0], thickness: 0.3 }
+const back: WallNode = { ...main, id: 'back', start: [4, 3], end: [0, 3] }
+
+test('A4 U 形和矩形按主墙起终点排序，两端同步反向伸缩且保留远端', /** 交换存储方向及输入顺序，闭合时对边仅参与接角 */ () => {
+  for (const closed of [false, true]) {
+    for (let mask = 0; mask < 16; mask++) {
+      const walls = [main, left, side, back].map(
+        /** index 对应需要反向的墙 */ (wall, index) =>
+          mask & (1 << index) ? { ...wall, start: wall.end, end: wall.start } : wall,
+      )
+      const [a, b, c, d] = walls as [WallNode, WallNode, WallNode, WallNode]
+      const move = prepare(c, ...(closed ? [d] : []), b, a)
+      if (move.status !== 'ready') throw new Error(move.reason)
+      for (const delta of [0.5, -0.75]) {
+        const result = move.validate(mask & 1 ? -delta : delta)
+        if (result.status !== 'clear') throw new Error(result.status)
+        const [moved, ...neighbors] = result.replacements
+        expect(neighbors.map(/** wall 保留原 ID */ (wall) => wall.id)).toEqual(
+          mask & 1 ? ['side', 'left'] : ['left', 'side'],
+        )
+        expect(moved.start).toEqual([a.start[0], delta])
+        expect(moved.end).toEqual([a.end[0], delta])
+        for (const [i, neighbor] of neighbors.entries()) {
+          const joint = i === 0 ? moved.start : moved.end
+          const near = neighbor.start[1] === delta ? 'start' : 'end'
+          expect(neighbor[near]).toBe(joint)
+          expect(neighbor[near === 'start' ? 'end' : 'start']).toEqual([joint[0], 3])
+        }
+        const expected = buildJoinedWallPlans([...result.replacements, ...(closed ? [d] : [])])
+        for (const wall of result.replacements)
+          expect(result.footprints.get(wall.id)).toEqual(expected.get(wall.id))
+        expect(d.start[1]).toBe(3)
+      }
+    }
+  }
+})
+
+test('A4 任一端受阻或矩形净深消失时整组拒绝，允许回拖', /** 左右墙分别伸长撞物，短臂决定可推距离 */ () => {
+  for (const [x, id] of [
+    [0, 'left'],
+    [4, 'side'],
+  ] as const) {
+    const block = obstacle(x, -0.5)
+    const move = prepare(main, left, side, back, block)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    expect(move.validate(-1)).toMatchObject({ status: 'conflict', wallId: id, nodeId: block.id })
+    expect(move.validate(0.75).status).toBe('clear')
+    expect(move.validate(2.8).status).toBe('invalid')
+    expect(move.validate(3.5).status).toBe('invalid')
+  }
+  const unequal = planner(main, side, { ...left, start: [0, 1] })
+  expect(unequal(0.5).status).toBe('candidate')
+  expect(unequal(1.1).status).toBe('invalid')
+})
+
+test('A4 对边原收口已截短时拒绝外推，正常异厚矩形保留对边轮廓', /** 不能让未参与预览的对边在正式提交时改变形状 */ () => {
+  const a: WallNode = { ...left, start: [0, 0.4] }
+  const b: WallNode = { ...side, end: [4, 0.4] }
+  const c: WallNode = { ...back, start: b.end, end: a.start, thickness: 0.5 }
+  expect(prepare(main, a, b, c).status).toBe('invalid')
+  const valid = { ...c, thickness: 0.35 }
+  const move = prepare(main, a, b, valid)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  const next = move.validate(-0.25)
+  if (next.status !== 'clear') throw new Error(next.status)
+  expect(next.footprints.get(valid.id)).toEqual(
+    buildJoinedWallPlans([main, a, b, valid]).get(valid.id),
+  )
+})
+
+test('A4 拒绝错向、外部分支、不完整闭环及带挂载的对边', /** 不能将不支持的组合退化为单端推墙 */ () => {
+  const branch = { ...main, id: 'extra', start: [2, 3], end: [2, 5] }
+  expect(prepare(main, side, { ...left, start: [0, -3] }).status).toBe('invalid')
+  expect(prepare(main, side, left, { ...back, end: [1, 3] }).status).toBe('invalid')
+  expect(prepare(main, side, left, { ...back, height: 2 }).status).toBe('invalid')
+  expect(prepare(main, side, left, back, branch).status).toBe('invalid')
+  expect(prepare(main, side, left, back, { ...branch, start: [0, 0] }).status).toBe('invalid')
+  expect(
+    prepare(main, side, left, back, { id: 'fixture', type: 'test', parentId: 'back' }).status,
+  ).toBe('invalid')
 })

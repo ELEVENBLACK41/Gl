@@ -91,7 +91,7 @@ function WallSelectionInfo({
   preview: boolean
   bending: boolean
   curveField?: ReactNode
-  linked?: WallNode
+  linked?: readonly WallNode[]
 }) {
   const { wall, length, curve } = selection
   const faces = selection.arcFaces ?? selection.faces
@@ -135,11 +135,17 @@ function WallSelectionInfo({
         </p>
       ) : null}
       {linked ? (
-        <div className="flex items-center justify-between gap-2 border-t border-border p-3 text-muted-foreground">
-          <span>邻墙长</span>
-          <span className="whitespace-nowrap font-mono text-popover-foreground">
-            {measurePlanSegment(linked.start, linked.end)?.length.toFixed(3)} m
-          </span>
+        <div className="space-y-2 border-t border-border p-3 text-muted-foreground">
+          {linked.map(
+            /** side 按主墙方向排列，index 区分起点和终点 */ (side, index) => (
+              <div key={side.id} className="flex items-center justify-between gap-2">
+                <span>{linked.length === 1 ? '邻墙长' : index === 0 ? '起点邻墙长' : '终点邻墙长'}</span>
+                <span className="whitespace-nowrap font-mono text-popover-foreground">
+                  {measurePlanSegment(side.start, side.end)?.length.toFixed(3)} m
+                </span>
+              </div>
+            ),
+          )}
         </div>
       ) : !relation.independent && (
         <div className="border-t border-border p-3 text-muted-foreground">
@@ -258,7 +264,7 @@ function WallCurveEditor({
 
 type WallDisplay = {
   node: SceneSnapshot['nodes'][string]
-  linked?: { node: WallNode; footprint?: FloorPlanPolygon; stroke?: string }
+  linked?: readonly { node: WallNode; footprint?: FloorPlanPolygon; stroke?: string }[]
   footprint?: FloorPlanPolygon
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   reason?: string
@@ -294,14 +300,14 @@ function getWallTitle(snapshot: SceneSnapshot, wallId: string) {
   return 'Wall'
 }
 
-/** initial 是原墙显示，corner 锁定两墙关系，commit 仅在松手时接收最终法向距离 */
+/** initial 是原墙显示，corner 锁定两端关系，commit 仅在松手时接收最终法向距离 */
 function createCornerResize(
   initial: WallDisplay,
   corner: Extract<ReturnType<typeof prepareWallCornerMove>, { status: 'ready' }>,
   commit: (distance: number) => void,
 ) {
-  const { neighbor, validate } = corner
-  const original = { node: neighbor }
+  const { neighbors, validate } = corner
+  const ids = neighbors.map(/** side 是原始邻墙 */ (side) => side.id)
   const source = createFaceResize<WallDisplay>(
     initial,
     /** 两侧箭头共用原墙 A 面法向，distance 已包含方向 */
@@ -309,9 +315,9 @@ function createCornerResize(
       const result = validate(distance)
       if (result.status === 'unchanged') return initial
       if (result.status === 'invalid') return { ...initial, reason: result.reason }
-      const [node, linked] = result.replacements
+      const [node, ...linked] = result.replacements
       const footprint = result.footprints.get(node.id)
-      const selection = getWallSelection(node, footprint, [linked.id])
+      const selection = getWallSelection(node, footprint, ids)
       if (!selection) return { ...initial, reason: '无法计算接角尺寸' }
       const conflict = result.status === 'conflict' ? result : undefined
       const reason = conflict
@@ -324,25 +330,26 @@ function createCornerResize(
         distance,
         reason,
         conflictId: conflict?.nodeId,
-        linked: {
-          node: linked,
-          footprint: result.footprints.get(linked.id),
-          stroke: reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)',
-        },
+        linked: linked.map(
+          /** side 和主墙使用同一轮接角轮廓 */ (side) => ({
+            node: side,
+            footprint: result.footprints.get(side.id),
+            stroke: reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)',
+          }),
+        ),
       }
     },
     /** face 的正负已包含在 distance 中 */ (_face, distance) => commit(distance),
   )
-  const related = new Map<string, MeshPreviewSource>([
-    [
-      neighbor.id,
-      {
-        subscribe: source.subscribe,
-        /** 从同一帧取邻墙，取消或几何无效时恢复正式节点 */
-        getSnapshot: () => source.getSnapshot().linked ?? original,
-      },
-    ],
-  ])
+  const related = new Map<string, MeshPreviewSource>()
+  for (const [index, neighbor] of neighbors.entries()) {
+    const original = { node: neighbor }
+    related.set(neighbor.id, {
+      subscribe: source.subscribe,
+      /** 每个入口固定按下时的端序，取消或几何无效时恢复正式节点 */
+      getSnapshot: () => source.getSnapshot().linked?.[index] ?? original,
+    })
+  }
   return {
     ...source,
     related,
@@ -404,7 +411,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     }
   }
 
-  const corner = relation.connectedWallIds.length === 1
+  const corner = relation.connected
     ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
     : undefined
   const resize = relation.independent
@@ -569,7 +576,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           <WallSelectionInfo
             selection={selection}
             relation={relation}
-            linked={linked?.node ?? corner?.neighbor}
+            linked={linked?.map(/** side 为当前帧的联动墙 */ (side) => side.node) ?? corner?.neighbors}
             preview={selection !== initial.selection}
             bending={action === 'curve'}
           />

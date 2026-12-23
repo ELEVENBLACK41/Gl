@@ -141,39 +141,65 @@ export function getWallIndependence(
   }
 }
 
-/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一楼层上下文，只接受无分支的端对端连接 */
+/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，识别孤立 L 接、U 形底边或矩形一边 */
 export function getWallCorner(
   wall: WallNode,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
   footprints: ReadonlyMap<string, FloorPlanPolygon>,
 ) {
-  /** source 只能在一端连接一面墙，排除墙身交点、两端连接和挂载构件 */
-  function singleEnd(source: WallNode) {
+  /** source 必须为同层等高直墙，接点和挂载沿用正式墙网查询 */
+  function connections(source: WallNode) {
+    if (source.curveOffset || source.height !== wall.height) return
     const relation = getWallIndependence(source, nodesByLevel, footprints)
-    if (
-      relation.hasAttachments ||
-      relation.connectedWallIds.length !== 1 ||
-      relation.startConnected === relation.endConnected
-    ) return
-    const endpoint = relation.startConnected ? 'start' : 'end'
-    return { endpoint, neighborId: relation.connectedWallIds[0] } as const
+    if (relation.hasAttachments) return
+    return relation.connectedWallIds
   }
 
-  if (wall.curveOffset) return
-  const first = singleEnd(wall)
-  if (!first) return
-  const neighbor = nodesByLevel.get(wall.parentId)?.find(
-    /** id 来自同层墙体查询 */ (node) => node.id === first.neighborId,
-  ) as WallNode
-  if (neighbor.curveOffset || neighbor.height !== wall.height) return
-  const second = singleEnd(neighbor)
-  if (second?.neighborId !== wall.id) return
+  /** point 必须与 source 的一个端点精确重合，不能把近邻或墙身落点焊成公共角 */
+  function singleEnd(source: WallNode, point: FloorPlanPoint) {
+    for (const key of ['start', 'end'] as const) {
+      if (source[key][0] === point[0] && source[key][1] === point[1]) return key
+    }
+  }
 
-  /* 接角按精确坐标分组，容差内的近邻不能在首次拖动时被隐式焊接 */
-  const a = wall[first.endpoint]
-  const b = neighbor[second.endpoint]
-  if (a[0] !== b[0] || a[1] !== b[1]) return
-  return { neighbor, endpoint: first.endpoint, neighborEndpoint: second.endpoint }
+  const ids = connections(wall)
+  if (!ids || ids.length < 1 || ids.length > 2) return
+  const floor = nodesByLevel.get(wall.parentId)!
+  /** id 来自本层连接查询，正式快照已经校验节点类型和索引 */
+  function lookup(id: string) {
+    return floor.find(/** node 按原墙身份匹配 */ (node) => node.id === id) as WallNode
+  }
+
+  const links = []
+  for (const id of ids) {
+    const neighbor = lookup(id)
+    const start = singleEnd(neighbor, wall.start)
+    const end = singleEnd(neighbor, wall.end)
+    if (!!start === !!end) return
+    const endpoint: 'start' | 'end' = start ? 'start' : 'end'
+    const neighborEndpoint = (start ?? end)!
+    const fixed = neighborEndpoint === 'start' ? neighbor.end : neighbor.start
+    const connected = connections(neighbor)
+    if (!connected || !connected.includes(wall.id) || connected.length > 2) return
+    const farId = connected.find(/** other 排除当前主墙 */ (other) => other !== wall.id)
+    const link = { neighbor, endpoint, neighborEndpoint, fixed, farId } as const
+    if (start) links.unshift(link)
+    else links.push(link)
+  }
+
+  /* 按主墙起点、终点排序，不能将同端分支或单侧续接解释成 U 形 */
+  const [first, second] = links
+  if (!first || first.endpoint === second?.endpoint || first.farId !== second?.farId) return
+  if (!first.farId || !second) return { links, opposite: undefined }
+
+  /* 闭环必须由同一条无分支对边连接两个远端，不能跨越其他接点 */
+  const opposite = lookup(first.farId)
+  const ends = connections(opposite)
+  if (!ends || ends.length !== 2 || !ids.every(/** id 是两臂之一 */ (id) => ends.includes(id))) return
+  const from = singleEnd(opposite, first.fixed)
+  const to = singleEnd(opposite, second.fixed)
+  if (!from || !to || from === to) return
+  return { links, opposite }
 }
 
 /** 按有限墙段 a、b 的平面范围排除不可能相接的墙对 */
