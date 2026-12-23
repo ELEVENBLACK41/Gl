@@ -1,13 +1,16 @@
 /** 为独立直墙的调厚、平移和端点编辑复用原墙与同层占用检查 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
   checkFloorPlacement,
+  CONTACT_TOLERANCE,
   type FloorAlignmentMode,
   type FloorPlacementResult,
   type FloorPlanPoint,
+  getAxisAlignedBounds,
   getFloorContext,
   type NodeRegistry,
+  overlapsFloorVolumes,
   type SceneSnapshot,
 } from '@gl/core'
 import { createWallNode } from './create.js'
@@ -34,15 +37,27 @@ export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registr
 
   /* 正式快照已经通过节点校验，直接沿用原墙端点和扩展字段 */
   const wall = source as WallNode
+  const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
+  if (footprints.get(wallId)?.arcBand)
+    return { status: 'invalid' as const, reason: '弧墙暂不支持直墙编辑' }
   const geometry = getWallGeometry(wall)
   if (!geometry) return { status: 'invalid' as const, reason: '墙段尺寸无效' }
-  const { nodesByLevel } = getFloorContext(snapshot, registry)
-  const relation = getWallIndependence(wall, nodesByLevel)
+  const relation = getWallIndependence(wall, nodesByLevel, footprints)
   if (!relation.independent)
     return {
       status: 'invalid' as const,
       reason: relation.hasAttachments ? '挂载构件的墙暂不支持编辑' : '连接墙暂不支持独立编辑',
     }
+
+  /* 只有极低墙会被三维高度容差排除，按快照提取需补做平面复核的同层弧带 */
+  const planarArcs = new Map<string, ReturnType<typeof getAxisAlignedBounds>>()
+  for (const node of nodesByLevel.get(wall.parentId) ?? []) {
+    if (node.type !== wall.type) continue
+    if (Math.min(wall.height, (node as WallNode).height) > CONTACT_TOLERANCE) continue
+    const footprint = footprints.get(node.id)
+    if (footprint?.arcBand)
+      planarArcs.set(node.id, getAxisAlignedBounds({ footprint, minY: 0, maxY: 1 }))
+  }
 
   /** candidate 继承原墙身份，alignmentMode 控制参考线和吸附，查询排除自身 */
   function check(candidate: WallNode, alignmentMode?: FloorAlignmentMode): WallPlacement {
@@ -52,6 +67,13 @@ export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registr
     })
     if (placement.status === 'unsupported')
       return { status: 'invalid', reason: '无法计算墙体占用范围', candidate }
+    if (placement.status === 'clear' && planarArcs.size) {
+      const bounds = { ...getAxisAlignedBounds(placement.volume), y: [0, 1] as const }
+      for (const [nodeId, other] of planarArcs) {
+        if (overlapsFloorVolumes(bounds, other))
+          return { ...placement, status: 'conflict', nodeId, approximate: false, candidate }
+      }
+    }
     return { ...placement, candidate }
   }
 
@@ -60,7 +82,7 @@ export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registr
     if (
       result.status === 'clear' &&
       result.candidate !== wall &&
-      !getWallIndependence(result.candidate, nodesByLevel).independent
+      !getWallIndependence(result.candidate, nodesByLevel, footprints).independent
     )
       return { ...result, status: 'invalid', reason: `${action}暂不支持形成新接点` }
     return result
@@ -72,6 +94,7 @@ export function prepareWallEdit(wallId: string, snapshot: SceneSnapshot, registr
     center: geometry.center,
     normal: geometry.normal,
     nodesByLevel,
+    footprints,
     checkJunction,
     check,
   }
@@ -137,7 +160,7 @@ export function createWallEndpointValidator(
 ) {
   const edit = prepareWallEdit(wallId, snapshot, registry)
   if (edit.status !== 'ready') return edit
-  const { wall, check, checkJunction, nodesByLevel } = edit
+  const { wall, check, checkJunction, nodesByLevel, footprints } = edit
   let validateNetwork: ReturnType<typeof createWallPolygonValidator> | undefined
   const original = wall[endpoint]
 
@@ -148,7 +171,7 @@ export function createWallEndpointValidator(
   ): WallEditResult | ReturnType<typeof connect> {
     if (point[0] === original[0] && point[1] === original[1]) return { status: 'unchanged' }
     const candidate = { ...wall, [endpoint]: [point[0], point[1]] }
-    if (join && getWallIndependence(candidate, nodesByLevel)[`${endpoint}Connected`])
+    if (join && getWallIndependence(candidate, nodesByLevel, footprints)[`${endpoint}Connected`])
       return connect(candidate)
     return checkJunction(check(candidate), '拖动端点')
   }
@@ -160,7 +183,7 @@ export function createWallEndpointValidator(
         /** node 是同层正式构件 */ (node) => node.id !== wall.id,
       ),
       wall.parentId,
-      { registry, height: wall.height, thickness: wall.thickness },
+      { registry, height: wall.height, thickness: wall.thickness, footprints },
     )
     const plan = validateNetwork([candidate.start], candidate.end, 'line')
     if (plan.kind === 'invalid')

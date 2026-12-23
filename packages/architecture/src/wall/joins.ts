@@ -1,12 +1,13 @@
 /** 从正式墙中心线派生同层端点和墙身接角轮廓，保持每面墙独立拾取
  *  墙体的斜相交的算法
  */
-/* 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import { getWallGeometry } from './geometry.js'
 import { buildWallRing } from './plan.js'
+import type { WallCurveFootprint } from './wall-curve.js'
 import { wallJunctionSegments } from './wall-junctions.js'
 
 interface WallEnd {
@@ -323,12 +324,27 @@ function joinWallSides(parts: WallEnd[]) {
   return { outer, sideEdges }
 }
 
-/* 按 nodes 中的楼层和临时分段端点求接角，向视口和摆放查询返回原墙 ID */
-export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
+/** 按 nodes 的楼层和分段端点求接角，curves 显式提供的独立弧带按原 ID 和引用保留 */
+export function buildJoinedWallPlans(
+  nodes: readonly Readonly<BaseNode>[],
+  curves?: ReadonlyMap<string, WallCurveFootprint>,
+) {
+  const plans = new Map<string, WallFootprint>()
+  const straight = curves?.size
+    ? nodes.filter(
+        /** 独立弧墙 node 不参与直墙交点扫描，零弓高仍走直墙路径 */
+        (node) => {
+          const footprint = curves.get(node.id)
+          if (!footprint?.arcBand) return true
+          plans.set(node.id, footprint)
+          return false
+        },
+      )
+    : nodes
   const ends = new Map<string, WallEnd[]>()
   const parts = new Map<string, WallEnd[]>()
   const joined = new Map<string, Set<string>>()
-  for (const { wall, start, end } of wallJunctionSegments(nodes)) {
+  for (const { wall, start, end } of wallJunctionSegments(straight)) {
     const geometry = getWallGeometry({ start, end, thickness: wall.thickness })
     if (!geometry) continue
     const { normal, length, halfThickness } = geometry
@@ -385,7 +401,6 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
       joined.set(end.id, neighbors)
     }
   }
-  const plans = new Map<string, WallFootprint>()
   for (const [id, joinedWallIds] of joined)
     plans.set(id, { ...joinWallSides(parts.get(id)!), joinedWallIds })
   return plans

@@ -1,5 +1,5 @@
 /** 为宿主注册的构件派生只读属性和可选的双视口标记，共用同一份正式数据 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
   collectWallSnapTargets,
@@ -143,12 +143,11 @@ function WallPreview({
 /** 从 node 和同一快照的 levels 计算正式轮廓，operations 只在松手时提交 */
 export const inspectWall: InspectNode = (node, levels, operations) => {
   const wall = WallNodeSchema.parse(node)
-  const relation = getWallIndependence(wall, levels.nodesByLevel)
-  const selection = getWallSelection(
-    wall,
-    levels.footprints.get(wall.id),
-    relation.connectedWallIds,
-  )
+  const footprint = levels.footprints.get(wall.id)
+  /* 独立弧墙保留视口拾取，不显示按直线推导的尺寸与编辑手柄 */
+  if (footprint?.arcBand) return
+  const relation = getWallIndependence(wall, levels.nodesByLevel, levels.footprints)
+  const selection = getWallSelection(wall, footprint, relation.connectedWallIds)
   if (!selection) return
   const initial: WallDisplay = { node, selection }
   const { normal } = selection
@@ -223,6 +222,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           const targets = collectWallSnapTargets(
             levels.levelNodes.filter(/** 排除被拖墙的旧端与墙身 */ (other) => other.id !== node.id),
             wall.parentId,
+            levels.footprints,
           )
           const cursor = createDrawToolCursor(0.5)
           cursor.setTargets(targets.endpoints, undefined, targets.bodies)

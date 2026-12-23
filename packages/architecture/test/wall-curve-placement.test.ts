@@ -1,4 +1,4 @@
-/** 验证独立弧墙与 Block 的双向占用、端盖和采样点之间的真实接触 */
+/** 验证独立弧墙与 Block 的双向占用、真实接触及直墙网对弧带和空弦的区分 */
 /* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -20,7 +20,13 @@ import {
   siteDefinition,
 } from '@gl/nodes'
 import { expect, test } from 'vitest'
-import { createWallNode, wallDefinition } from '../src/index.js'
+import {
+  collectWallSnapTargets,
+  createWallNode,
+  createWallPolygonValidator,
+  getWallIndependence,
+  wallDefinition,
+} from '../src/index.js'
 import { buildWallCurveFootprint, getWallCurveFrame } from '../src/wall/wall-curve.js'
 
 /** offset 为有向弓高，angle 用于把弧极值转到两个可视采样点之间 */
@@ -198,6 +204,141 @@ test('双向摆放按同一显式弧带排除原件，旧文档仍按直墙读�
   expect(wallDefinition.getFloorPlacementVolume(legacy, undefined)).toMatchObject({
     size: [4, 3, 0.2],
   })
+})
+
+test('空弦不吸附、不分段、不借墙，旧扩展字段仍按直墙处理', /** 弧带只由同一快照的轮廓提供 */ () => {
+  const { wall, plan } = sample()
+  const footprints = new Map([[wall.id, plan]])
+  const legacy = { ...wall, curveOffset: 0.5 }
+  const level = wall.parentId
+  const placement = { registry: new NodeRegistry(), height: 3, footprints }
+  const validate = createWallPolygonValidator([wall], level, placement)
+  const through = createWallNode({ parentId: level, height: 3, start: [0, 1], end: [0, -0.2] })
+  const groups = new Map([[level, [wall, through]]])
+  expect(getWallIndependence(through, groups, footprints).independent).toBe(true)
+  expect(getWallIndependence(wall, groups, footprints).independent).toBe(false)
+  expect(validate([[0, 1]], [0, -0.2], 'line')).toMatchObject({
+    kind: 'close',
+    insertions: [{ start: [0, 1], end: [0, -0.2] }],
+    splits: [],
+  })
+  expect(validate([[0, 1]], [0, 0], 'polygon')).toEqual({ kind: 'append' })
+  const rectangle = validate([[-0.5, 0]], [0.5, 1], 'rectangle')
+  expect(rectangle).toMatchObject({ kind: 'close', splits: [] })
+  expect('insertions' in rectangle && rectangle.insertions).toHaveLength(4)
+  const targets = collectWallSnapTargets([wall], level, footprints)
+  expect(targets.bodies.has(wall.id)).toBe(false)
+  expect(targets.endpoints).toHaveLength(0)
+  expect(collectWallSnapTargets([legacy], level).bodies.has(wall.id)).toBe(true)
+  expect(createWallPolygonValidator([legacy], level)([[0, 1]], [0, 0])).toMatchObject({
+    kind: 'borrowed-close',
+  })
+})
+
+test('弧身穿越、贴入和端盖续接均拒绝，纯空弦允许闭合', /** 两侧半圆端部沿切线续接没有面积重叠 */ () => {
+  for (const offset of [-2, 2]) {
+    const { wall, plan } = sample(offset)
+    const footprints = new Map([[wall.id, plan]])
+    const validate = createWallPolygonValidator([wall], wall.parentId, {
+      height: 3,
+      registry: new NodeRegistry(),
+      footprints,
+    })
+    const blocked = { kind: 'invalid', reason: expect.stringContaining('弧墙') }
+    expect(validate([[0, 0]], [0, -offset * 1.5], 'line')).toMatchObject(blocked)
+    expect(validate([[0, 0]], [0, -offset], 'polygon')).toMatchObject(blocked)
+    expect(validate([[2, 0]], [2, offset], 'line')).toMatchObject(blocked)
+    expect(validate([[-0.5, 0]], [0.5, -offset], 'rectangle')).toMatchObject(blocked)
+    expect(validate([[0, 0], [0.5, 0], [0, 0.5]], [0, 0])).toMatchObject({
+      kind: 'close',
+      splits: [],
+    })
+  }
+})
+
+test('多边形穿过弧墙时不受普通障碍顺序影响', /** 普通障碍只警告，弧墙必须立即拦截 */ () => {
+  const { wall, plan } = sample(2)
+  const registry = new NodeRegistry()
+  registry.register(blockDefinition)
+  const block = createBlockNode({
+    parentId: wall.parentId,
+    position: [0, 0, 0.5],
+    size: [1, 1, 1],
+  })
+  const placement = { registry, height: 3, footprints: new Map([[wall.id, plan]]) }
+  for (const nodes of [[block, wall], [wall, block]]) {
+    const validate = createWallPolygonValidator(nodes, wall.parentId, placement)
+    expect(validate([[0, 1]], [0, -1])).toMatchObject({
+      kind: 'append',
+      warning: expect.any(String),
+    })
+    expect(validate([[0, 1]], [0, -3])).toMatchObject({
+      kind: 'invalid',
+      reason: expect.stringContaining('弧墙'),
+    })
+  }
+})
+
+test('端盖偏心续接按实际厚度拒绝，单点擦边仍允许', /** 偏移超过默认半厚之和时用厚墙复验 */ () => {
+  const { wall, plan } = sample(2)
+  const footprints = new Map([[wall.id, plan]])
+  for (const thickness of [0.2, 0.6]) {
+    const placement = { registry: new NodeRegistry(), height: 3, footprints, thickness }
+    const validate = createWallPolygonValidator([wall], wall.parentId, placement)
+    const limit = 2 + (wall.thickness + thickness) / 2
+    const x = limit - 0.15
+    expect(validate([[x, 0]], [x, 1], 'line')).toMatchObject({ kind: 'invalid' })
+    expect(validate([[limit, 0]], [limit, 1], 'line')).toMatchObject({ kind: 'close' })
+    const line = createWallNode({
+      parentId: wall.parentId,
+      height: 3,
+      thickness,
+      start: [x, 1],
+      end: [x, 0],
+    })
+    const groups = new Map([[wall.parentId, [wall, line]]])
+    expect(getWallIndependence(line, groups, footprints).endConnected).toBe(true)
+  }
+})
+
+test('同层墙按平面复核，端盖贴侧面不分段，极低墙仍禁止穿入', /** 沿用直墙网的单位高度规则 */ () => {
+  const { wall, plan } = sample(2)
+  const footprints = new Map([[wall.id, plan]])
+  for (const [height, arcHeight] of [[3, 0.5e-6], [0.5e-6, 3]] as const) {
+    const arc = { ...wall, height: arcHeight }
+    const validate = createWallPolygonValidator([arc], wall.parentId, {
+      registry: new NodeRegistry(),
+      height,
+      footprints,
+    })
+    expect(validate([[1.5, 0.1]], [2.5, 0.1], 'line')).toMatchObject({ kind: 'close', splits: [] })
+    expect(validate([[1.5, 0.09]], [2.5, 0.09], 'line')).toMatchObject({ kind: 'invalid' })
+  }
+})
+
+test('非墙构件提供弧带占用时保留真实高度', /** 模拟同层高度 2 至 3 米的弧形障碍 */ () => {
+  const { wall, plan } = sample(2)
+  const registry = new NodeRegistry()
+  const block = createBlockNode({ parentId: wall.parentId })
+  registry.register({
+    ...blockDefinition,
+    /** 弧形构件位于弦的另一侧 */
+    getFloorPlacementVolume: () => ({
+      levelId: wall.parentId,
+      footprint: buildWallCurveFootprint(wall, -2)!,
+      minY: 2,
+      maxY: 3,
+    }),
+  })
+  const footprints = new Map([[wall.id, plan]])
+  for (const height of [1, 3]) {
+    const validate = createWallPolygonValidator([wall, block], wall.parentId, {
+      height,
+      registry,
+      footprints,
+    })
+    expect(validate([[0, 1]], [0, 3], 'line').kind).toBe(height === 1 ? 'close' : 'invalid')
+  }
 })
 
 test('内弧与显示折线之间的空隙能放下小构件', /** 正弯与反弯都按真实圆弧复核 */ () => {

@@ -1,5 +1,5 @@
 /** 从最新正式快照复核编辑意图，确认后只发布一次 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
   createWallEndpointValidator,
@@ -229,13 +229,18 @@ export function createEditorOperations(
   ) {
     const snapshot = sceneStore.getState()
     if (levelId !== getActiveLevelId()) return '绘制楼层已切换'
-    const { activeLevelId, levelHeight, levelNodes } = getSceneLevels(snapshot, registry, levelId)
+    const { activeLevelId, levelHeight, levelNodes, footprints } = getSceneLevels(
+      snapshot,
+      registry,
+      levelId,
+    )
     if (levelId !== activeLevelId || levelHeight === undefined) {
       return '绘制楼层已切换'
     }
     const validate = createWallPolygonValidator(levelNodes, levelId, {
       registry,
       height: levelHeight,
+      footprints,
     })
     const plan = validate(points, point, tool.shape)
     if (plan.kind === 'invalid') return plan.reason

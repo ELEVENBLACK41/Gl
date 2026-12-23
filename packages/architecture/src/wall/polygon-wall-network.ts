@@ -1,5 +1,5 @@
 /** 统一三种画法的重叠检查、新旧墙分段与占用复核，规划 Polygon 闭合 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -32,21 +32,28 @@ interface WallPlan {
   splits: readonly { wall: WallNode; segments: readonly WallSegment[] }[]
 }
 
-/* 从活动楼层已提交的墙体读取两端，保留原始坐标与所属墙 ID */
-export function collectWallEndpoints(nodes: Iterable<Readonly<BaseNode>>, levelId: string | null) {
-  return collectWallSnapTargets(nodes, levelId).endpoints
+/** 从 nodes 读取 levelId 的可吸附端点，footprints 与墙身索引共用同一快照 */
+export function collectWallEndpoints(
+  nodes: Iterable<Readonly<BaseNode>>,
+  levelId: string | null,
+  footprints?: ReadonlyMap<string, FloorPlanPolygon>,
+) {
+  return collectWallSnapTargets(nodes, levelId, footprints).endpoints
 }
 
-/* 对 levelId 的正式墙建立端点列表与墙身索引，两种吸附共享同一次快照读取 */
+/** 从 nodes 提取 levelId 的直墙吸附目标，footprints 中的弧墙暂不提供接墙吸附 */
 export function collectWallSnapTargets(
   nodes: Iterable<Readonly<BaseNode>>,
   levelId: string | null,
+  footprints?: ReadonlyMap<string, FloorPlanPolygon>,
 ) {
   const endpoints: { nodeId: string; point: FloorPlanPoint; height: number }[] = []
   const bodies = new Map<string, { start: FloorPlanPoint; end: FloorPlanPoint; height: number }>()
   for (const node of nodes) {
     if (!levelId || node.parentId !== levelId || node.type !== WallNodeSchema.shape.type.value)
       continue
+    /* 光标会从墙身两端推导直线中点和投影，不能向它提供空弦 */
+    if (footprints?.get(node.id)?.arcBand) continue
     const { start, end, height } = WallNodeSchema.parse(node)
     bodies.set(node.id, { start, end, height })
     endpoints.push(
@@ -148,24 +155,41 @@ function containedInSource(
   return true
 }
 
-/** nodes 提供正式快照，levelId 限定工作层，placement 提供候选墙高、厚度与同层构件的占用能力 */
+/** nodes 提供正式快照，levelId 限定工作层，placement 提供候选尺寸、同一快照的轮廓和占用能力 */
 export function createWallPolygonValidator(
   nodes: Iterable<Readonly<BaseNode>>,
   levelId: string | null,
-  placement?: { registry: NodeRegistry; height: number; thickness?: number },
+  placement?: {
+    registry: NodeRegistry
+    height: number
+    thickness?: number
+    footprints?: ReadonlyMap<string, FloorPlanPolygon>
+  },
 ) {
   /* 单端编辑沿用原墙厚度，新画墙仍使用默认尺寸 */
   const thickness = placement?.thickness ?? defaultWallThickness
   const walls = new Map<string, WallNode>()
-  const obstacles: ReturnType<typeof getAxisAlignedBounds>[] = []
+  const curveRings: FloorPlanPolygon['outer'][] = []
+  const obstacles: { bounds: ReturnType<typeof getAxisAlignedBounds>; curveWall: boolean }[] = []
   for (const node of nodes) {
     if (node.parentId !== levelId) continue
     if (node.type === WallNodeSchema.shape.type.value) {
+      /* 弧带只参与占用复核，绝不把弦送入直墙接角、借墙或分段 */
+      const footprint = placement?.footprints?.get(node.id)
+      if (footprint?.arcBand) {
+        curveRings.push(footprint.outer)
+        obstacles.push({
+          bounds: getAxisAlignedBounds({ footprint, minY: 0, maxY: 1 }),
+          curveWall: true,
+        })
+        continue
+      }
       /* 首段沿用原墙 ID，保留快照中的扩展字段，几何计算使用校验后的墙体参数 */
       walls.set(node.id, { ...node, ...WallNodeSchema.parse(node) })
     } else {
       const volume = placement?.registry.get(node.type)?.getFloorPlacementVolume?.(node)
-      if (volume && volume.levelId === levelId) obstacles.push(getAxisAlignedBounds(volume))
+      if (volume && volume.levelId === levelId)
+        obstacles.push({ bounds: getAxisAlignedBounds(volume), curveWall: false })
     }
   }
   const endpoints = new Map<string, WallNode[]>()
@@ -240,6 +264,8 @@ export function createWallPolygonValidator(
     for (const wall of replacements) network.set(wall.id, wall)
     const candidates = [...network.values(), ...additions]
     const after = buildJoinedWallPlans(candidates)
+    /* 开放多边形可以暂留普通冲突，但不能让它遮住后续弧墙的禁止接入 */
+    let conflict = false
     if (pending.size) {
       /* 旧墙的后续段也在 additions 中，只把实际新画的墙与待查旧墙比较 */
       const inserted = []
@@ -253,7 +279,10 @@ export function createWallPolygonValidator(
         const bounds = wallBounds(node, node.thickness, after.get(node.id))
         if (!bounds) continue
         for (const other of inserted) {
-          if (overlapsFloorVolumes(bounds, other)) return true
+          if (!overlapsFloorVolumes(bounds, other)) continue
+          if (!curveRings.length) return true
+          conflict = true
+          break
         }
       }
     }
@@ -277,8 +306,11 @@ export function createWallPolygonValidator(
       const volume = wallDefinition.getFloorPlacementVolume(wall, footprint)
       if (!volume) continue
       const bounds = getAxisAlignedBounds(volume)
-      for (const other of obstacles) {
-        if (!overlapsFloorVolumes(bounds, other)) continue
+      /* 同层墙沿用直墙的单位高度，Block 等构件仍按真实高度复核 */
+      const planar = curveRings.length ? { ...bounds, y: [0, 1] as const } : bounds
+      for (const { bounds: other, curveWall } of obstacles) {
+        if (conflict && !curveWall) continue
+        if (!overlapsFloorVolumes(curveWall ? planar : bounds, other)) continue
         /* 旧墙拆分或邻墙收口都可能缩小原有占地，新画的墙始终独立检查 */
         const source = sources.get(wall.id) ?? walls.get(wall.id)
         if (source) {
@@ -291,10 +323,12 @@ export function createWallPolygonValidator(
           )
             continue
         }
-        return true
+        if (curveWall) return 'curve'
+        if (!curveRings.length) return true
+        conflict = true
       }
     }
-    return false
+    return conflict
   }
 
   /* points 是已接受的角点，point 是吸附落点，shape 决定候选墙段的生成方式 */
@@ -352,10 +386,13 @@ export function createWallPolygonValidator(
       /* 中途穿过墙身只产生切点，Polygon 仍由最终落点决定是否结束 */
       if (result?.kind === 'append' && wallStation(wall, point) !== null) joins = true
     }
-    const changes = planWallIntersections(segments, walls.values())
+    const changes = planWallIntersections(segments, walls.values(), curveRings, thickness)
     if (changes.kind === 'invalid') return changes
     const plan = { segments, insertions: changes.insertions, splits: changes.splits }
-    if (hasConflict(plan, pending)) {
+    const conflict = hasConflict(plan, pending)
+    if (conflict === 'curve')
+      return { kind: 'invalid' as const, reason: '暂不支持接入或穿过弧墙' }
+    if (conflict) {
       /* 开放草稿的端面会随下一条边收口，允许继续取点，正式闭合时再拦截 */
       if (result?.kind === 'append' && !joins)
         return { ...result, warning: '草稿与构件重叠，闭合时复核' }

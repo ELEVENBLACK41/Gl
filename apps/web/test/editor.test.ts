@@ -1,12 +1,14 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
-import { createWallNode, wallDefinition } from '@gl/architecture'
+import { buildJoinedWallPlans, createWallNode, wallDefinition } from '@gl/architecture'
+import { buildWallCurveFootprint, type WallCurveFootprint } from '@gl/architecture/render'
 import {
   CONTACT_TOLERANCE,
   checkFloorPlacement,
   createSceneStore,
   getFloorContext,
+  NodeRegistry,
   type SceneSnapshot,
   validateSceneDocument,
 } from '@gl/core'
@@ -26,6 +28,7 @@ import {
   scaleBlockComponents,
   siteDefinition,
   translateBlockComponents,
+  validateBuildingDocument,
 } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
 import { rectangleTool, wallTool } from '../src/lib/drawing-tools'
@@ -36,9 +39,8 @@ import { getSceneLevels } from '../src/lib/scene-levels'
 import { createEditorSceneRegistry, sceneDefinitions } from '../src/lib/scene-registry'
 import { inspectNode, planRenderers, sceneRenderers } from '../src/lib/scene-renderers'
 
-/* 创建与实际编辑器相同的独立文档和活动楼层 */
-function session() {
-  const registry = createEditorSceneRegistry()
+/** registry 默认采用正式注册表，弧墙样例仅替换同层轮廓提供者 */
+function session(registry = createEditorSceneRegistry()) {
   const scene = createDefaultScene(registry)
   if (!scene.success) throw scene.error
   const store = createSceneStore(scene.data, registry)
@@ -552,6 +554,49 @@ test('单端点每帧只计算最后一次输入，自由拖动仍检查冲突�
     vi.unstubAllGlobals()
     vi.useRealTimers()
   }
+})
+
+test('混合墙网只拆直墙，接入弧墙不发布，穿过空弦保留原弧', /** 隔离轮廓不写入 v1 节点 */ () => {
+  const registry = new NodeRegistry(validateBuildingDocument)
+  const curves = new Map<string, WallCurveFootprint>()
+  for (const definition of sceneDefinitions) {
+    if (definition.type !== wallDefinition.type) registry.register(definition)
+  }
+  registry.register({
+    ...wallDefinition,
+    /** nodes 包含同层直墙和由 curves 显式标记的弧墙 */
+    buildFloorPlans: (nodes) => buildJoinedWallPlans(nodes, curves),
+  })
+  const { store, level, operations } = session(registry)
+  const arc = createWallNode({ parentId: level, height: 3, start: [-2, 0], end: [2, 0] })
+  const line = createWallNode({ parentId: level, height: 3, start: [0, 2], end: [0, 1] })
+  const host = createWallNode({ parentId: level, height: 3, start: [-1, -0.5], end: [1, -0.5] })
+  const curve = buildWallCurveFootprint(arc, 2)!
+  curves.set(arc.id, curve)
+  const near = createWallNode({ parentId: level, height: 3, start: [2.25, 1], end: [2.25, 0] })
+  const low = createWallNode({ parentId: level, height: 0.5e-6, start: [-3, 1], end: [-3, 0] })
+  expect(store.addNodes([arc, line, host, near, low]).success).toBe(true)
+  const before = store.getState()
+  const levels = getSceneLevels(before, registry, level)
+  expect(inspectNode(before.nodes[arc.id]!, levels, operations)).toBeUndefined()
+  expect(operations.prepareWallMove(before, arc.id)).toBeUndefined()
+  expect(operations.commitWallEndpoint(before, arc.id, 'end', [3, 0])).toBe(false)
+  expect(operations.commitWallEndpoint(before, line.id, 'end', [0, -2], true)).toBe(false)
+  expect(operations.commitWallMove(before, near.id, [2.05, 0.5])).toBe(false)
+  expect(operations.commitWallMove(before, low.id, [0, -2])).toBe(false)
+  expect(operations.commitWallThickness(before, near.id, 'A', [0.1, 0])).toBe(false)
+  expect(operations.commitTwoPointDrawing(wallTool, level, [0, -1], [0, -3])).toContain('弧墙')
+  expect(store.getState()).toBe(before)
+  expect(operations.commitWallEndpoint(before, line.id, 'end', [0, -0.5], true)).toBe(true)
+  const after = store.getState()
+  expect(Object.keys(after.nodes)).toHaveLength(Object.keys(before.nodes).length + 1)
+  expect(after.nodes[arc.id]).toBe(before.nodes[arc.id])
+  expect(after.nodes[host.id]).toMatchObject({ end: [0, -0.5] })
+  expect(after.nodes[line.id]).toMatchObject({ end: [0, -0.5] })
+  const plans = getFloorContext(after, registry).footprints
+  expect(plans.get(arc.id)).toBe(curve)
+  expect(plans.get(line.id)).toEqual(expect.objectContaining({ joinedWallIds: expect.any(Set) }))
+  expectHistoryRoundTrip(store, [before, after])
 })
 
 test('端点接入墙身一次发布，旧墙尺寸、固定端身份和分段经历史与 JSON 往返不变', /** 使用非网格端点和不同厚度 */ () => {

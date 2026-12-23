@@ -1,5 +1,5 @@
 /** 基于同一正式快照生成独立直墙的对称调厚候选，复核同层占用 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, NodeRegistry, SceneSnapshot } from '@gl/core'
 import { prepareWallEdit, type WallEditResult } from './wall-edit.js'
@@ -19,6 +19,7 @@ export function createWallThicknessValidator(
     wall,
     normal: [nx, nz],
     check,
+    checkJunction,
   } = edit
 
   /** face 为抓取面，delta 为自按下起在楼层局部 XZ 的总位移，沿 A 面法向为正 */
@@ -35,7 +36,8 @@ export function createWallThicknessValidator(
     if (!Number.isFinite(thickness) || thickness <= roundoff)
       return { status: 'invalid' as const, reason: '墙厚必须是大于零的有限数值' }
 
-    return check({ ...wall, thickness })
+    /* 墙轴不动时，加厚也可能让端盖与弧墙形成偏心续接 */
+    return checkJunction(check({ ...wall, thickness }), '调厚')
   }
 
   return { status: 'ready' as const, validate }

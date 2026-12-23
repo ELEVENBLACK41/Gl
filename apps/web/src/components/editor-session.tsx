@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、历史命令、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -158,14 +158,14 @@ function EditableSite({
       createWallPolygonValidator(
         levelNodes,
         activeLevelId,
-        levelHeight === undefined ? undefined : { registry, height: levelHeight },
+        levelHeight === undefined ? undefined : { registry, height: levelHeight, footprints },
       ),
-    [levelNodes, activeLevelId, registry, levelHeight],
+    [levelNodes, activeLevelId, registry, levelHeight, footprints],
   )
   const { endpoints: wallEndpoints, bodies: wallBodies } = useMemo(
     /* 从当前正式楼层快照提取精确端点，供单墙和多边形共用 */
-    () => collectWallSnapTargets(levelNodes, activeLevelId),
-    [levelNodes, activeLevelId],
+    () => collectWallSnapTargets(levelNodes, activeLevelId, footprints),
+    [levelNodes, activeLevelId, footprints],
   )
   const toolSession = useToolSession<DrawTool>(
     {

@@ -1,7 +1,7 @@
 /** 在同层直墙的有限中心线上查找接点，供独立性判定、接角轮廓和绘墙提交共用 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
-import type { FloorPlanPoint } from '@gl/core'
+import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import { defaultWallThickness } from './create.js'
 import { getWallGeometry, type WallSegment } from './geometry.js'
@@ -27,18 +27,45 @@ function locateWallPoint(axis: Axis, point: FloorPlanPoint) {
   const side = axis.dx * z - axis.dz * x
   const station = axis.dx * x + axis.dz * z
   const beyond = Math.max(0, -station, station - axis.length)
-  return { side, touches: Math.hypot(side, beyond) <= tolerance }
+  return { side, station, touches: Math.hypot(side, beyond) <= tolerance }
+}
+
+/**
+ * 将弧带 outer 的两个端盖投影到直墙 axis，检查轴上接点和偏心续接
+ * 两个端盖共面且横向重合才算续接，单个角点擦边仍允许
+ */
+function curveEndContact(axis: Axis, outer: readonly FloorPlanPoint[]) {
+  const half = axis.wall.thickness / 2
+  let start = false
+  let end = false
+  let touches = false
+  for (const index of [0, outer.length / 2 - 1]) {
+    const a = locateWallPoint(axis, outer[index]!)
+    const b = locateWallPoint(axis, outer[outer.length - 1 - index]!)
+    const station = (a.station + b.station) / 2
+    if (station < -tolerance || station > axis.length + tolerance) continue
+    const centered = Math.abs(a.side + b.side) <= 2 * tolerance
+    const overlap =
+      Math.min(half, Math.max(a.side, b.side)) - Math.max(-half, Math.min(a.side, b.side))
+    const parallel = Math.abs(a.station - b.station) <= tolerance && overlap > tolerance
+    if (!centered && !parallel) continue
+    start ||= station <= tolerance
+    end ||= station >= axis.length - tolerance
+    touches ||= centered || start || end
+  }
+  return { touches, start, end }
 }
 
 /**
  * 从同一正式快照的墙 wall 和楼层上下文 nodesByLevel 读取连接端与独立编辑限制
- * 直属子节点按挂载处理，异高墙和未拆分的旧墙也参与判定，不依赖接角轮廓
+ * 直属子节点按挂载处理，footprints 标识独立弧带，直墙关系仍按中心线判定
  */
 export function getWallIndependence(
   wall: WallNode,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
+  footprints?: ReadonlyMap<string, FloorPlanPolygon>,
 ) {
-  const axis = createAxis(wall)
+  const axis = footprints?.get(wall.id)?.arcBand ? null : createAxis(wall)
   const hasAttachments = !!nodesByLevel.get(wall.id)?.length
   let startConnected = false
   let endConnected = false
@@ -47,7 +74,17 @@ export function getWallIndependence(
     if (node.id === wall.id || node.type !== WallNodeSchema.shape.type.value) continue
     /* 楼层索引来自已校验快照，拖动时先按范围筛选，避免每帧重新解析全部墙 */
     const other = node as WallNode
-    if (!axis || !wallRangesOverlap(wall, other)) continue
+    if (!axis) continue
+    /* 弧身穿入由真实占用复核，端盖相接还需排除没有穿透的切向续接 */
+    const footprint = footprints?.get(other.id)
+    if (footprint?.arcBand) {
+      const contact = curveEndContact(axis, footprint.outer)
+      if (contact.touches) connectedWallIds.push(node.id)
+      startConnected ||= contact.start
+      endConnected ||= contact.end
+      continue
+    }
+    if (!wallRangesOverlap(wall, other)) continue
     const neighbor = createAxis(other)
     if (!neighbor) continue
     const start = locateWallPoint(neighbor, wall.start)
@@ -200,12 +237,21 @@ export function uncoveredRectangleEdge(
   return gaps
 }
 
-/* 仅比较新画的 segments 和同层已有 walls，不借本次操作重写无关旧墙 */
-export function planWallIntersections(segments: readonly WallSegment[], walls: Iterable<WallNode>) {
+/** 对 segments 与同层直墙 walls 分段，按实际厚度 thickness 和 curveRings 复核弧端续接 */
+export function planWallIntersections(
+  segments: readonly WallSegment[],
+  walls: Iterable<WallNode>,
+  curveRings: readonly FloorPlanPolygon['outer'][] = [],
+  thickness = defaultWallThickness,
+) {
   const drafts = []
   for (const segment of segments) {
-    const axis = createAxis({ ...segment, thickness: defaultWallThickness })
+    const axis = createAxis({ ...segment, thickness })
     if (!axis) return { kind: 'invalid' as const, reason: '墙段尺寸无效' }
+    for (const outer of curveRings) {
+      if (curveEndContact(axis, outer).touches)
+        return { kind: 'invalid' as const, reason: '暂不支持连接弧墙端点' }
+    }
     drafts.push(axis)
   }
   const hosts: Axis<WallNode>[] = []
