@@ -315,22 +315,32 @@ export function createEditorOperations(
   function prepareWallCurve(snapshot: SceneSnapshot, wallId: string) {
     const validator = createWallCurveValidator(wallId, snapshot, registry)
     if (validator.status !== 'ready') return
+    const { validate } = validator
     const source = snapshot.nodes[wallId]!
     const [x, z] = validator.center
     const node: PlacementNode = { ...source, position: [x, 0, z] }
+
+    /** offset 是最终弓高，point 仅为指针预览定位，精确输入直接使用墙体自身的几何 */
+    function evaluateOffset(offset: number, point?: PlanPoint) {
+      const result = validate(offset)
+      if (result.status === 'unchanged')
+        return { candidate: node, result: checkFloorPlacement(source, snapshot, registry, { movingNodeId: wallId }) }
+      if (result.status === 'invalid') return { candidate: node, result }
+      const position: PlacementNode['position'] = point ? [point[0], 0, point[1]] : node.position
+      return { candidate: { ...result.candidate, position }, result }
+    }
+
     return {
       node,
       shape: {
-        hint: '沿墙体法向取点调整弧度，左键确认，Esc 取消',
-        /** point 来自两侧工作面，非法几何保留原墙，碰撞仍预览实际候选 */
+        hint: '取点调整弧度，或在 3D 属性栏点击弓高',
+        numeric: {
+          initial: Number(source.curveOffset ?? 0),
+          evaluate: evaluateOffset,
+        },
+        /** point 来自两侧工作面，只有指针走吸附 */
         evaluate(point: PlanPoint) {
-          const offset = validator.offsetAtPoint(point)
-          const result = validator.validate(offset)
-          if (result.status === 'unchanged')
-            return { candidate: node, result: checkFloorPlacement(source, snapshot, registry, { movingNodeId: wallId }) }
-          if (result.status === 'invalid') return { candidate: node, result }
-          const candidate: PlacementNode = { ...result.candidate, position: [point[0], 0, point[1]] }
-          return { candidate, result }
+          return evaluateOffset(validator.offsetAtPoint(point), point)
         },
       },
       /** candidate 仅交付弓高，临时锚点不写回墙节点 */
@@ -343,7 +353,7 @@ export function createEditorOperations(
     }
   }
 
-  /** snapshot 锁定手势来源，wallId 指定原墙，curveOffset 是已完成指针吸附的最终弓高 */
+  /** snapshot 锁定编辑来源，wallId 指定原墙，curveOffset 是取点或输入的最终弓高 */
   function commitWallCurve(snapshot: SceneSnapshot, wallId: string, curveOffset: number) {
     const current = sceneStore.getState()
     if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false

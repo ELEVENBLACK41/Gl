@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 /** 管理同一编辑会话中工作面工具的切换、取消和双视口输入归属
  *  统一激活，取消，输入分发以及反馈
  *  工具管理中心
@@ -702,6 +702,8 @@ export function useToolSession<DrawTool extends DrawingTool>(
     firstCorner,
     vertices,
     placement: {
+      numeric: placement.numeric,
+      updateNumber: placement.updateNumber,
       preview: placement.preview,
       replacedNodeId: placement.replacedNodeId,
       snapping: placement.snapping,

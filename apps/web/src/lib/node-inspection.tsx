@@ -1,4 +1,4 @@
-/** 为宿主注册的构件派生只读属性和可选的双视口标记，共用同一份正式数据 */
+/** 为宿主注册的构件提供属性编辑、量测和双视口标记 */
 /* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -26,8 +26,11 @@ import {
   FaceResizeHandles,
   NodePropertyGroup,
   type projectDrawingPoint,
+  type useToolSession,
 } from '@gl/editor-web'
 import { type BlockNode, getBlockDisplayBounds } from '@gl/nodes'
+import { Button } from '@gl/ui-web/components/button'
+import { Input } from '@gl/ui-web/components/input'
 import {
   AlignmentGuides2D,
   AlignmentGuides3D,
@@ -36,12 +39,14 @@ import {
   type PlanReference,
   type PlanScreenDistance,
 } from '@gl/viewer-web'
-import { type ReactNode, useSyncExternalStore } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { useSitePalette } from '../hooks/use-site-palette'
 import type { createEditorOperations } from './editor-operations'
 import type { getSceneLevels } from './scene-levels'
 
 type Palette = NonNullable<ReturnType<typeof useSitePalette>>
+
+type InspectorTools = Pick<ReturnType<typeof useToolSession>, 'placement' | 'startPlacement' | 'feedback'>
 
 interface NodeInspection {
   title: string
@@ -57,6 +62,7 @@ interface NodeInspection {
   ) => ReactNode
   scene?: (palette: Palette, reference: PlanReference) => ReactNode
   wallMove?: { snapshot: SceneSnapshot; disabledReason?: string }
+  editor?: (tools: InspectorTools) => ReactNode
   resize?: FaceResize
   feedback?: ReactNode
 }
@@ -67,17 +73,19 @@ export type InspectNode = (
   operations: ReturnType<typeof createEditorOperations>,
 ) => NodeInspection | undefined
 
-/** selection 来自正式墙或候选，relation 给出编辑限制，preview 使用毫米精度，bending 在回直时保留弓高读数 */
+/** selection 为当前墙，relation 给出限制，preview 使用毫米精度，bending 保留弧量测，curveField 提供弓高编辑行 */
 function WallSelectionInfo({
   selection,
   relation,
   preview,
   bending,
+  curveField,
 }: {
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   relation: ReturnType<typeof getWallIndependence>
   preview: boolean
   bending: boolean
+  curveField?: ReactNode
 }) {
   const { wall, length, curve } = selection
   const faces = selection.arcFaces ?? selection.faces
@@ -94,10 +102,14 @@ function WallSelectionInfo({
           ...(curve || bending ? {
             弧度: `${(curve?.arc?.angle ?? 0).toFixed(3)} rad`,
             弦长: `${length.toFixed(3)} m`,
-            弓高: `${(wall.curveOffset ?? 0).toFixed(3)} m`,
+            ...(!curveField
+              ? { 弓高: `${(wall.curveOffset ?? 0).toFixed(3)} m` }
+              : {}),
           } : {}),
         }}
-      />
+      >
+        {curveField}
+      </NodePropertyGroup>
       {faces.length ? (
         /** 按原墙方向列出各段，隔墙占用的缺口不计入墙面长度 */
         <NodePropertyGroup
@@ -122,6 +134,112 @@ function WallSelectionInfo({
         </div>
       )}
     </>
+  )
+}
+
+/** selection 是原墙，relation 提供墙网信息，tools 共用取点草稿，prepare 仅在直接编辑时调用 */
+function WallCurveEditor({
+  selection,
+  relation,
+  tools,
+  prepare,
+}: {
+  selection: NonNullable<ReturnType<typeof getWallSelection>>
+  relation: ReturnType<typeof getWallIndependence>
+  tools: InspectorTools
+  prepare: () => ReturnType<ReturnType<typeof createEditorOperations>['prepareWallCurve']>
+}) {
+  const { numeric, preview, updateNumber } = tools.placement
+  const input = useRef<HTMLInputElement>(null)
+  const editing = numeric?.text !== undefined
+  useLayoutEffect(
+    /** 仅在切入输入态时选中原值，后续键入不移动光标 */
+    () => {
+      if (editing) {
+        input.current?.focus()
+        input.current?.select()
+      }
+    },
+    [editing],
+  )
+
+  /** 只在侧栏消费当前候选，指针移动不刷新整个编辑器 */
+  function getCandidate() {
+    const { draft } = preview.getState()
+    return draft?.shape ? draft.placement : null
+  }
+
+  const draft = useSyncExternalStore(preview.subscribe, getCandidate, getCandidate)
+  const volume = draft && 'volume' in draft.result ? draft.result.volume : undefined
+  const current = draft && volume
+    ? getWallSelection(
+        { ...selection.wall, curveOffset: Number(draft.candidate.curveOffset ?? 0) },
+        'footprint' in volume ? volume.footprint : undefined,
+      ) ?? selection
+    : selection
+
+  /** text 是弓高原文，confirm 为真时提交，菜单已进入取点时直接接管原草稿 */
+  function editCurve(text: string, confirm = false) {
+    if (!numeric) {
+      const curve = prepare()
+      if (!curve) return
+      tools.startPlacement(curve.node, curve.commit, { shape: curve.shape })
+    }
+    updateNumber(text, confirm)
+  }
+
+  const offset = current.wall.curveOffset ?? 0
+  const field = (
+    <div className="-mx-1.5 -mt-1.5 mb-1.5 text-muted-foreground">
+      {editing ? (
+        <label className="flex h-7 items-center justify-between gap-1 rounded-md bg-accent px-1.5">
+          弓高
+          {/* 单位留在输入框外，原始值不经过显示舍入 */}
+          <Input
+            ref={input}
+            aria-label="弓高 (m)"
+            className="ml-auto h-6 w-24 border-0 bg-transparent px-0 text-right font-mono text-xs text-popover-foreground shadow-none focus-visible:ring-0 md:text-xs dark:bg-transparent"
+            value={numeric.text}
+            onChange={/** event 允许暂存负号等不完整输入 */ (event) => editCurve(event.target.value)}
+            onBlur={numeric.cancel}
+            onKeyDown={/** event 在输入法完成后响应确认或取消 */ (event) => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                numeric.cancel()
+              } else if (event.key === 'Enter') {
+                event.preventDefault()
+                editCurve(event.currentTarget.value, true)
+              }
+            }}
+          />
+          <span>m</span>
+        </label>
+      ) : (
+        /* 整行支持点击和键盘激活，默认与尺寸读数对齐 */
+        <Button
+          variant="ghost"
+          className="h-7 w-full justify-between px-1.5 py-0 text-xs font-normal"
+          onClick={/** 使用未舍入的弓高开始编辑 */ () => editCurve(String(offset))}
+        >
+          弓高
+          <span className="font-mono text-popover-foreground">{Number(offset.toFixed(3)) || offset} m</span>
+        </Button>
+      )}
+      {numeric && tools.feedback && (
+        <p role="status" className="px-1.5 py-1">{tools.feedback}</p>
+      )}
+    </div>
+  )
+  return (
+    /** 原位编辑弓高，其他尺寸与两侧预览共用同一墙带 */
+    <WallSelectionInfo
+      selection={current}
+      relation={relation}
+      preview={false}
+      bending={!!numeric}
+      curveField={field}
+    />
   )
 }
 
@@ -334,6 +452,17 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
   return {
     resize,
     planActionAnchor: selection.center,
+    editor: relation.independent
+      ? /** tools 提供当前编辑会话 */ (tools) => (
+          /** 只有独立墙提供精确弓高编辑 */
+          <WallCurveEditor
+            selection={selection}
+            relation={relation}
+            tools={tools}
+            prepare={/** 直接编辑时按正式快照准备校验器 */ () => operations.prepareWallCurve(levels.snapshot, wall.id)}
+          />
+        )
+      : undefined,
     wallMove: {
       snapshot: levels.snapshot,
       disabledReason: relation.independent
@@ -344,14 +473,21 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     },
     title: getWallTitle(levels.snapshot, wall.id),
     content: display(
-      /** selection 和 action 与画布同帧更新 */ ({ selection, action }) => (
-        /** 墙体专属尺寸和限制 */
-        <WallSelectionInfo
-          selection={selection}
-          relation={relation}
-          preview={selection !== initial.selection}
-          bending={action === 'curve'}
-        />
+      /** selection 和 action 与画布同帧更新 */ ({ selection, action, reason }) => (
+        <>
+          {action === 'curve' && (
+            <p role="status" className="border-t border-border p-3">
+              弓高 {(selection.wall.curveOffset ?? 0).toFixed(3)} m · {reason ?? '松手确认'}
+            </p>
+          )}
+          {/* 墙体专属尺寸和限制 */}
+          <WallSelectionInfo
+            selection={selection}
+            relation={relation}
+            preview={selection !== initial.selection}
+            bending={action === 'curve'}
+          />
+        </>
       ),
     ),
     feedback: display(

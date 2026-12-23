@@ -770,6 +770,35 @@ test('弧度菜单按真实弦投影，点选取消、冲突重选和再次拉�
   expectHistoryRoundTrip(store, [before, bent, after])
 })
 
+test('精确弓高绕过回直吸附，文件重开后拉直仍检查空弦占用', /** 数值编辑与取点共用提交和历史 */ () => {
+  const { registry, store, level, operations } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
+  expect(store.addNodes([wall]).success).toBe(true)
+  const steps = [store.getState()]
+  for (const value of [0.001, -0.5]) {
+    const edit = operations.prepareWallCurve(store.getState(), wall.id)!
+    expect(edit.shape.numeric.evaluate(2.01).result.status).toBe('invalid')
+    const preview = edit.shape.numeric.evaluate(value)
+    expect(preview.candidate.curveOffset).toBe(value)
+    expect(edit.commit(preview.candidate)).toBeNull()
+    steps.push(store.getState())
+  }
+  expectHistoryRoundTrip(store, steps)
+  const reopened = openSceneFile(serializeSceneFile(store.getState()), registry)
+  const commands = createEditorOperations(reopened, registry, /** 保持原楼层 */ () => level)
+  const block = createBlockNode({ parentId: level, position: [2, 0, 0], size: [0.2, 1, 0.2] })
+  expect(reopened.addNodes([block]).success).toBe(true)
+  const before = reopened.getState()
+  const edit = commands.prepareWallCurve(before, wall.id)!
+  expect(edit.shape.numeric.initial).toBe(-0.5)
+  const blocked = edit.shape.numeric.evaluate(0)
+  expect(blocked.result.status).toBe('conflict')
+  expect(edit.commit(blocked.candidate)).not.toBeNull()
+  expect(reopened.getState()).toBe(before)
+  expect(edit.commit(edit.shape.numeric.evaluate(-0.75).candidate)).toBeNull()
+  expect(reopened.getState().nodes[wall.id]).toEqual({ ...wall, curveOffset: -0.75 })
+})
+
 test('独立弧墙保留两种平移、调厚和端点编辑，移动锚点取弧中点', /** 弓高和原节点扩展字段始终保留 */ () => {
   const { store, registry, level, operations } = session()
   const arc = {

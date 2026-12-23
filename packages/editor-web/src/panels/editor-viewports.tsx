@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
 /** 双视口编辑器，支持 2D 平面和 3D 场景的组合布局 */
 
 'use client'
@@ -136,6 +136,7 @@ export function EditorViewports({
   scene,
   isEditing,
   feedback,
+  feedbackInInspector,
   snapping,
   selectionActions,
   floorSelection,
@@ -146,6 +147,8 @@ export function EditorViewports({
   scene: (menu: ReactNode) => ReactNode
   isEditing: boolean
   feedback?: ReactNode
+  /** 属性栏承接当前工具提示，单平面时改在右上角保留只读反馈 */
+  feedbackInInspector?: boolean
   selectionActions?: NodeMenu & {
     splitView: NodeActionPolicy['splitView']
     views: readonly ViewMode[]
@@ -267,9 +270,11 @@ export function EditorViewports({
       {/* 状态提示位于日照面板上方，保证吸附模式和冲突原因可见 */}
       <p
         role="status"
-        className="pointer-events-none absolute bottom-16 left-1/2 z-20 w-max max-w-[90%] -translate-x-1/2 wrap-anywhere rounded-md border border-border bg-background px-3 py-1.5 text-center text-xs text-foreground shadow-sm empty:sr-only"
+        className={`pointer-events-none absolute z-20 w-max max-w-[90%] wrap-anywhere rounded-md border border-border bg-background px-3 py-1.5 text-center text-xs text-foreground shadow-sm empty:sr-only ${
+          feedbackInInspector ? 'right-2 top-24' : 'bottom-16 left-1/2 -translate-x-1/2'
+        }`}
       >
-        {feedback}
+        {feedbackInInspector && (split || singleView === '3d') ? null : feedback}
       </p>
       {viewModes.map(
         /* 固定挂载 mode 的视口，通过网格顺序调整位置 */

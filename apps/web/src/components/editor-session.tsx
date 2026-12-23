@@ -219,20 +219,22 @@ function EditableSite({
   const [time, setTime] = useState<string>(daylightPreview.times[1])
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
   const { capturedNode, cancel, meshMode, mesh, hoverComponent, selectComponent } = toolSession
+  const { numeric } = placement
+  const showInspector = selectionEnabled || !!numeric
   const selectedNode =
-    selectionEnabled || capturedNode
+    showInspector || capturedNode
       ? levelNodes.find(
           /* node 必须属于当前工作层 */
           (node) => node.id === selectedNodeId,
         )
       : undefined
   const moveTarget = getFloorMoveTarget(selectedNode, registry)
-  const inspection = useMemo(
-    /** 按正式节点和楼层快照复用属性与选中标记，悬停与相机变化只更新投影 */
-    () =>
-      selectionEnabled && selectedNode ? inspectNode(selectedNode, levels, operations) : undefined,
-    [selectionEnabled, selectedNode, levels, operations],
+  const inspector = useMemo(
+    /** 属性栏在输入时保持挂载，画布仍由工具独占 */
+    () => showInspector && selectedNode ? inspectNode(selectedNode, levels, operations) : undefined,
+    [showInspector, selectedNode, levels, operations],
   )
+  const inspection = selectionEnabled ? inspector : undefined
   const {
     resizing,
     editingEndpoint,
@@ -411,6 +413,7 @@ function EditableSite({
     getMoveConflict,
     getMoveConflict,
   )
+  const editingCurve = !!numeric || inspection?.resize?.getSnapshot().action === 'curve'
   const selectedPreview = meshPreview ?? inspection?.resize
   const meshMenu = meshPreview && menu ? { ...menu, feedbackSource: meshPreview } : undefined
   const levelSelection = {
@@ -446,6 +449,7 @@ function EditableSite({
         history={toolSession.history}
         isEditing={dragging}
         feedback={resizing ? inspection?.feedback : meshMenu ? null : toolSession.feedback}
+        feedbackInInspector={editingCurve}
         snapping={
           mesh
             ? toolSession.meshSnapping
@@ -590,19 +594,24 @@ function EditableSite({
                 }
               />
               {/* 选中构件共用三维视口右侧面板，切换节点时重置折叠状态 */}
-              {selectionEnabled && selectedNode && (
+              {showInspector && selectedNode && (
                 <NodeInspector
                   key={selectedNode.id}
                   node={selectedNode}
-                  title={inspection?.title}
+                  title={inspector?.title}
+                  keepOpen={editingCurve}
                   onClose={
                     /** 关闭面板时退出组件编辑并清除对象选择 */ () => {
+                      if (numeric) numeric.cancel()
                       if (meshMode) toolSession.finishMeshEdit()
                       selection.setSelectedNodeId(null)
                     }
                   }
                 >
-                  {inspection?.content}
+                  {/* 手柄拖动时沿用原有只读量测，空闲时显示构件提供的编辑入口 */}
+                  {!resizing && inspector?.editor
+                    ? inspector.editor(toolSession)
+                    : inspector?.content}
                 </NodeInspector>
               )}
               {/* 天空状态条位于三维视口左下角，云量随当前编辑会话保留 */}

@@ -56,7 +56,14 @@ interface EvaluatedPlacement {
 
 export interface PlacementGesture {
   /** 形状取点由领域解释原始楼层坐标，预览使用候选几何，不平移原始模型 */
-  shape?: { evaluate: (point: PlanPoint) => EvaluatedPlacement; hint: string }
+  shape?: {
+    evaluate: (point: PlanPoint) => EvaluatedPlacement
+    hint: string
+    numeric?: {
+      initial: number
+      evaluate: (value: number) => EvaluatedPlacement
+    }
+  }
   /** 由领域根据楼层落点生成非 position 型构件的移动候选及占用结果 */
   evaluateMove?: (point: PlanPoint, alignmentMode?: FloorAlignmentMode) => EvaluatedPlacement
   cancelDrag?: () => void
@@ -73,6 +80,8 @@ interface PlacementDraft extends PlacementGesture {
   intent: 'create' | 'move'
   commit: PlacementCommit
   snapProfile: NodeDefinition['snapProfile']
+  /** 开始输入后由数值接管预览，允许暂存负号和小数点 */
+  numericText?: string
   rawPoint: PlanPoint | null
   pointView: PlacementView | null
   placement: EvaluatedPlacement | null
@@ -101,7 +110,8 @@ function getPlacementFeedback(draft: PlacementDraft | null) {
   if (draft.error) return draft.error
 
   const result = draft.placement?.result
-  if (draft.shape && (!result || result.status === 'clear')) return draft.shape.hint
+  if (draft.shape && (!result || result.status === 'clear'))
+    return draft.numericText === undefined ? draft.shape.hint : null
   if (draft.rotation && (!result || result.status === 'clear'))
     return draft.rotation.free ? '自由旋转 · 松开 Alt 恢复吸附' : '15° 吸附 · 按住 Alt 自由旋转'
   switch (result?.status) {
@@ -166,6 +176,8 @@ export function useNodePlacement(
     ({ draft }) => (draft?.cancelDrag ? draft.node : null),
   )
   const active = intent !== null
+  const numeric = useStore(store, /** 只有形状工具能提供数值入口 */ ({ draft }) => draft?.shape?.numeric)
+  const numericText = useStore(store, /** 指针移动不触发输入框更新 */ ({ draft }) => draft?.numericText)
   const feedback = useStore(
     store,
     /* 仅订阅当前草稿对应的提示文字 */
@@ -301,7 +313,7 @@ export function useNodePlacement(
   /* 用 view 的 point 更新预览，各视口只清除自己提供的落点 */
   function updatePoint(point: PlanPoint | null, view: PlacementView) {
     const { draft, snapping } = store.getState()
-    if (!draft || (!point && draft.pointView !== view)) return
+    if (!draft || draft.numericText !== undefined || (!point && draft.pointView !== view)) return
 
     const placement = point ? evaluatePlacement(draft, point, snapping) : null
     const previous = draft.placement
@@ -351,13 +363,38 @@ export function useNodePlacement(
   /* 用 view 的最终 point 提交，菜单失败可继续取点，手柄释放只保留失败原因 */
   function confirmPlacement(point: PlanPoint, view: PlacementView) {
     const { draft, snapping } = store.getState()
-    if (!draft) return
+    if (!draft || draft.numericText !== undefined) return
+    finishPlacement({ ...draft, rawPoint: point, pointView: view }, evaluatePlacement(draft, point, snapping))
+  }
 
-    const placement = evaluatePlacement(draft, point, snapping)
+  /** text 保留用户原文，confirm 为真时按当前值确认，空串和非法数值不能被当作零 */
+  function updateNumber(text: string, confirm = false) {
+    const { draft } = store.getState()
+    const input = draft?.shape?.numeric
+    if (!draft || !input) return
+    const value = Number(text)
+    const decimal = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:e[+-]?\d+)?$/i.exec(text.trim())
+    /* 非零尾数下溢时拒绝提交，避免把极小值误作归零命令 */
+    const valid = decimal && Number.isFinite(value) && (value !== 0 || !/[1-9]/.test(decimal[1]!))
+    const placement = valid ? input.evaluate(value) : null
+    const next = {
+      ...draft,
+      numericText: text,
+      rawPoint: null,
+      pointView: null,
+      placement,
+      error: valid ? null : '请输入有效数值',
+    }
+    if (confirm && placement) finishPlacement(next, placement)
+    else store.setState({ draft: next })
+  }
+
+  /** draft 锁定操作来源，placement 是两种输入共用的最终候选，失败保留菜单草稿 */
+  function finishPlacement(draft: PlacementDraft, placement: EvaluatedPlacement) {
     const valid = placement.result.status === 'clear'
     const error = valid ? draft.commit(placement.candidate) : null
     const failed = !valid || error !== null
-    const next = { ...draft, rawPoint: point, pointView: view, placement, error }
+    const next = { ...draft, placement, error }
     store.setState({
       draft: failed && !draft.cancelDrag ? next : null,
       releaseError: failed && draft.cancelDrag ? getPlacementFeedback(next) : null,
@@ -380,5 +417,7 @@ export function useNodePlacement(
     updatePoint,
     clearPoint,
     confirmPlacement,
+    updateNumber,
+    numeric: numeric && { text: numericText, cancel: cancelPlacement },
   }
 }
