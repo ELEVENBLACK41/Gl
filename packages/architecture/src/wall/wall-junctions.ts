@@ -22,6 +22,7 @@ type ProjectionAxis = Pick<Axis, 'wall' | 'dx' | 'dz' | 'length'>
 
 /* 与绘墙时判断墙身落点的米制容差一致，不使用屏幕吸附半径 */
 const tolerance = 1e-8
+export { tolerance as wallJunctionTolerance }
 
 /** 判断 point 是否落在墙段 axis 上，同时保留有向侧距供两墙穿越检查 */
 function locateWallPoint(axis: ProjectionAxis, point: FloorPlanPoint) {
@@ -138,6 +139,41 @@ export function getWallIndependence(
     endConnected,
     hasAttachments,
   }
+}
+
+/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一楼层上下文，只接受无分支的端对端连接 */
+export function getWallCorner(
+  wall: WallNode,
+  nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
+  footprints: ReadonlyMap<string, FloorPlanPolygon>,
+) {
+  /** source 只能在一端连接一面墙，排除墙身交点、两端连接和挂载构件 */
+  function singleEnd(source: WallNode) {
+    const relation = getWallIndependence(source, nodesByLevel, footprints)
+    if (
+      relation.hasAttachments ||
+      relation.connectedWallIds.length !== 1 ||
+      relation.startConnected === relation.endConnected
+    ) return
+    const endpoint = relation.startConnected ? 'start' : 'end'
+    return { endpoint, neighborId: relation.connectedWallIds[0] } as const
+  }
+
+  if (wall.curveOffset) return
+  const first = singleEnd(wall)
+  if (!first) return
+  const neighbor = nodesByLevel.get(wall.parentId)?.find(
+    /** id 来自同层墙体查询 */ (node) => node.id === first.neighborId,
+  ) as WallNode
+  if (neighbor.curveOffset || neighbor.height !== wall.height) return
+  const second = singleEnd(neighbor)
+  if (second?.neighborId !== wall.id) return
+
+  /* 接角按精确坐标分组，容差内的近邻不能在首次拖动时被隐式焊接 */
+  const a = wall[first.endpoint]
+  const b = neighbor[second.endpoint]
+  if (a[0] !== b[0] || a[1] !== b[1]) return
+  return { neighbor, endpoint: first.endpoint, neighborEndpoint: second.endpoint }
 }
 
 /** 按有限墙段 a、b 的平面范围排除不可能相接的墙对 */
