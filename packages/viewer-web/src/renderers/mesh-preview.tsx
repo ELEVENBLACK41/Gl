@@ -1,5 +1,5 @@
 /** 在当前构件的渲染边界订阅本体或网格预览，保持其他构件的正式输入稳定 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon, SceneSnapshot } from '@gl/core'
 import { type ReactNode, useSyncExternalStore } from 'react'
@@ -7,6 +7,8 @@ import type { MeshSelection } from './mesh-picking'
 
 interface MeshDisplay {
   node: SceneSnapshot['nodes'][string]
+  /** 草稿中待消失的构件同时退出两侧绘制与拾取，取消后恢复原订阅 */
+  hidden?: boolean
   /** 与当前候选配套的平面轮廓，未提供时由构件从候选字段派生 */
   footprint?: FloorPlanPolygon
   mesh?: MeshSelection
@@ -29,5 +31,5 @@ export function MeshPreview({
   children: (display: MeshDisplay) => ReactNode
 }) {
   const display = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
-  return children(display)
+  return display.hidden ? null : children(display)
 }

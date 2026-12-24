@@ -696,6 +696,73 @@ test('A9-4 齐平处只推下段，确认时只分配一个 ID，八墙一次发
   }
 })
 
+test('A9-5 从两侧错台重开后回齐或跨点，仅最终落点进入历史', /** 用 A9-4 生成短墙，重开后不依赖上次手势 */ () => {
+  for (const offset of [-0.5, 0.5]) {
+    const { level, registry, store, operations } = session()
+    for (const z of [-3, 0])
+      expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+    const initial = store.getState()
+    const walls = getSceneLevels(initial, registry, level).levelNodes.filter(
+      /** 本层正式墙 */ (node) => node.type === wallDefinition.type,
+    ) as WallNode[]
+    const side = walls.find(/** CE 的原始方向为从 E 到 C */ (wall) =>
+      wall.start[0] === 0 && wall.start[1] === 3 && wall.end[0] === 0,
+    )!
+    expect(operations.commitWallCornerMove(initial, side.id, offset)).toBe(true)
+    const stepped = store.getState()
+    const oldId = Object.keys(stepped.nodes).find(/** 仅 A9-4 增加的连接墙 */ (id) => !initial.nodes[id])!
+    for (const target of [0, -offset]) {
+      const restored = openSceneFile(serializeSceneFile(stepped), registry)
+      const commands = createEditorOperations(restored, registry, /** 保持工作层 */ () => level)
+      const before = restored.getState()
+      const notify = vi.fn()
+      const stop = restored.subscribe(notify)
+      const mint = vi.spyOn(globalThis.crypto, 'randomUUID')
+      try {
+        const drag = inspectNode(before.nodes[side.id]!, getSceneLevels(before, registry, level), commands)!.resize!
+        drag.setSnapping({ mode: 'lines', step: 0.5 })
+        expect(drag.start('A', drag.end, 'move')).toBe(true)
+        drag.end(target - offset + (target === 0 ? 0.03 : 0))
+        expect(notify).toHaveBeenCalledTimes(1)
+        expect(mint).toHaveBeenCalledTimes(target === 0 ? 0 : 1)
+      } finally {
+        stop()
+        mint.mockRestore()
+      }
+      const after = restored.getState()
+      expect(after.nodes[oldId]).toBeUndefined()
+      if (target === 0) expect(after.nodes).toEqual(initial.nodes)
+      else {
+        const added = Object.values(after.nodes).filter(/** 跨点只给另一侧新墙分配身份 */ (node) => !before.nodes[node.id])
+        expect(added).toHaveLength(1)
+        const bridge = wallDefinition.schema.parse(added[0])
+        expect([bridge.start, bridge.end]).toEqual(expect.arrayContaining([[0, 0], [target, 0]]))
+        expect(after.nodes[side.id]).toEqual({ ...side, start: [target, 3], end: [target, 0] })
+        expect(commands.commitWallCornerMove(after, side.id, -target)).toBe(true)
+        expect(restored.getState().nodes).toEqual(initial.nodes)
+        expect(restored.undo()).toBe(true)
+      }
+      expect(restored.undo()).toBe(true)
+      expect(restored.getState()).toBe(before)
+      expect(restored.redo()).toBe(true)
+      expect(restored.getState()).toBe(after)
+    }
+    expect(store.updateNode(oldId, { finish: 'oak' })).toBe(true)
+    const protectedStore = openSceneFile(serializeSceneFile(store.getState()), registry)
+    const commands = createEditorOperations(protectedStore, registry, /** 保持工作层 */ () => level)
+    const before = protectedStore.getState()
+    for (const d of [-offset, -2 * offset]) expect(commands.commitWallCornerMove(before, side.id, d)).toBe(false)
+    expect(protectedStore.getState()).toBe(before)
+    expect(protectedStore.undo()).toBe(false)
+    expect(protectedStore.updateNode(oldId, { thickness: 0.25 })).toBe(true)
+    const thick = protectedStore.getState()
+    const inspected = inspectNode(thick.nodes[side.id]!, getSceneLevels(thick, registry, level), commands)
+    expect(inspected?.wallMove?.disabledReason).toContain(oldId)
+    expect(commands.commitWallCornerMove(thick, side.id, -offset)).toBe(false)
+    expect(protectedStore.getState()).toBe(thick)
+  }
+})
+
 test('A9-2 矩形工具绘制错台后复用短墙，重开可反推', /** 从外凸半米的独立场景分别向两侧推移 */ () => {
   for (const distance of [-0.5, 0.25]) {
     const { level, registry, store, operations } = session()
@@ -710,7 +777,7 @@ test('A9-2 矩形工具绘制错台后复用短墙，重开可反推', /** 从�
     const outer = walls.find(/** GH 两端均在外凸位置 */ (wall) => wall.start[0] === -0.5 && wall.end[0] === -0.5)!
     const publish = vi.fn()
     const stop = store.subscribe(publish)
-    for (const d of [0.5, 1]) expect(operations.commitWallCornerMove(before, outer.id, d)).toBe(false)
+    for (const d of [0.49, 0.51]) expect(operations.commitWallCornerMove(before, outer.id, d)).toBe(false)
     expect(store.getState()).toBe(before)
     expect(operations.commitWallCornerMove(before, outer.id, distance)).toBe(true)
     expect(publish).toHaveBeenCalledTimes(1)

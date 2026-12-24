@@ -894,7 +894,7 @@ test('A9-4 齐平外墙只推选中段，两向补墙且固定同轴邻段', /**
   }
 })
 
-test('A9-2 已有错台只伸缩原短墙与底边，拒绝回齐和跨点', /** 反转存储方向及枚举顺序后仍从同一物理侧推移 */ () => {
+test('A9-2、A9-5 错台同侧伸缩、回齐与反复跨点均从按下位置计算', /** 反转存储方向及枚举顺序后仍从同一物理侧推移 */ () => {
   const points: WallNode['start'][] = [[0, -3], [4, -3], [0, 0], [4, 0], [-0.5, 0], [-0.5, 3], [4, 3]]
   const edges = [
     ['AB', 0, 1], ['AC', 0, 2], ['BD', 1, 3], ['CD', 2, 3],
@@ -921,11 +921,54 @@ test('A9-2 已有错台只伸缩原短墙与底边，拒绝回齐和跨点', /**
         }
       }
     }
-    for (const d of [0.31, 0.5, 1]) expect(move.validate(sign * d).status).toBe('invalid')
+    for (const d of [0.31, 0.499, 0.501, 0.69]) expect(move.validate(sign * d).status).toBe('invalid')
+    for (const d of [1, 0.5, 0.25, 1, 0.5]) {
+      const result = move.validate(sign * d)
+      if (result.status !== 'clear') throw new Error(result.reason)
+      expect(result.deletionId).toBe(d >= 0.5 ? 'GC' : undefined)
+      expect(result.footprints.size).toBe(d === 0.5 ? 7 : 8)
+      expect(result.addition !== undefined).toBe(d === 1)
+      expect(result.footprints.has('GC')).toBe(d < 0.5)
+    }
+    for (const fields of [{ finish: { material: 'stone' } }, { label: '不得删除' }, { thickness: 0.24 }]) {
+      const edited = prepare(...walls.map(/** 只编辑连接墙 */ (wall) =>
+        wall.id === 'GC' ? { ...wall, ...fields } : wall,
+      ))
+      if (edited.status === 'ready') {
+        for (const d of [0.5, 1]) expect(edited.validate(sign * d)).toMatchObject({ status: 'invalid', reason: expect.stringContaining('GC') })
+      } else expect(edited.reason).toContain('GC')
+    }
     const block = obstacle(-0.75, 0)
     const blocked = prepare(...walls, block)
     if (blocked.status !== 'ready') throw new Error(blocked.reason)
     expect(blocked.validate(-0.5 * sign)).toMatchObject({ status: 'conflict', wallId: 'GC' })
+    const across = obstacle(0.25, 0)
+    const crossing = prepare(...walls, across)
+    if (crossing.status !== 'ready') throw new Error(crossing.reason)
+    const conflict = crossing.validate(sign)
+    if (conflict.status !== 'conflict') throw new Error('跨点连接墙应被阻挡')
+    expect(conflict.nodeId).toBe(across.id)
+    expect(conflict.wallId).toBe(conflict.addition?.id)
+    for (const extra of [
+      { type: 'test', id: 'window', parentId: 'GC' },
+      { ...main, id: 'extra', start: [-0.25, 0], end: [-0.25, -1] },
+      { ...main, id: 'extension', start: [-0.5, 0], end: [-1, 0] },
+    ]) {
+      const locked = prepare(...walls, extra)
+      expect(locked).toMatchObject({ status: 'invalid', reason: expect.stringContaining('GC') })
+    }
+    const referenced = prepare(...walls, { type: 'test', id: 'other', parentId: 'floor', links: ['GC'] })
+    if (referenced.status !== 'ready') throw new Error(referenced.reason)
+    expect(referenced.validate(sign)).toMatchObject({ status: 'invalid', reason: expect.stringContaining('GC') })
+    const inner = move.validate(sign)
+    if (inner.status !== 'clear' || !inner.addition) throw new Error('缺少内收短墙')
+    const inside = walls.filter(/** 只保留固定原墙 */ (wall) =>
+      wall.id !== 'GC' && !inner.replacements.some(/** 本轮替换墙 */ (node) => node.id === wall.id),
+    )
+    const network = [...inside, ...inner.replacements, { ...inner.addition, id: 'CG' }]
+    if (reverse) network.reverse()
+    const extra = { ...main, id: 'extra', start: [0.25, 0], end: [0.25, 1] }
+    expect(prepare(...network, extra)).toMatchObject({ status: 'invalid', reason: expect.stringContaining('CG') })
     const thin = prepare(...walls.map(
       /** 薄墙让直角限长低于 1 cm，单独验证正式分段下限 */ (wall) => ({ ...wall, thickness: 0.005 }),
     ))

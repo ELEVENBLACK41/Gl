@@ -1344,6 +1344,55 @@ test('S3-A9-4 单段推移双向补墙，取消与历史不残留草稿', async 
   }
 })
 
+/** page 从外凸半米开始，反复跨点时只切换临时墙，取消与一次撤销都恢复原墙 ID */
+test('S3-A9-5 双视口回齐收墙与跨点换墙只提交一次', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const [x, y] of [[177, 343], [319, 450], [159, 450], [319, 557]] as const)
+    await plan.click({ position: { x, y } })
+  await page.keyboard.press('Escape')
+  const walls = plan.locator('[data-plan-node-id]')
+  const bridge = plan.locator('[data-wall-bridge]')
+  /** 按正式 ID 对照每一面墙的接角 */
+  function geometry() {
+    return walls.evaluateAll(/** elements 排除临时连接墙 */ (elements) =>
+      Object.fromEntries(elements.map(/** group 为一面墙的显示组 */ (group) =>
+        [group.getAttribute('data-plan-node-id')!, group.querySelector('path')!.getAttribute('d')],
+      )),
+    )
+  }
+  await expect(walls).toHaveCount(8)
+  const original = await geometry()
+  await plan.click({ position: { x: 159, y: 505 } })
+  for (const [view, mode] of [[plan, 'cancel'], [scene, 'flush'], [plan, 'cross']] as const) {
+    const arrow = view.locator('[data-move-face="A"]')
+    await arrow.hover()
+    const rect = (await arrow.boundingBox())!
+    await page.mouse.down()
+    for (const dx of mode === 'flush' ? [18] : [18, 36, 0, 36]) {
+      await page.mouse.move(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2, { steps: 3 })
+      await expect(walls).toHaveCount(dx === 0 ? 8 : 7)
+      await expect(bridge).toHaveCount(dx === 36 ? 1 : 0)
+      if (dx === 0) await expect.poll(geometry).toEqual(original)
+    }
+    if (mode === 'cancel') await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(bridge).toHaveCount(0)
+    if (mode !== 'cancel') {
+      await expect(walls).toHaveCount(mode === 'flush' ? 7 : 8)
+      const after = await geometry()
+      expect(Object.keys(original).filter(/** 只消失原连接段 */ (id) => !(id in after))).toHaveLength(1)
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+    }
+    await expect.poll(geometry).toEqual(original)
+  }
+})
+
 /** page 画出左凸错台，平面取消后从三维确认，核对原八面墙及一步撤销 */
 test('S3-A9-2 已有错台双视口推墙只改三面', async ({ page }) => {
   await page.goto('/editor')

@@ -35,7 +35,7 @@ export function createFaceResize<T extends Display>(
     evaluate: (distance: number) => T
     confirm: (distance: number) => void
   },
-  snapMove = false,
+  snapMove: boolean | { alignment: number } = false,
 ) {
   const store = createStore<
     T & { face?: ResizeFace; action?: Action | 'endpoint' | 'curve'; endpoint?: Endpoint }
@@ -113,12 +113,13 @@ export function createFaceResize<T extends Display>(
     if (point) evaluate(point, settings, free, distance?.()).confirm()
   }
 
-  /** distance 为法向总位移，free 临时关闭吸附，局部法向轴的零点对应同轴邻段 */
+  /** distance 为法向总位移，free 临时关闭吸附，alignment 是从按下位置到固定邻段的有向距离 */
   function moveDistance(distance: number, free: boolean) {
     if (!snapMove || free || snapping.mode === 'off') return distance
     if (snapping.mode === 'lines') {
-      const { offset } = resolveFloorAlignment([[distance, 0]], [[0, 0]], 'snap')
-      return distance + offset[0]
+      const alignment = typeof snapMove === 'object' ? snapMove.alignment : 0
+      const { offset } = resolveFloorAlignment([[distance, 0]], [[alignment, 0]], 'snap')
+      return offset[0] ? alignment : distance
     }
     return Math.sign(distance) * snapPointToGrid([Math.abs(distance), 0], snapping.step)[0]
   }

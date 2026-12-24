@@ -27,7 +27,6 @@ import {
 import {
   getWallCorner,
   getWallIndependence,
-  hasShortPart,
   wallJunctionTolerance,
   wallOutlinesTouch,
 } from './wall-junctions.js'
@@ -128,7 +127,7 @@ function prepareEndMove(
       return { status: 'invalid' as const, reason: '两侧邻墙须朝同一侧延伸' }
     const right = isRightAngle(main.normal, side.normal)
     const farRight = !!back && isRightAngle(back.normal, side.normal)
-    if ((corner.branched && (!right || !farRight)) || (corner.step && !right))
+    if (corner.branched && (!right || !farRight))
       return { status: 'invalid' as const, reason: '远端共墙暂仅支持矩形外墙推移' }
     oblique ||= !right || (!!back && !farRight)
     /* 凸四边形的对边按主墙起点侧到终点侧定向 */
@@ -243,8 +242,6 @@ function prepareEndMove(
         return { status: 'invalid' as const, reason: '当前位移无法保持完整直角' }
       replacements.push(linked)
     }
-    if (corner.step && hasShortPart(replacements))
-      return { status: 'invalid' as const, reason: '错台推移后余段不足 1 厘米' }
     /* getWallCorner 保证主墙至少有一面邻墙，首项始终为主墙 */
     return {
       status: 'candidate',
@@ -268,10 +265,10 @@ export function prepareWallCornerMove(
   const wall = source as WallNode
   const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
   const corner = getWallCorner(wall, nodesByLevel, footprints)
-  const prepared = corner
+  const prepared = corner && !corner.step
     ? prepareEndMove(wall, corner, footprints)
     : (prepareSharedWallMove(wall, snapshot, nodesByLevel, footprints) ??
-      prepareWallSegmentMove(wall, snapshot, nodesByLevel, footprints) ??
+      prepareWallSegmentMove(wall, snapshot, nodesByLevel, footprints, corner?.step) ??
       prepareWallBranchMove(wall, nodesByLevel, footprints))
   if (prepared.status !== 'ready') return prepared
   const { neighbors, plan: generate } = prepared
@@ -281,22 +278,13 @@ export function prepareWallCornerMove(
   const shared = 'fixed' in prepared
   const segment = 'segment' in prepared
   let fixed = shared ? prepared.fixed : (corner?.chain ?? (corner?.opposite ? [corner.opposite] : []))
-  const sharedWall = corner?.branched ? corner.opposite : corner?.step?.shared
+  const sharedWall = corner?.branched ? corner.opposite : undefined
   if (sharedWall) {
     /* 只在按下时核对两侧闭环，预览保留共墙和所有固定墙参与收口 */
     const group = prepareSharedWallMove(sharedWall, snapshot, nodesByLevel, footprints)
     if (group?.status !== 'ready' || group.fixed.length !== 2)
       return { status: 'invalid' as const, reason: '外围墙需要两个完整的无分支四边形共用一面墙' }
-    /* 错台只复用局部共墙的拓扑，短臂须是唯一同轴余段，实际推移仍按主墙两端伸缩 */
-    if (corner?.step) {
-      if (
-        group.whole ||
-        group.neighbors.length !== 5 ||
-        group.roles.get(corner.step.short.id) !== 'translate' ||
-        group.roles.get(wall.id) !== 'stretch'
-      )
-        return { status: 'invalid' as const, reason: '错台外墙需要一段已有的同轴短墙' }
-    } else if (!group.whole || !group.fixed.includes(wall))
+    if (!group.whole || !group.fixed.includes(wall))
       return { status: 'invalid' as const, reason: '外围墙需要完整的整边共墙' }
     fixed = [sharedWall, ...group.neighbors, ...group.fixed].filter(
       /** source 排除已由主墙规划伸缩的两臂和主墙自身 */ (source) =>
@@ -321,6 +309,7 @@ export function prepareWallCornerMove(
         status: 'candidate'
         replacements: [WallNode, WallNode, ...WallNode[]]
         addition?: WallNode
+        deletionId?: string
         previewOnly?: WallNode[]
       } {
     if (!Number.isFinite(distance)) return { status: 'invalid' as const, reason: '推墙距离无效' }
@@ -353,7 +342,7 @@ export function prepareWallCornerMove(
   function validate(distance: number) {
     const result = plan(distance)
     if (result.status !== 'candidate') return result
-    const { replacements, addition, previewOnly } = result
+    const { replacements, addition, deletionId, previewOnly } = result
     const affected: typeof replacements = previewOnly ? [...replacements, ...previewOnly] : replacements
     const candidates = addition ? [...affected, addition] : affected
     const local = fixed.length ? [...candidates, ...fixed] : candidates
@@ -372,7 +361,7 @@ export function prepareWallCornerMove(
         return { status: 'invalid' as const, reason: '墙面净长不足，无法保持完整斜接' }
       if (sharedJoins || corner?.chain) {
         /* 补墙改变了原 T 接，按候选的精确端点复核实际接缝，未动的远端继续核对原轮廓 */
-        if (addition && (moving.has(candidate.id) || candidate === addition)) {
+        if (segment && (moving.has(candidate.id) || candidate === addition)) {
           if (!hasFullFaces(candidate, footprint) || !hasSegmentJoins(candidate, local, footprint.joinedWallIds))
             return { status: 'invalid' as const, reason: '连接墙过短或接角不完整' }
           continue
@@ -406,7 +395,7 @@ export function prepareWallCornerMove(
 
     occupancy ??= collectObstacles()
     const { obstacles, planarArcs } = occupancy
-    const preview = { replacements, affected, addition, footprints: joined }
+    const preview = { replacements, affected, addition, deletionId, footprints: joined }
     for (const candidate of candidates) {
       const footprint = joined.get(candidate.id)!
       /* 凹闭环或共墙任一侧非邻边贴合都会切断通道或合死凹口 */
@@ -480,5 +469,6 @@ export function prepareWallCornerMove(
     return { ...preview, status: 'clear' as const }
   }
 
-  return { status: 'ready' as const, neighbor: neighbors[0]!, neighbors, roles, segment, plan, validate }
+  const alignment = segment ? prepared.alignment : undefined
+  return { status: 'ready' as const, neighbor: neighbors[0]!, neighbors, roles, segment, alignment, plan, validate }
 }

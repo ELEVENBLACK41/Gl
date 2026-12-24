@@ -449,9 +449,9 @@ export function createEditorOperations(
     const result = move.validate(distance)
     if (result.status !== 'clear') return false
     /* 正式 ID 只在松手复核通过后分配，保留领域选择的续接饰面 */
-    const { addition, replacements } = result
+    const { addition, deletionId, replacements } = result
     const additions = addition ? [{ ...addition, id: createWallNode(addition).id }] : []
-    return sceneStore.applyNodeChanges(additions, replacements).success
+    return sceneStore.applyNodeChanges(additions, replacements, deletionId ? [deletionId] : []).success
   }
 
   return {
