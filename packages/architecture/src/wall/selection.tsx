@@ -1,5 +1,5 @@
 /** 从正式墙带派生选中斜线、端点和三维竖向虚线，所有标记均不参与拾取 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon } from '@gl/core'
 import type {} from '@react-three/fiber'
@@ -160,19 +160,21 @@ function dimension(
   )
 }
 
-/** selection 提供选中轮廓，relation 标记连接端，heading 保持文字正向，invalid 提示非法候选，bending 标记中点拖动 */
+/** selection 提供选中轮廓，relation 标记连接端，heading 保持文字正向，invalid 提示非法候选，bending 标记中点拖动，cutting 由切割工具接管读数 */
 export function WallPlanSelection({
   selection,
   relation,
   heading,
   invalid,
   bending,
+  cutting,
 }: {
   selection: Selection
   relation: ReturnType<typeof getWallIndependence>
   heading: number
   invalid?: boolean
   bending?: boolean
+  cutting?: boolean
 }) {
   const id = useId()
   const spacing = 0.14
@@ -252,7 +254,7 @@ export function WallPlanSelection({
             弓高 {(wall.curveOffset ?? 0).toFixed(3)} m
           </text>
         </g>
-      ) : selection.curve ? null : selection.joined
+      ) : cutting || selection.curve ? null : selection.joined
         ? faceDimensions()
         : dimension(
             {

@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 /** 管理同一编辑会话中工作面工具的切换、取消和双视口输入归属
  *  统一激活，取消，输入分发以及反馈
  *  工具管理中心
@@ -567,11 +567,16 @@ export function useToolSession<DrawTool extends DrawingTool>(
           inPlan: placementInPlan,
           inScene: placementInScene,
           referenceHeight: placement.referenceHeight,
+          drawing: !!placement.division,
           /* 用 view 的局部落点 point 更新摆放候选 */
-          onMove: ({ point, view }) => placement.updatePoint(point, view),
+          onMove: ({ point, view, screenDistance }) => {
+            if (placement.division) placement.divisionInput(screenDistance, view)
+            else placement.updatePoint(point, view)
+          },
           /* 用 view 的最终点击位置 point 重新计算并确认候选 */
-          onClick: ({ point, view }) => {
-            if (point) placement.confirmPlacement(point, view)
+          onClick: ({ point, view, screenDistance }) => {
+            if (placement.division) placement.divisionInput(screenDistance, view, true)
+            else if (point) placement.confirmPlacement(point, view)
           },
           /* 只清除来自 view 的候选 */
           onLeave: (view) => placement.updatePoint(null, view),

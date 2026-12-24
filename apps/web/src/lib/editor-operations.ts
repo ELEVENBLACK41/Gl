@@ -6,10 +6,13 @@ import {
   createWallEndpointValidator,
   createWallMoveValidator,
   createWallNode,
+  createWallPolygonChanges,
   createWallPolygonValidator,
   createWallThicknessValidator,
   prepareWallCornerMove,
   prepareWallJointMove,
+  prepareWallSplit,
+  wallDefinition,
 } from '@gl/architecture'
 import {
   checkFloorPlacement,
@@ -314,6 +317,51 @@ export function createEditorOperations(
     )
   }
 
+  /** snapshot 和 wallId 锁定菜单原件，单刀与滚轮等分共用一个纯几何规划 */
+  function prepareSplit(snapshot: SceneSnapshot, wallId: string) {
+    const split = prepareWallSplit(wallId, snapshot, registry)
+    if (!split || split.wall.parentId !== getActiveLevelId()) return
+    const { wall, center, plan, distances } = split
+    const node: PlacementNode = { ...wall, position: [center[0], 0, center[1]] }
+    const volume = wallDefinition.getFloorPlacementVolume(wall, undefined)!
+    /* 指针在同一档位内移动时复用接角计算，提交仍需按最终切点独立复核 */
+    let previous: { candidate: typeof node & { cuts: number[] }; result: FloorPlacementResult } | undefined
+    return {
+      node,
+      wall,
+      maxCuts: split.maxCuts,
+      /** point 为目标表面命中，mode、step 来自本次吸附档位，count 是切线数 */
+      evaluate(point: PlanPoint, { mode, step }: { mode: string; step: number }, count: number) {
+        const cuts = distances(point, count, mode === 'grid' ? step : undefined, mode === 'lines')
+        if (previous && previous.candidate.cuts.length === cuts.length &&
+            cuts.every(/** d 按同一有向距离与上帧比较 */ (d, i) => d === previous!.candidate.cuts[i]))
+          return previous
+        const candidate = { ...node, cuts }
+        const checked = plan(cuts)
+        const result: FloorPlacementResult = checked.split
+          ? { status: 'clear', volume }
+          : { status: 'invalid', reason: checked.reason }
+        previous = { candidate, result }
+        return previous
+      },
+      /** candidate 只交付有向距离，确认后才为后续墙段分配正式 ID */
+      commit(candidate: PlacementNode) {
+        if (sceneStore.getState() !== snapshot || getActiveLevelId() !== wall.parentId)
+          return '墙体或工作楼层已变化，请重新切割'
+        const checked = plan(candidate.cuts as number[])
+        if (!checked.split) return checked.reason
+        const changes = createWallPolygonChanges(wall.parentId, wall.height, checked.split,
+          /** input 沿用原墙方向与尺寸，只复制饰面，不复制引用和独立标识 */ (input) => ({
+            ...createWallNode(input),
+            ...('finish' in wall ? { finish: wall.finish } : {}),
+          }),
+        )
+        return sceneStore.applyNodeChanges(changes.additions, changes.replacements).success
+          ? null : '切割后的墙段未通过文档校验'
+      },
+    }
+  }
+
   /** snapshot 和 wallId 锁定菜单目标，取点复用中点手柄的弓高与占用判定 */
   function prepareWallCurve(snapshot: SceneSnapshot, wallId: string) {
     const validator = createWallCurveValidator(wallId, snapshot, registry)
@@ -459,6 +507,7 @@ export function createEditorOperations(
     commitWallCornerMove,
     commitWallJointMove,
     prepareWallCurve,
+    prepareSplit,
     commitWallMove,
     commitWallCurve,
     commitWallEndpoint,

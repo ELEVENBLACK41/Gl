@@ -66,7 +66,13 @@ interface NodeInspection {
     },
   ) => ReactNode
   scene?: (palette: Palette, reference: PlanReference) => ReactNode
-  wallMove?: { snapshot: SceneSnapshot; disabledReason?: string }
+  wallMove?: {
+    snapshot: SceneSnapshot
+    disabledReason?: string
+    splitDisabledReason?: string
+    selection: NonNullable<ReturnType<typeof getWallSelection>>
+    relation: ReturnType<typeof getWallIndependence>
+  }
   editor?: (tools: InspectorTools) => ReactNode
   resize?: FaceResize & MeshPreviewSource
   feedback?: ReactNode
@@ -672,6 +678,11 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       : undefined,
     wallMove: {
       snapshot: levels.snapshot,
+      selection,
+      relation,
+      splitDisabledReason: wall.curveOffset ? '弧墙暂不支持切割'
+        : relation.hasAttachments ? '带挂载的墙暂不支持切割'
+        : selection.length < 0.1 ? '墙长不足 10 cm，无法切出两段' : undefined,
       disabledReason: segmentIssue ?? (relation.independent
         ? undefined
         : corner?.status === 'ready'

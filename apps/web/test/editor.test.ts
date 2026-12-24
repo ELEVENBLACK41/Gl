@@ -1277,6 +1277,82 @@ test('弧身碰撞、空弦拉直冲突和连接墙禁弯均不发布', /** 障�
   expect(store.getState()).toBe(joined)
 })
 
+test('A9-6 反向墙单切与多刀等分复用首段 ID，一次确认只发布一步历史', /** 从独立的六米墙验证有向距离和文件往返 */ () => {
+  for (const count of [1, 2, 12, 32]) {
+    const { store, level, operations, registry } = session()
+    const wall = { ...createWallNode({ parentId: level, start: [6, 0], end: [0, 0], height: 3, thickness: 0.3 }),
+      label: '原墙', finish: { material: 'oak' } }
+    expect(store.addNode(wall).success).toBe(true)
+    const before = store.getState()
+    const edit = operations.prepareSplit(before, wall.id)!
+    const publish = vi.fn()
+    const stop = store.subscribe(publish)
+    const mint = vi.spyOn(globalThis.crypto, 'randomUUID')
+    try {
+      const preview = edit.evaluate([4.12, 0.08], { mode: 'grid', step: 0.5 }, count)
+      expect(preview.result.status).toBe('clear')
+      expect(preview.candidate.cuts).toHaveLength(count)
+      expect(mint).not.toHaveBeenCalled()
+      expect(store.getState()).toBe(before)
+      expect(edit.commit(preview.candidate)).toBeNull()
+      expect(edit.commit(preview.candidate)).not.toBeNull()
+      expect(mint).toHaveBeenCalledTimes(count)
+      expect(publish).toHaveBeenCalledTimes(1)
+    } finally {
+      mint.mockRestore()
+      stop()
+    }
+    const after = store.getState()
+    const parts = Object.values(after.nodes).filter(/** 本次拆出的全部墙 */ (node) => node.type === wall.type)
+    expect(parts).toHaveLength(count + 1)
+    expect(parts[0]).toMatchObject({ id: wall.id, label: '原墙', start: [6, 0] })
+    for (const [i, part] of parts.entries()) {
+      expect(part).toMatchObject({ parentId: level, height: 3, thickness: 0.3, finish: wall.finish })
+      if (i) {
+        expect(part.start).toEqual(parts[i - 1]!.end)
+        expect(part.label).toBeUndefined()
+      }
+      const end = wallDefinition.schema.parse(part).end
+      expect(end[0]).toBeCloseTo(count === 1 && i === 0 ? 4 : 6 - 6 * (i + 1) / (count + 1))
+    }
+    expectHistoryRoundTrip(store, [before, after])
+    expect(openSceneFile(serializeSceneFile(after), registry).getState().nodes).toEqual(after.nodes)
+  }
+})
+
+test('A9-6 切点重复、过短、越界或截短接角时零写入', /** 同一矩形边允许中部等分 */ () => {
+  const { store, level, operations } = session()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [6, 3])).toBeNull()
+  const before = store.getState()
+  const wall = Object.values(before.nodes).find(/** 取第一面墙 */ (node) => node.type === wallDefinition.type)!
+  const edit = operations.prepareSplit(before, wall.id)!
+  for (const cuts of [[], [0], [0.049], [0.1], [1, 1], [2, 1], [5.99], [NaN], [7]]) {
+    expect(edit.commit({ ...edit.node, cuts })).not.toBeNull()
+    expect(store.getState()).toBe(before)
+  }
+  const middle = edit.evaluate([3.04, 0], { mode: 'lines', step: 0.5 }, 1)
+  expect(middle.candidate.cuts).toEqual([3])
+  expect(edit.commit(middle.candidate)).toBeNull()
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
+})
+
+test.each([
+  [6, 0, 7, 0, 0.05],
+  [3, 3, 3, 4, 1],
+])('A9-6 三角形在 (%s, %s) 接续墙时禁止切缝偏离预览', /** 续墙可位于目标端或对角，distance 指定沿墙切点 */ (x, z, u, v, distance) => {
+  const { store, level, operations } = session()
+  const walls = [[0, 0, 6, 0], [0, 0, 3, 3], [3, 3, 6, 0], [x, z, u, v]] as const
+  const nodes = walls.map(/** 每条边使用同高直墙 */ ([x, z, u, v]) =>
+    createWallNode({ parentId: level, start: [x, z], end: [u, v], height: 3 }),
+  )
+  expect(store.addNodes(nodes).success).toBe(true)
+  const before = store.getState()
+  const edit = operations.prepareSplit(before, nodes[0]!.id)!
+  expect(edit.commit({ ...edit.node, cuts: [distance] })).not.toBeNull()
+  expect(store.getState()).toBe(before)
+})
+
 test('弧度菜单按真实弦投影，点选取消、冲突重选和再次拉直保留身份', /** 两个视口传入相同的楼层坐标 */ () => {
   const { store, level, operations } = session()
   const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })

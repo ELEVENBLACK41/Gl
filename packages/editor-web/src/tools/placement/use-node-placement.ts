@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 /** 摆放协调器，管理构件新建与移动的草稿、吸附和确认
  *  主要负责构件得hover和选中状态，鼠标当前悬停在哪个构件，当前选中了哪个构件，2D，3D同步hoverh和选中状态
  *
@@ -12,8 +12,8 @@ import {
   snapPointToGrid,
 } from '@gl/core'
 import type { SceneDocument } from '@gl/core/schema'
-import type { PlanPoint } from '@gl/viewer-web'
-import { useEffect, useEffectEvent, useState } from 'react'
+import type { PlanPoint, PlanReference, PlanScreenDistance } from '@gl/viewer-web'
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import {
@@ -57,8 +57,14 @@ interface EvaluatedPlacement {
 export interface PlacementGesture {
   /** 形状取点由领域解释原始楼层坐标，预览使用候选几何，不平移原始模型 */
   shape?: {
-    evaluate: (point: PlanPoint) => EvaluatedPlacement
+    evaluate: (point: PlanPoint, snapping: PlacementSnapping, cuts: number) => EvaluatedPlacement
     hint: string
+    /** 分段工具保留正式本体，切线和读数由领域显示贡献提供 */
+    division?: {
+      maxCuts: number
+      plan: (candidate: PlacementNode, valid: boolean, pixelsPerMeter: number, heading: number) => ReactNode
+      scene: (candidate: PlacementNode, valid: boolean, reference: PlanReference) => ReactNode
+    }
     numeric?: {
       initial: number
       evaluate: (value: number) => EvaluatedPlacement
@@ -76,6 +82,8 @@ export interface PlacementGesture {
 }
 
 interface PlacementDraft extends PlacementGesture {
+  cuts?: number
+  free?: boolean
   node: PlacementNode
   intent: 'create' | 'move'
   commit: PlacementCommit
@@ -110,6 +118,8 @@ function getPlacementFeedback(draft: PlacementDraft | null) {
   if (draft.error) return draft.error
 
   const result = draft.placement?.result
+  if (draft.cuts && result?.status === 'clear')
+    return `${draft.cuts} 刀 · ${draft.cuts + 1} 段 · ${draft.shape!.hint}`
   if (draft.shape && (!result || result.status === 'clear'))
     return draft.numericText === undefined ? draft.shape.hint : null
   if (draft.rotation && (!result || result.status === 'clear'))
@@ -168,7 +178,7 @@ export function useNodePlacement(
   const replacedNodeId = useStore(
     store,
     /* 移动候选出现时由草稿接管原构件的显示 */
-    ({ draft }) => (draft?.intent === 'move' && draft.placement ? draft.node.id : null),
+    ({ draft }) => (draft?.intent === 'move' && draft.placement && !draft.cuts ? draft.node.id : null),
   )
   const capturedNode = useStore(
     store,
@@ -176,6 +186,8 @@ export function useNodePlacement(
     ({ draft }) => (draft?.cancelDrag ? draft.node : null),
   )
   const active = intent !== null
+  const division = useStore(store, /** 只在分段工具切换时重新绑定输入 */ ({ draft }) => draft?.shape?.division)
+  const lastSurface = useRef<PlanScreenDistance | undefined>(undefined)
   const numeric = useStore(store, /** 只有形状工具能提供数值入口 */ ({ draft }) => draft?.shape?.numeric)
   const numericText = useStore(store, /** 指针移动不触发输入框更新 */ ({ draft }) => draft?.numericText)
   const feedback = useStore(
@@ -208,6 +220,52 @@ export function useNodePlacement(
     [active, store],
   )
 
+  useEffect(
+    /** 单个滚轮刻度改变一刀，触控板连续滚动按累计像素换算，Ctrl 滚轮保留缩放 */
+    () => {
+      if (!division) return
+      const { maxCuts } = division
+      const events = new AbortController()
+      let last = -Infinity
+      let travel = 0
+      /** event 只接管编辑画布，菜单和侧栏保持原滚动行为 */
+      function wheel(event: WheelEvent) {
+        if (event.ctrlKey || !(event.target instanceof Element) ||
+            !event.target.closest('[data-editor-viewport] canvas, [data-editor-viewport] svg[role="group"]')) return
+        const { draft, snapping } = store.getState()
+        if (!draft?.cuts || draft.shape?.division !== division) return
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (!event.deltaY) return
+        const fresh = event.timeStamp - last > 80 || event.deltaMode !== 0
+        last = event.timeStamp
+        travel = fresh ? 0 : travel + event.deltaY
+        const steps = fresh ? Math.sign(event.deltaY) : Math.trunc(travel / 60)
+        if (!fresh) travel -= steps * 60
+        const cuts = Math.min(maxCuts, Math.max(1, draft.cuts - steps))
+        if (cuts === draft.cuts) return
+        const point = cuts === 1 && lastSurface.current
+          ? divisionPoint(lastSurface.current, draft.node.id) : null
+        updateSnapping({ ...draft, cuts, rawPoint: point ?? draft.rawPoint }, snapping)
+      }
+      /** event 让静止指针也能通过 Alt 临时关闭吸附 */
+      function free(event: KeyboardEvent) {
+        if (event.key !== 'Alt' || event.repeat) return
+        const { draft, snapping } = store.getState()
+        if (draft?.cuts) updateSnapping({ ...draft, free: event.altKey }, snapping)
+      }
+      window.addEventListener('wheel', wheel, { capture: true, passive: false, signal: events.signal })
+      window.addEventListener('keydown', free, { signal: events.signal })
+      window.addEventListener('keyup', free, { signal: events.signal })
+      window.addEventListener('blur', cancelPlacement, { signal: events.signal })
+      return /** 工具退出时恢复相机输入 */ () => {
+        lastSurface.current = undefined
+        events.abort()
+      }
+    },
+    [division, store],
+  )
+
   const changeRotationMode = useEffectEvent(
     /* event 只切换当前旋转的步进，不改变移动网格设置 */
     (event: KeyboardEvent) => {
@@ -238,6 +296,8 @@ export function useNodePlacement(
     moveCommit?: PlacementCommit,
     gesture?: PlacementGesture,
   ) {
+    const split = gesture?.shape?.division
+    const point: PlanPoint | null = split ? [node.position[0], node.position[2]] : null
     store.setState({
       releaseError: null,
       draft: {
@@ -245,10 +305,11 @@ export function useNodePlacement(
         node, //当前构建
         intent: moveCommit ? 'move' : 'create', //是新建的还是移动的
         commit: moveCommit ?? onCommit, // 确认回调
-        snapProfile: gesture?.rotation || gesture?.shape ? undefined : registry.get(node.type)?.snapProfile,
-        rawPoint: null, // 鼠标原始落点
+        snapProfile: gesture?.rotation || (gesture?.shape && !split) ? undefined : registry.get(node.type)?.snapProfile,
+        cuts: split ? 1 : undefined,
+        rawPoint: point, // 鼠标原始落点
         pointView: null, // 哪个视口提供的落点
-        placement: null, // 计算后的摆放结果
+        placement: point ? gesture!.shape!.evaluate(point, { ...store.getState().snapping, mode: 'off' }, 1) : null, // 计算后的摆放结果
         error: null, // 错误信息
       },
     })
@@ -268,7 +329,7 @@ export function useNodePlacement(
     point: PlanPoint,
     snapping: PlacementSnapping,
   ): EvaluatedPlacement {
-    if (draft.shape) return draft.shape.evaluate(point)
+    if (draft.shape) return draft.shape.evaluate(point, draft.free ? { ...snapping, mode: 'off' } : snapping, draft.cuts ?? 1)
     if (draft.rotation) {
       const { initial, free, angleAt } = draft.rotation
       /* 以抓取方向为零点，沿用领域返回的最短有向夹角，不累计圈数 */
@@ -310,9 +371,27 @@ export function useNodePlacement(
     }
   }
 
+  /** measure 先命中最前面的可见构件，再检查是否为正在切割的 id */
+  function divisionPoint(measure: PlanScreenDistance, id: string) {
+    const hit = measure.pickSurface?.(/** 具名网格对应正式节点 */ (name) => !!name)
+    return hit?.nodeId === id ? hit.point : null
+  }
+
+  /** measure 保留最近一次指针投影，view 区分输入来源，confirm 只在点击时复核真实命中 */
+  function divisionInput(measure: PlanScreenDistance | undefined, view: PlacementView, confirm = false) {
+    const { draft } = store.getState()
+    lastSurface.current = measure
+    if (!measure || !draft?.cuts || (!confirm && draft.cuts > 1)) return
+    const point = divisionPoint(measure, draft.node.id)
+    if (!point) return
+    if (confirm) confirmPlacement(point, view)
+    else updatePoint(point, view)
+  }
+
   /* 用 view 的 point 更新预览，各视口只清除自己提供的落点 */
   function updatePoint(point: PlanPoint | null, view: PlacementView) {
     const { draft, snapping } = store.getState()
+    if (draft?.cuts && !point) return
     if (!draft || draft.numericText !== undefined || (!point && draft.pointView !== view)) return
 
     const placement = point ? evaluatePlacement(draft, point, snapping) : null
@@ -403,6 +482,8 @@ export function useNodePlacement(
 
   return {
     active,
+    division,
+    divisionInput,
     capturedNode,
     intent,
     activeType,

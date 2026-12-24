@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 /** 在平面视口中显示摆放候选的轮廓和对齐标注 */
 
 import { AlignmentGuides2D, PlanNodeGeometry, type PlanNodeRenderer } from '@gl/viewer-web'
@@ -31,6 +31,7 @@ export function PlanNodePlacementPreview({
   const renderer = renderers.get(candidate.type)
 
   const valid = result.status === 'clear' && !draft.error
+  if (draft.shape?.division) return draft.shape.division.plan(candidate, valid, pixelsPerMeter, heading)
   return (
     <g pointerEvents="none" className="[&_*]:pointer-events-none">
       {renderer && (

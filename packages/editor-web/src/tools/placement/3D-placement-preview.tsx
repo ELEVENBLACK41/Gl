@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 /** 在三维视口中显示摆放候选、局部网格、占用体和对齐标注 */
 
 import {
@@ -69,6 +69,7 @@ export function NodePlacementPreview({
   if (!draft?.placement) return null
 
   const { candidate, result } = draft.placement
+  if (shape?.division) return shape.division.scene(candidate, result.status === 'clear' && !draft.error, reference)
   const Renderer = shape && renderers.get(candidate.type)
   const [x, , z] = candidate.position
   const [startX, , startZ] = draft.node.position

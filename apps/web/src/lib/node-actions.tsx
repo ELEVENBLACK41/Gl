@@ -1,7 +1,8 @@
 /** Web 宿主安装通用移动、墙体与 Block 操作，按编辑器会话隔离注册表 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import { wallDefinition } from '@gl/architecture'
+import { WallPlanSelection, WallSceneSelection, WallSplitPreview } from '@gl/architecture/render'
 import type { SceneSnapshot } from '@gl/core'
 import {
   type ActionView,
@@ -27,12 +28,13 @@ import {
   CheckIcon,
   Grid2X2Icon,
   MoveIcon,
+  ScissorsIcon,
   SplineIcon,
   SquareDashedTopSolidIcon,
   SquareIcon,
   VectorSquareIcon,
 } from '@gl/ui-web'
-import type { PlanPoint } from '@gl/viewer-web'
+import { PlanOverlay, type PlanPoint } from '@gl/viewer-web'
 import { useSyncExternalStore } from 'react'
 import type { createEditorOperations } from './editor-operations'
 import type { MeshState } from './mesh-preview'
@@ -172,6 +174,69 @@ const wallActions: EditorNodeActionPlugin = {
         run() {
           const curve = operations.prepareWallCurve(wallMove.snapshot, node.id)
           if (curve) toolSession.startPlacement(curve.node, curve.commit, { shape: curve.shape })
+        },
+      },
+      {
+        id: 'split',
+        label: '切割墙体',
+        tooltip: '切割墙体 · 滚轮等分',
+        icon: (
+          /** 墙操作栏剪刀入口 */
+          <ScissorsIcon aria-hidden="true" />
+        ),
+        disabledReason: wallMove.splitDisabledReason,
+        /** 只在进入切割时准备一次接角与吸附端点，双视口共享同一候选 */
+        run() {
+          const edit = operations.prepareSplit(wallMove.snapshot, node.id)
+          if (!edit) return
+          const { wall, maxCuts, evaluate } = edit
+          const theme = getComputedStyle(document.documentElement)
+          const invalidColor = theme.getPropertyValue('--editor-site-invalid').trim()
+          const selectionColor = theme.getPropertyValue('--editor-node-selection').trim()
+          /* 旧主题缺少切割色时不能传空串，否则 SVG 丢失色芯，三维材质还会沿用上帧的错误色 */
+          const cutColor = theme.getPropertyValue('--editor-wall-cut').trim() ||
+            theme.getPropertyValue('--editor-wall-endpoint').trim() || selectionColor
+          const outlineColor = theme.getPropertyValue('--editor-wall-face').trim()
+          toolSession.startPlacement(edit.node, edit.commit, {
+            shape: {
+              hint: '滚轮增减切线 · 点击墙面确认 · Esc 取消',
+              evaluate,
+              division: {
+                maxCuts,
+                /** candidate 保存有向距离，valid 决定颜色，比例与朝向保持标签正向 */
+                plan: (candidate, valid, pixelsPerMeter, heading) => (
+                  <>
+                    {/* 保留原件选中斜线，切割期间隐藏总长和编辑手柄 */}
+                    <WallPlanSelection selection={wallMove.selection} relation={wallMove.relation} heading={heading} cutting />
+                    {/* 平面切线和分段长度 */}
+                    <WallSplitPreview wall={wall} cuts={candidate.cuts as number[]}
+                      color={valid ? cutColor : invalidColor} plan={{ pixelsPerMeter, heading }} />
+                  </>
+                ),
+                /** candidate 和 valid 复用平面候选，reference 定位三维工作层 */
+                scene: (candidate, valid, reference) => (
+                  /** 楼层内的竖向切面和墙顶读数 */
+                  <group position={reference.origin} rotation={[0, reference.rotation, 0]}>
+                    {/* 目标墙原端棱与切面分开标记 */}
+                    <WallSceneSelection selection={wallMove.selection} color={selectionColor} />
+                    {/* 三维切面不进入正式拾取 */}
+                    <WallSplitPreview wall={wall} cuts={candidate.cuts as number[]}
+                      color={valid ? cutColor : invalidColor}
+                      outlineColor={outlineColor}
+                      label={/** point 为墙顶锚点，text 为米制读数，index 标识段序 */ (point, text, index) => (
+                        /** 跟随相机的长度标签 */
+                        <PlanOverlay key={index} point={point} reference={reference} lift={wall.height}>
+                          <span data-wall-cut-label className="block -translate-y-7 whitespace-nowrap rounded bg-background px-1.5 py-0.5 font-mono text-xs text-foreground shadow-sm">
+                            {text}
+                          </span>
+                        </PlanOverlay>
+                      )}
+                    />
+                  </group>
+                ),
+              },
+            },
+          })
         },
       },
     ]

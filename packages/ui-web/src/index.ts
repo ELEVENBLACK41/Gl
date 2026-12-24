@@ -1,5 +1,5 @@
 /** 提供编辑器共用图标 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 export {
   BoxIcon,
@@ -13,6 +13,7 @@ export {
   MoveIcon,
   PanelLeftIcon,
   RotateCwIcon,
+  ScissorsIcon,
   SplineIcon,
   SquareDashedTopSolidIcon,
   SquareIcon,
