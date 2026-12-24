@@ -168,7 +168,7 @@ export function getWallIndependence(
   }
 }
 
-/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，识别单端、双端开口及无分支简单闭环 */
+/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，识别开口、简单闭环及远端共墙候选 */
 export function getWallCorner(
   wall: WallNode,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
@@ -207,9 +207,9 @@ export function getWallCorner(
     const neighborEndpoint = (start ?? end)!
     const fixed = neighborEndpoint === 'start' ? neighbor.end : neighbor.start
     const connected = connections(neighbor)
-    if (!connected || !connected.includes(wall.id) || connected.length > 2) return
-    const farId = connected.find(/** other 排除当前主墙 */ (other) => other !== wall.id)
-    const link = { neighbor, endpoint, neighborEndpoint, fixed, farId } as const
+    if (!connected || !connected.includes(wall.id) || connected.length > 3) return
+    const farIds = connected.filter(/** other 排除当前主墙 */ (other) => other !== wall.id)
+    const link = { neighbor, endpoint, neighborEndpoint, fixed, farIds, farId: farIds[0] } as const
     if (start) links.unshift(link)
     else links.push(link)
   }
@@ -217,6 +217,17 @@ export function getWallCorner(
   /* 按主墙起点、终点排序，不能将同端分支或单侧续接解释成 U 形 */
   const [first, second] = links
   if (!first || first.endpoint === second?.endpoint) return
+  /* 两个远端必须是同一面正式对墙的不同端点，贯通方向与闭环交给共墙规划复核 */
+  if (first.farIds.length === 2 || second?.farIds.length === 2) {
+    if (first.farIds.length !== 2 || second?.farIds.length !== 2) return
+    const common = first.farIds.filter(/** id 必须同时连接两臂 */ (id) => second.farIds.includes(id))
+    if (common.length !== 1) return
+    const opposite = lookup(common[0]!)
+    const from = singleEnd(opposite, first.fixed)
+    const to = singleEnd(opposite, second.fixed)
+    if (!from || !to || from === to) return
+    return { links, opposite, forward: from === 'start', branched: true as const }
+  }
   /* 三角形两臂只允许在同一精确远端互接，墙身交叉不能充当顶点 */
   if (
     second &&

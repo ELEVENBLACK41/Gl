@@ -859,6 +859,45 @@ test('A8-3 矩形对角线两端都是固定转角，不能按共墙平推', /**
   expect(result).toMatchObject({ status: 'invalid', reason: expect.stringContaining('转角') })
 })
 
+test('A9-1 双矩形两侧外墙双向推移，固定两个 T 接与远侧墙带', /** 左右外墙方向相反，分别从原快照推移 */ () => {
+  for (const id of ['left', 'east']) {
+    const walls = sharedRectangles().map(
+      /** 将被推外墙交给测试入口 */ (wall) => ({
+        ...wall,
+        id: wall.id === 'main' ? 'shared' : wall.id === id ? 'main' : wall.id,
+      }),
+    )
+    const before = buildJoinedWallPlans(walls)
+    const move = prepare(...walls)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    const x = id === 'left' ? 0 : 8
+    for (const d of [-0.5, 0.5]) {
+      const result = move.validate(d)
+      if (result.status !== 'clear') throw new Error(result.reason)
+      expect(result.replacements).toHaveLength(3)
+      for (const wall of walls) {
+        const next = result.replacements.find(/** 按原 ID 对照 */ (node) => node.id === wall.id)
+        if (wall.start[0] !== x && wall.end[0] !== x) {
+          expect(next).toBeUndefined()
+          expect(result.footprints.get(wall.id)).toEqual(before.get(wall.id))
+          continue
+        }
+        for (const key of ['start', 'end'] as const) {
+          const [u, z] = wall[key]
+          expect(next?.[key]).toEqual([u === x ? x + (x ? -d : d) : u, z])
+        }
+      }
+    }
+    for (const d of [3.8, 4, 4.5]) expect(move.validate(d).status).toBe('invalid')
+    for (const offset of [0.25, 0.57]) {
+      const block = obstacle(x ? x + offset : -offset, -0.08)
+      const blocked = prepare(...walls, block)
+      if (blocked.status !== 'ready') throw new Error(blocked.reason)
+      expect(blocked.validate(-0.5)).toMatchObject({ status: 'conflict', nodeId: block.id })
+    }
+  }
+})
+
 test('A7 整边共墙按原 ID 只动五面，方向和枚举顺序不改变两侧接缝', /** 分别推向两个围合区，核对外边和墙带 */ () => {
   for (const reverse of [false, true]) {
     const walls = sharedRectangles()

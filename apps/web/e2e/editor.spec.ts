@@ -1312,7 +1312,19 @@ test('S3-A9 相邻矩形外角双视口拖动，远端接缝同步且一次撤�
   const original = await geometry()
   await plan.click({ position: { x: 230, y: 361 } })
   await expect(page.locator('[data-edit-endpoint]')).toHaveCount(4)
-  await expect(page.locator('[data-move-face]')).toHaveCount(0)
+  await expect(page.locator('[data-move-face]')).toHaveCount(4)
+  const arrow = plan.locator('[data-move-face="A"]')
+  await arrow.hover()
+  const bounds = (await arrow.boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 + 18, { steps: 4 })
+  await expect.poll(/** 等待双视口同步外墙草稿 */ async () => {
+    const preview = await geometry()
+    return Object.keys(original).filter(/** id 仅外边和两臂改变 */ (id) => preview[id] !== original[id])
+  }).toHaveLength(3)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect.poll(geometry).toEqual(original)
   for (const view of [plan, scene]) {
     const grip = view.locator('[data-edit-endpoint="end"]')
     if (view === scene) {

@@ -127,6 +127,8 @@ function prepareEndMove(
       return { status: 'invalid' as const, reason: '两侧邻墙须朝同一侧延伸' }
     const right = isRightAngle(main.normal, side.normal)
     const farRight = !!back && isRightAngle(back.normal, side.normal)
+    if (corner.branched && (!right || !farRight))
+      return { status: 'invalid' as const, reason: '远端共墙暂仅支持矩形外墙推移' }
     oblique ||= !right || (!!back && !farRight)
     /* 凸四边形的对边按主墙起点侧到终点侧定向 */
     if (back) {
@@ -273,11 +275,20 @@ export function prepareWallCornerMove(
   const passive = 'passive' in prepared ? prepared.passive : undefined
   const oblique = 'oblique' in prepared && prepared.oblique
   const shared = 'fixed' in prepared
-  const fixed = shared
-    ? prepared.fixed
-    : (corner?.chain ?? (corner?.opposite ? [corner.opposite] : []))
+  let fixed = shared ? prepared.fixed : (corner?.chain ?? (corner?.opposite ? [corner.opposite] : []))
+  if (corner?.branched) {
+    /* 只在按下时核对两侧闭环，预览保留共墙和远侧三墙参与收口 */
+    const group = prepareSharedWallMove(corner.opposite, snapshot, nodesByLevel, footprints)
+    if (group?.status !== 'ready' || !group.whole || group.fixed.length !== 2 || !group.fixed.includes(wall))
+      return { status: 'invalid' as const, reason: '外围墙需要两个完整的无分支四边形共用一面墙' }
+    fixed = [corner.opposite, ...group.neighbors, ...group.fixed].filter(
+      /** source 排除已由主墙规划伸缩的两臂和主墙自身 */ (source) =>
+        source !== wall && !neighbors.includes(source),
+    )
+  }
+  const sharedJoins = shared || corner?.branched
   if (
-    shared &&
+    sharedJoins &&
     [wall, ...neighbors, ...fixed].some(
       /** source 的原墙面若已截短，推移会改变未参与写入的对边 */ (source) =>
         !hasFullFaces(source, footprints.get(source.id), true),
@@ -332,14 +343,14 @@ export function prepareWallCornerMove(
         return { status: 'invalid' as const, reason: '无法生成有效的接角轮廓' }
       if (oblique && !hasFullFaces(candidate, footprint))
         return { status: 'invalid' as const, reason: '墙面净长不足，无法保持完整斜接' }
-      if (shared || corner?.chain) {
+      if (sharedJoins || corner?.chain) {
         const original: WallFootprint | undefined = footprints.get(candidate.id)
         const ids = original?.joinedWallIds
         if (
           !ids ||
           ids.size !== footprint.joinedWallIds?.size ||
           [...ids].some(/** id 必须仍在同一接缝 */ (id) => !footprint.joinedWallIds?.has(id)) ||
-          (shared && !hasFullFaces(candidate, footprint, true))
+          (sharedJoins && !hasFullFaces(candidate, footprint, true))
         )
           return {
             status: 'invalid' as const,
@@ -366,7 +377,7 @@ export function prepareWallCornerMove(
     for (const candidate of replacements) {
       const footprint = joined.get(candidate.id)!
       /* 凹闭环或共墙任一侧非邻边贴合都会切断通道或合死凹口 */
-      if (corner?.concave || (shared && prepared.whole)) {
+      if (corner?.concave || corner?.branched || (shared && prepared.whole)) {
         for (const other of local) {
           if (other.id === candidate.id || footprint.joinedWallIds?.has(other.id)) continue
           if (wallOutlinesTouch(footprint.outer, joined.get(other.id)!.outer))

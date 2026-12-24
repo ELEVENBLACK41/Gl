@@ -1,7 +1,7 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
 /* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
-import { createWallCurveValidator, createWallNode, wallDefinition } from '@gl/architecture'
+import { createWallCurveValidator, createWallNode, type WallNode, wallDefinition } from '@gl/architecture'
 import {
   CONTACT_TOLERANCE,
   checkFloorPlacement,
@@ -619,7 +619,8 @@ test('A9 相邻矩形外角联动，两墙共用落点，远端 T 接只更新�
   expect(operations.commitWallJointMove(before, top.id, 'end', [0, 0])).toBe(false)
   expect(operations.commitWallJointMove(before, shared.id, 'end', [1, 3])).toBe(false)
   expect(publish).not.toHaveBeenCalled()
-  expect(drag.start('A', drag.end, 'move')).toBe(false)
+  expect(drag.start('A', drag.end, 'move')).toBe(true)
+  drag.cancel()
   expect(drag.startEndpoint('end', drag.end)).toBe(true)
   drag.setSnapping({ mode: 'grid', step: 0.5 })
   drag.endEndpoint([5.54, 0.46], false)
@@ -640,6 +641,36 @@ test('A9 相邻矩形外角联动，两墙共用落点，远端 T 接只更新�
   expect(reverse.startEndpoint('start', reverse.end)).toBe(true)
   reverse.endEndpoint([6, 0], true)
   expect(restored.getState().nodes).toEqual(before.nodes)
+})
+
+test('A9-1 上下外墙分别推移只发布三墙，撤销重做保持七个 ID', /** 每次从齐平双矩形开始 */ () => {
+  for (const z of [-3, 3]) {
+    const { level, registry, store, operations } = session()
+    for (const start of [-3, 0])
+      expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, start], [4, start + 3])).toBeNull()
+    const before = store.getState()
+    const walls = getSceneLevels(before, registry, level).levelNodes.filter(
+      /** 仅统计正式墙 */ (node) => node.type === wallDefinition.type,
+    ) as WallNode[]
+    expect(walls).toHaveLength(7)
+    const outer = walls.find(/** 按外边位置选择 */ (wall) => wall.start[1] === z && wall.end[1] === z)!
+    const publish = vi.fn()
+    const stop = store.subscribe(publish)
+    expect(operations.commitWallCornerMove(before, outer.id, 2.8)).toBe(false)
+    expect(operations.commitWallCornerMove(before, outer.id, 0.5)).toBe(true)
+    expect(publish).toHaveBeenCalledTimes(1)
+    stop()
+    const after = store.getState()
+    expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes))
+    for (const wall of walls) {
+      /** point 仅在外边上时向共墙收进半米 */
+      function shifted(point: WallNode['start']) {
+        return point[1] === z ? [point[0], z - Math.sign(z) * 0.5] : point
+      }
+      expect(after.nodes[wall.id]).toEqual({ ...wall, start: shifted(wall.start), end: shifted(wall.end) })
+    }
+    expectHistoryRoundTrip(store, [before, after])
+  }
 })
 
 test('A4 矩形推边共用两端预览，对边不写入且三墙只发布一次', /** 失败、取消、历史、重开和过期操作 */ () => {
