@@ -1,5 +1,5 @@
 /** 验证场景加载、正式提交、快照引用与文档历史 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import { expect, test, vi } from 'vitest'
 import {
@@ -224,6 +224,92 @@ test('跨类型批量提交、撤销和重做同步发布原始快照与历史�
   unsubscribe()
   store.undo()
   expect(notify).toHaveBeenCalledTimes(3)
+})
+
+/** 未改动的节点也要按最终候选核对引用，模拟领域注册的关联规则 */
+function createLinkedStore() {
+  const local = new NodeRegistry()
+  local.register({
+    type: 'test',
+    schema: BaseNodeSchema,
+    /** node 的 linked 必须能在 document 定位，失效时交给 context 报错 */
+    validateRelations(node, document, context) {
+      if (typeof node.linked === 'string' && !Object.hasOwn(document.nodes, node.linked))
+        context.addIssue({ code: 'custom', message: '关联节点不存在' })
+    },
+  })
+  const input = readScene(['root', 'child', 'constructor'])
+  input.nodes.child.linked = 'old'
+  input.nodes.old = { id: 'old', type: 'test', parentId: null }
+  input.rootNodeIds.unshift('old')
+  return createSceneStore(input, local)
+}
+
+/** 同一批移除旧根、更新关联并增加新根，历史直接恢复对应快照 */
+test('A9-3 增删改一次发布，撤销重做恢复根索引和节点引用', () => {
+  const store = createLinkedStore()
+  const before = store.getState()
+  const notify = vi.fn()
+  store.subscribe(notify)
+  const result = store.applyNodeChanges(
+    [{ id: 'new', type: 'test', parentId: null }],
+    [{ ...before.nodes.child!, linked: 'new' }],
+    ['old', 'constructor'],
+  )
+  if (!result.success) throw result.error
+  const after = result.data
+  expect(after.rootNodeIds).toEqual(['root', 'new'])
+  expect(Object.keys(after.nodes).sort()).toEqual(['child', 'new', 'root'])
+  expect(after.nodes.child?.linked).toBe('new')
+  expect(after.nodes.root).toBe(before.nodes.root)
+  expect(notify).toHaveBeenCalledTimes(1)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(after)
+  expect(notify).toHaveBeenCalledTimes(3)
+})
+
+/** 删除必须显式列出子节点，不能隐式级联或跳过纯删除 */
+test('A9-3 纯删除父子节点保留其他根，空批次不产生历史', () => {
+  const store = createLinkedStore()
+  const before = store.getState()
+  expect(store.applyNodeChanges([], [], []).success).toBe(true)
+  expect(store.getState()).toBe(before)
+  expect(store.applyNodeChanges([], [], ['root', 'child', 'constructor']).success).toBe(true)
+  expect(store.getState().rootNodeIds).toEqual(['old'])
+  expect(Object.keys(store.getState().nodes)).toEqual(['old'])
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
+  expect(store.undo()).toBe(false)
+})
+
+/** 失败时不发布中间结果，也不能清空之前的重做分支 */
+test('A9-3 重复、互斥、缺失 ID 及孤儿和悬空引用均零写入', () => {
+  const store = createLinkedStore()
+  store.updateNode('child', { label: '待重做' })
+  const future = store.getState()
+  store.undo()
+  const before = store.getState()
+  const status = store.getHistoryState()
+  const notify = vi.fn()
+  store.subscribe(notify)
+  const added = { id: 'new', type: 'test', parentId: 'root' }
+  const changed = { ...before.nodes.child!, label: '修改' }
+  for (const result of [
+    store.applyNodeChanges([added], [changed], ['constructor', 'constructor']),
+    store.applyNodeChanges([added], [changed], ['new']),
+    store.applyNodeChanges([{ ...added, id: 'constructor' }], [changed], ['constructor']),
+    store.applyNodeChanges([added], [changed], ['child']),
+    store.applyNodeChanges([added], [changed], ['toString']),
+    store.applyNodeChanges([], [], ['root']),
+    store.applyNodeChanges([], [], ['old']),
+  ]) expect(result.success).toBe(false)
+  expect(notify).not.toHaveBeenCalled()
+  expect(store.getState()).toBe(before)
+  expect(store.getHistoryState()).toBe(status)
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(future)
 })
 
 /** 同一回调沿用 Zustand 的去重规则，任一取消函数都能移除该订阅 */

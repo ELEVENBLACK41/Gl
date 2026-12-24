@@ -859,6 +859,41 @@ test('A8-3 矩形对角线两端都是固定转角，不能按共墙平推', /**
   expect(result).toMatchObject({ status: 'invalid', reason: expect.stringContaining('转角') })
 })
 
+test('A9-4 齐平外墙只推选中段，两向补墙且固定同轴邻段', /** 共墙竖直，左下边向下外推、向上内收 */ () => {
+  for (const reverse of [false, true]) {
+    const walls = sharedRectangles().map(/** 选中左侧底边 */ (wall) => ({
+      ...wall,
+      id: wall.id === 'main' ? 'shared' : wall.id === 'bottom' ? 'main' : wall.id,
+      start: reverse ? wall.end : wall.start,
+      end: reverse ? wall.start : wall.end,
+    }))
+    if (reverse) walls.reverse()
+    const move = prepare(...walls)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    const sign = reverse ? -1 : 1
+    expect(move.validate(0).status).toBe('unchanged')
+    for (const d of [-0.5, 0.5]) {
+      const result = move.validate(sign * d)
+      if (result.status !== 'clear') throw new Error(result.reason)
+      expect(result.footprints.size).toBe(8)
+      expect(result.addition?.id).toBeDefined()
+      expect([result.addition?.start, result.addition?.end]).toEqual(
+        reverse ? [[4, Math.max(d, 0)], [4, Math.min(d, 0)]] : [[4, Math.min(d, 0)], [4, Math.max(d, 0)]],
+      )
+      expect(result.replacements.map(/** 原 ID */ (node) => node.id).sort()).toEqual(
+        d > 0 ? ['left', 'main', 'shared'] : ['left', 'main'],
+      )
+    }
+    for (const d of [0.005, -0.1, 2.8, 3.5]) expect(move.validate(sign * d).status).toBe('invalid')
+    const block = obstacle(4, -0.25)
+    const blocked = prepare(...walls, block)
+    if (blocked.status !== 'ready') throw new Error(blocked.reason)
+    expect(blocked.validate(-0.5 * sign)).toMatchObject({ status: 'conflict', nodeId: block.id })
+    expect(prepare(...walls, { id: 'child', parentId: 'shared', type: 'test' }).status).toBe('invalid')
+    expect(prepare(...walls, { ...main, id: 'extra', start: [4, 0], end: [4, -1] }).status).toBe('invalid')
+  }
+})
+
 test('A9-2 已有错台只伸缩原短墙与底边，拒绝回齐和跨点', /** 反转存储方向及枚举顺序后仍从同一物理侧推移 */ () => {
   const points: WallNode['start'][] = [[0, -3], [4, -3], [0, 0], [4, 0], [-0.5, 0], [-0.5, 3], [4, 3]]
   const edges = [

@@ -31,7 +31,7 @@ import {
   wallJunctionTolerance,
   wallOutlinesTouch,
 } from './wall-junctions.js'
-import { prepareSharedWallMove } from './wall-shared-move.js'
+import { hasSegmentJoins, prepareSharedWallMove, prepareWallSegmentMove } from './wall-shared-move.js'
 
 /* 单位方向的舍入容差与接角计算 joinRightAngle 一致 */
 const directionTolerance = 1e-10
@@ -271,6 +271,7 @@ export function prepareWallCornerMove(
   const prepared = corner
     ? prepareEndMove(wall, corner, footprints)
     : (prepareSharedWallMove(wall, snapshot, nodesByLevel, footprints) ??
+      prepareWallSegmentMove(wall, snapshot, nodesByLevel, footprints) ??
       prepareWallBranchMove(wall, nodesByLevel, footprints))
   if (prepared.status !== 'ready') return prepared
   const { neighbors, plan: generate } = prepared
@@ -278,6 +279,7 @@ export function prepareWallCornerMove(
   const passive = 'passive' in prepared ? prepared.passive : undefined
   const oblique = 'oblique' in prepared && prepared.oblique
   const shared = 'fixed' in prepared
+  const segment = 'segment' in prepared
   let fixed = shared ? prepared.fixed : (corner?.chain ?? (corner?.opposite ? [corner.opposite] : []))
   const sharedWall = corner?.branched ? corner.opposite : corner?.step?.shared
   if (sharedWall) {
@@ -312,7 +314,15 @@ export function prepareWallCornerMove(
     return { status: 'invalid' as const, reason: '原共墙接角不完整，无法保持两侧墙面' }
 
   /** distance 为当前帧总位移，所有墙组共用无效输入和回原位判定 */
-  function plan(distance: number) {
+  function plan(distance: number):
+    | { status: 'unchanged' }
+    | { status: 'invalid'; reason: string }
+    | {
+        status: 'candidate'
+        replacements: [WallNode, WallNode, ...WallNode[]]
+        addition?: WallNode
+        previewOnly?: WallNode[]
+      } {
     if (!Number.isFinite(distance)) return { status: 'invalid' as const, reason: '推墙距离无效' }
     if (Math.abs(distance) < 1e-6) return { status: 'unchanged' as const }
     return generate(distance)
@@ -343,8 +353,10 @@ export function prepareWallCornerMove(
   function validate(distance: number) {
     const result = plan(distance)
     if (result.status !== 'candidate') return result
-    const { replacements } = result
-    const local = fixed.length ? [...replacements, ...fixed] : replacements
+    const { replacements, addition, previewOnly } = result
+    const affected: typeof replacements = previewOnly ? [...replacements, ...previewOnly] : replacements
+    const candidates = addition ? [...affected, addition] : affected
+    const local = fixed.length ? [...candidates, ...fixed] : candidates
     const joined = buildJoinedWallPlans(local)
     /* 冲突预览也必须保留所有接角，包括邻墙固定端与对边的接缝 */
     for (const candidate of local) {
@@ -359,6 +371,12 @@ export function prepareWallCornerMove(
       if (oblique && !hasFullFaces(candidate, footprint))
         return { status: 'invalid' as const, reason: '墙面净长不足，无法保持完整斜接' }
       if (sharedJoins || corner?.chain) {
+        /* 补墙改变了原 T 接，按候选的精确端点复核实际接缝，未动的远端继续核对原轮廓 */
+        if (addition && (moving.has(candidate.id) || candidate === addition)) {
+          if (!hasFullFaces(candidate, footprint) || !hasSegmentJoins(candidate, local, footprint.joinedWallIds))
+            return { status: 'invalid' as const, reason: '连接墙过短或接角不完整' }
+          continue
+        }
         const original: WallFootprint | undefined = footprints.get(candidate.id)
         const ids = original?.joinedWallIds
         if (
@@ -388,8 +406,8 @@ export function prepareWallCornerMove(
 
     occupancy ??= collectObstacles()
     const { obstacles, planarArcs } = occupancy
-    const preview = { replacements, footprints: joined }
-    for (const candidate of replacements) {
+    const preview = { replacements, affected, addition, footprints: joined }
+    for (const candidate of candidates) {
       const footprint = joined.get(candidate.id)!
       /* 凹闭环或共墙任一侧非邻边贴合都会切断通道或合死凹口 */
       if (corner?.concave || sharedWall || (shared && prepared.whole)) {
@@ -462,5 +480,5 @@ export function prepareWallCornerMove(
     return { ...preview, status: 'clear' as const }
   }
 
-  return { status: 'ready' as const, neighbor: neighbors[0]!, neighbors, roles, plan, validate }
+  return { status: 'ready' as const, neighbor: neighbors[0]!, neighbors, roles, segment, plan, validate }
 }

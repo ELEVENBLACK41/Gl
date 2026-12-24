@@ -1287,6 +1287,63 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle', 'Pentagon', 'L'] as const)
   })
 }
 
+/** page 从齐平七墙分别在两侧推移，临时连接墙只在确认后进入正式拾取 */
+test('S3-A9-4 单段推移双向补墙，取消与历史不残留草稿', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const [x, y] of [[177, 343], [319, 450], [177, 450], [319, 557]] as const)
+    await plan.click({ position: { x, y } })
+  await page.keyboard.press('Escape')
+  const paths = plan.locator('[data-plan-node-id] path')
+  const bridge = plan.locator('[data-wall-bridge]')
+  await expect(paths).toHaveCount(7)
+  await plan.click({ position: { x: 177, y: 505 } })
+  for (const [view, dx, cancel] of [[plan, -18, true], [plan, 18, false], [scene, -18, false]] as const) {
+    const arrow = view.locator(`[data-move-face="${dx < 0 ? 'B' : 'A'}"]`)
+    await arrow.hover()
+    const rect = (await arrow.boundingBox())!
+    await page.mouse.down()
+    await page.mouse.move(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2, { steps: 4 })
+    await expect(bridge).toBeVisible()
+    await expect(paths).toHaveCount(7)
+    /* 逐点比较楼层坐标，排除选中描边和视口布局对屏幕包围盒的影响 */
+    const draft = (await bridge.getAttribute('points'))!.split(/[ ,]+/).map(Number)
+    await expect(page.getByRole('status').filter({ hasText: '单段推移并补墙' })).toContainText('0.500 m')
+    if (cancel) {
+      const snap = page.getByRole('group', { name: '摆放吸附' })
+      await page.keyboard.press('Shift')
+      await expect(snap.getByRole('button', { name: '对齐线' })).toBeVisible()
+      await page.mouse.move(rect.x + rect.width / 2 - 1, rect.y + rect.height / 2)
+      await expect(bridge).toHaveCount(0)
+      await expect(page.getByRole('status').filter({ hasText: '单段推移并补墙' })).toContainText('0.000 m')
+      await page.keyboard.down('Alt')
+      await expect(page.getByRole('status').filter({ hasText: '连接墙过短' })).toBeVisible()
+      await page.keyboard.up('Alt')
+      await expect(page.getByRole('status').filter({ hasText: '单段推移并补墙' })).toContainText('0.000 m')
+      await page.keyboard.press('Shift')
+      await page.keyboard.press('Shift')
+      await expect(snap.getByRole('button', { name: '网格吸附' })).toBeVisible()
+      await page.mouse.move(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2)
+      await expect(bridge).toBeVisible()
+    }
+    if (cancel) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(bridge).toHaveCount(0)
+    if (!cancel) {
+      await expect(paths).toHaveCount(8)
+      const added = (await paths.last().getAttribute('d'))!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+      expect(added).toEqual(draft)
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+    }
+    await expect(paths).toHaveCount(7)
+  }
+})
+
 /** page 画出左凸错台，平面取消后从三维确认，核对原八面墙及一步撤销 */
 test('S3-A9-2 已有错台双视口推墙只改三面', async ({ page }) => {
   await page.goto('/editor')

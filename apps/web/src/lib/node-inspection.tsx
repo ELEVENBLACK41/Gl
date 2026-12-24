@@ -13,7 +13,7 @@ import {
   type WallNode,
   WallNodeSchema,
 } from '@gl/architecture'
-import { getWallSelection, WallPlanSelection, WallSceneSelection } from '@gl/architecture/render'
+import { getWallSelection, WallPlanSelection, WallRenderer, WallSceneSelection } from '@gl/architecture/render'
 import {
   type FloorAlignmentGuide,
   type FloorPlanPolygon,
@@ -270,6 +270,7 @@ function WallCurveEditor({
 
 type WallDisplay = {
   node: SceneSnapshot['nodes'][string]
+  bridge?: { node: WallNode; footprint: FloorPlanPolygon }
   jointPreview?: ReadonlyMap<string, ReturnType<MeshPreviewSource['getSnapshot']>>
   linked?: readonly { node: WallNode; footprint?: FloorPlanPolygon; stroke?: string }[]
   footprint?: FloorPlanPolygon
@@ -328,18 +329,22 @@ function createCornerResize(
       const result = corner!.validate(distance)
       if (result.status === 'unchanged') return initial
       if (result.status === 'invalid') return { ...initial, reason: result.reason }
-      const [node, ...linked] = result.replacements
+      const [node, ...linked] = result.affected
+      const bridge = result.addition
+        ? { node: result.addition, footprint: result.footprints.get(result.addition.id)! }
+        : undefined
       const footprint = result.footprints.get(node.id)
-      const selection = getWallSelection(node, footprint, ids)
+      const selection = getWallSelection(node, footprint, bridge ? undefined : ids)
       if (!selection) return { ...initial, reason: '无法计算接角尺寸' }
       const conflict = result.status === 'conflict' ? result : undefined
       const reason = conflict
-        ? `${conflict.wallId === node.id ? '主墙' : '邻墙'}受阻 · ${conflict.reason}，请回拖`
+        ? `${conflict.wallId === node.id ? '主墙' : conflict.wallId === bridge?.node.id ? '连接墙' : '邻墙'}受阻 · ${conflict.reason}，请回拖`
         : undefined
       return {
         node,
         selection,
         footprint,
+        bridge,
         distance,
         reason,
         conflictId: conflict?.nodeId,
@@ -407,6 +412,8 @@ function createCornerResize(
         }
       }
     },
+    undefined,
+    corner?.segment,
   )
   const related = new Map<string, MeshPreviewSource>()
   for (const [index, neighbor] of [...neighbors].entries()) {
@@ -502,7 +509,8 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       )
     : undefined
   const roles = corner?.status === 'ready' ? corner.roles : undefined
-  const branchLabels = roles && linkedWalls?.map(
+  const segment = corner?.status === 'ready' && corner.segment
+  const branchLabels = segment ? ['底边伸缩', '共墙内收时缩短', '同轴邻段固定'] : roles && linkedWalls?.map(
     /** side 对应固定的预览订阅顺序 */ (side) => {
       const role = roles.get(side.id)
       const action = role === 'translate' ? '同轴联动' : role === 'fixed' ? '端点固定' : '伸缩'
@@ -655,7 +663,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       disabledReason: relation.independent
         ? undefined
         : corner?.status === 'ready'
-          ? '请拖动墙面箭头，邻墙将同步伸缩'
+          ? segment ? '拖动墙面箭头只推选中段，自动补连接墙' : '请拖动墙面箭头，邻墙将同步伸缩'
           : joints.start || joints.end
             ? '请拖动公共角，当前连接不支持整墙平移'
             : relation.hasAttachments
@@ -703,7 +711,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             : reason && selection === initial.selection
               ? reason
               : action === 'move'
-                ? `墙体平移 ${Math.abs(distance).toFixed(3)} m · ${reason ?? '松手确认'}`
+                ? `${segment ? '单段推移并补墙' : '墙体平移'} ${Math.abs(distance).toFixed(3)} m · ${reason ?? '松手确认'}`
                 : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
         </span>
       ),
@@ -711,8 +719,17 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     /** view 提供本帧平面比例、朝向和可见区域 */
     plan: (view) =>
       display(
-        /** selection 提供同一墙带与手柄位置 */ ({ selection, reason, guides, cursor, action }) => (
+        /** selection 提供同一墙带与手柄位置，bridge 是尚未提交的连接墙 */ ({ selection, reason, guides, cursor, action, bridge }) => (
           <>
+            {bridge && (
+              <polygon
+                data-wall-bridge={bridge.node.id}
+                points={bridge.footprint.outer.join(' ')}
+                fill={reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)'}
+                fillOpacity={0.55}
+                pointerEvents="none"
+              />
+            )}
             {/* 墙带斜线、端点和长度标注 */}
             <WallPlanSelection
               selection={selection}
@@ -762,8 +779,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     /** palette 提供主题颜色，reference 为标注提供世界参考 */
     scene: (palette, reference) =>
       display(
-        /** selection 同时控制端棱和侧面圆点 */ ({ selection, reason, guides, grid, cursor, action }) => (
+        /** selection 控制端棱与圆点，bridge 和平面共用同一份接角 */ ({ selection, reason, guides, grid, cursor, action, bridge }) => (
           <>
+            {/* 临时连接墙不参与三维拾取 */}
+            {bridge && <WallRenderer node={bridge.node} footprint={bridge.footprint} preview />}
             {/* 端点网格沿用楼层局部坐标 */}
             {grid && (
               <PlacementGrid

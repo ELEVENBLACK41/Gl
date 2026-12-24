@@ -1,5 +1,5 @@
 /** 管理场景文档的校验、不可变快照、编辑历史与原子发布 */
-/* 最后修改时间：2026-12-17；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import { createHistoryAdapter, type HistoryState } from 'history-adapter'
 import { freeze, type Immutable } from 'immer'
@@ -53,7 +53,7 @@ function sameNodeValue(previous: unknown, next: unknown): boolean {
   return true
 }
 
-/* 用 nodeId 定位新增失败的节点，code 和 message 分别供调用方判断和展示 */
+/** 用 nodeId 定位批量变更失败的节点，code 和 message 分别供调用方判断和展示 */
 function rejectNodeAddition(nodeId: string, code: string, message: string) {
   return {
     success: false as const,
@@ -126,18 +126,18 @@ export function createSceneStore(initialDocument: unknown, registry: NodeRegistr
     return snapshot
   }
 
-  /* additions 新增节点，replacements 替换已有节点内容，两者在同一候选文档内校验和发布 */
+  /** additions 新增节点，replacements 替换已有节点，deletionIds 显式列出待删节点，整批校验后一次发布 */
   function applyNodeChanges(
     additions: readonly SceneDocument['nodes'][string][],
     replacements: readonly SceneDocument['nodes'][string][],
+    deletionIds: readonly string[] = [],
   ): { success: true; data: SceneSnapshot } | { success: false; error: z.ZodError } {
     const document = getState()
-    if (additions.length === 0 && replacements.length === 0)
+    if (additions.length === 0 && replacements.length === 0 && deletionIds.length === 0)
       return { success: true, data: document }
 
     /* 无原型索引使特殊 ID 也按普通键写入，同一索引同时检查存量与批内重复 */
     const nodes: SceneDocument['nodes'] = Object.assign(Object.create(null), document.nodes)
-    const rootNodeIds = [...document.rootNodeIds]
     const changedIds = new Set<string>()
     for (const node of replacements) {
       const original = Object.hasOwn(nodes, node.id) ? nodes[node.id] : undefined
@@ -156,8 +156,18 @@ export function createSceneStore(initialDocument: unknown, registry: NodeRegistr
       changedIds.add(node.id)
       nodes[node.id] = node
     }
+    /* 只删除明确指定的原节点，保留子节点和领域引用供最终文档校验 */
+    for (const id of deletionIds) {
+      if (changedIds.has(id) || !Object.hasOwn(document.nodes, id))
+        return rejectNodeAddition(id, 'invalid_deletion', '删除目标须存在、唯一且不能同时替换')
+      changedIds.add(id)
+      delete nodes[id]
+    }
+    const rootNodeIds = deletionIds.length
+      ? document.rootNodeIds.filter(/** id 按原顺序保留未删除的根 */ (id) => Object.hasOwn(nodes, id))
+      : [...document.rootNodeIds]
     for (const node of additions) {
-      if (Object.hasOwn(nodes, node.id)) {
+      if (Object.hasOwn(nodes, node.id) || changedIds.has(node.id)) {
         return rejectNodeAddition(node.id, 'duplicate_node_id', `节点 ID「${node.id}」已存在`)
       }
       changedIds.add(node.id)

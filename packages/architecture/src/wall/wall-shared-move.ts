@@ -18,6 +18,19 @@ function samePoint(a: FloorPlanPoint, b: FloorPlanPoint) {
   return a[0] === b[0] && a[1] === b[1]
 }
 
+/** 补墙后按 group 的真实端点核对 wall 的新接缝 joined，不允许漏接或新增墙身交点 */
+export function hasSegmentJoins(wall: WallNode, group: readonly WallNode[], joined?: ReadonlySet<string>) {
+  if (!joined) return false
+  for (const other of group) {
+    if (other === wall) continue
+    const touches =
+      samePoint(wall.start, other.start) || samePoint(wall.start, other.end) ||
+      samePoint(wall.end, other.start) || samePoint(wall.end, other.end)
+    if (touches !== joined.has(other.id)) return false
+  }
+  return true
+}
+
 /** wall 为选中的公共段，snapshot、nodesByLevel 和 footprints 来自同一份正式文档 */
 export function prepareSharedWallMove(
   wall: WallNode,
@@ -222,4 +235,81 @@ export function prepareSharedWallMove(
   }
 
   return { status: 'ready' as const, neighbors: moving.slice(1), fixed, roles, plan, whole }
+}
+
+/** wall 是正式外墙段，snapshot、nodesByLevel 和 footprints 共用按下时的墙网，仅识别齐平双矩形 */
+export function prepareWallSegmentMove(
+  wall: WallNode,
+  snapshot: SceneSnapshot,
+  nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
+  footprints: ReadonlyMap<string, FloorPlanPolygon>,
+) {
+  /** source 按正式接角取邻墙 ID，不把临时切点当作可推墙段 */
+  function joined(source: WallNode) {
+    const plan: WallFootprint | undefined = footprints.get(source.id)
+    return plan?.joinedWallIds
+  }
+  const ids = joined(wall)
+  if (ids?.size !== 3) return
+  const adjacent = Array.from(ids, /** id 来自同层正式接角 */ (id) => snapshot.nodes[id] as WallNode)
+  const shared = adjacent.find(/** 共墙两端各有两臂 */ (side) => joined(side)?.size === 4)
+  if (!shared) return
+  const group = prepareSharedWallMove(shared, snapshot, nodesByLevel, footprints)
+  if (group?.status !== 'ready' || !group.whole || group.fixed.length !== 2) return
+  const base = group.fixed.find(/** 本侧对边连接主墙远端 */ (side) => ids.has(side.id))
+  const aligned = group.neighbors.find(/** 同一 T 点的另一臂 */ (side) => ids.has(side.id))
+  const axis = getWallGeometry(wall)
+  if (!base || !aligned || !axis || !group.neighbors.includes(wall)) return
+  const [nx, nz] = axis.normal
+  for (const side of [shared, ...group.neighbors, ...group.fixed]) {
+    const geometry = getWallGeometry(side)
+    if (!geometry || side.thickness !== wall.thickness) return
+    const [x, z] = geometry.normal
+    const transverse = group.fixed.includes(side) || side === shared
+    if (Math.abs(transverse ? nx * x + nz * z : nx * z - nz * x) > 1e-10) return
+  }
+  const atStart = samePoint(wall.start, shared.start) || samePoint(wall.start, shared.end)
+  const joint = atStart ? wall.start : wall.end
+  const far = atStart ? wall.end : wall.start
+  const sharedEnd = samePoint(shared.start, joint) ? 'start' : 'end'
+  const baseEnd = samePoint(base.start, far) ? 'start' : 'end'
+  const opposite = sharedEnd === 'start' ? shared.end : shared.start
+  const width = (opposite[0] - joint[0]) * nx + (opposite[1] - joint[1]) * nz
+  const neighbors = [base, shared, aligned]
+  const fixed = [...group.neighbors, ...group.fixed].filter(
+    /** side 为未参与本次接角变化的三面墙 */ (side) => side !== wall && !neighbors.includes(side),
+  )
+  let id = `preview:${wall.id}`
+  while (Object.hasOwn(snapshot.nodes, id)) id += ':'
+
+  /** distance 为原墙法向总位移，内收时拆出共墙原端，外推时沿共墙原方向续接 */
+  const plan = (distance: number) => {
+    const inward = distance * Math.sign(width)
+    if (Math.abs(width) - inward <= wall.thickness + wallJunctionTolerance)
+      return { status: 'invalid' as const, reason: '推墙后没有净宽或越过对边' }
+    /** point 是主墙的原始端点，两条伸缩墙复用移动后的同一坐标 */
+    function shift(point: FloorPlanPoint): [number, number] {
+      return [point[0] + nx * distance, point[1] + nz * distance]
+    }
+    const moved = { ...wall, start: shift(wall.start), end: shift(wall.end) }
+    const next = atStart ? moved.start : moved.end
+    const bottom = { ...base, [baseEnd]: atStart ? moved.end : moved.start }
+    const forward = (sharedEnd === 'start') === (inward > 0)
+    /* 只继承续接边界的尺寸和饰面，不复制挂载或节点身份 */
+    const addition: WallNode = {
+      id, type: shared.type, parentId: shared.parentId,
+      height: shared.height, thickness: shared.thickness,
+      start: forward ? joint : next, end: forward ? next : joint,
+      ...('finish' in shared ? { finish: shared.finish } : {}),
+    }
+    const replacements: [WallNode, WallNode, ...WallNode[]] = [moved, bottom]
+    /* 中心线固定的墙也要用新轮廓预览，但不进入正式替换列表 */
+    const previewOnly = [{ ...aligned }]
+    if (inward > 0) replacements.push({ ...shared, [sharedEnd]: next })
+    else previewOnly.unshift({ ...shared })
+    if (hasShortPart([addition, ...replacements]))
+      return { status: 'invalid' as const, reason: '连接墙或余段不足 1 厘米' }
+    return { status: 'candidate' as const, replacements, addition, previewOnly }
+  }
+  return { status: 'ready' as const, neighbors, fixed, plan, whole: true, segment: true }
 }

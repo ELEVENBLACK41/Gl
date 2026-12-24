@@ -118,11 +118,32 @@ export function FaceResizeHandles({
     measure: Measure,
     action: 'resize' | 'move',
   ) {
+    let last: Pointer = event.nativeEvent
+    /** keyEvent 让静止指针按 Alt 的最新状态重新测量 */
+    function changeFree(keyEvent: KeyboardEvent) {
+      if (keyEvent.key !== 'Alt' || keyEvent.repeat) return
+      keyEvent.preventDefault()
+      source.move(/** 沿用最后一次投影 */ () => measure(last), keyEvent.altKey)
+    }
     captureHandle(
       event,
-      /** release 负责取消原生捕获 */ (release) => source.start(face, release, action),
-      /** pointer 相对起点测量 */ (pointer) => source.move(/** 按帧投影 */ () => measure(pointer)),
-      /** pointer 为空时取消 */ (pointer) => source.end(pointer && measure(pointer)),
+      /** release 负责取消原生捕获 */ (release) => {
+        if (!source.start(face, release, action)) return false
+        if (source.usesSnapping()) {
+          window.addEventListener('keydown', changeFree)
+          window.addEventListener('keyup', changeFree)
+        }
+        return true
+      },
+      /** pointer 相对起点测量 */ (pointer) => {
+        last = pointer
+        source.move(/** 按帧投影 */ () => measure(pointer), pointer.altKey)
+      },
+      /** pointer 为空时取消 */ (pointer) => {
+        window.removeEventListener('keydown', changeFree)
+        window.removeEventListener('keyup', changeFree)
+        source.end(pointer && measure(pointer), pointer?.altKey)
+      },
     )
   }
 

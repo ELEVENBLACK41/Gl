@@ -643,6 +643,59 @@ test('A9 相邻矩形外角联动，两墙共用落点，远端 T 接只更新�
   expect(restored.getState().nodes).toEqual(before.nodes)
 })
 
+test('A9-4 齐平处只推下段，确认时只分配一个 ID，八墙一次发布', /** 外推与内收分别从相同七墙场景开始 */ () => {
+  for (const d of [-0.5, 0.5]) {
+    const { level, registry, store, operations } = session()
+    for (const z of [-3, 0])
+      expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+    const before = store.getState()
+    const levels = getSceneLevels(before, registry, level)
+    const walls = levels.levelNodes.filter(/** 本层正式墙 */ (node) => node.type === wallDefinition.type) as WallNode[]
+    expect(walls).toHaveLength(7)
+    const outer = walls.find(/** CE 左下段 */ (wall) =>
+      wall.start[0] === 0 && wall.end[0] === 0 && wall.start[1] === 3,
+    )!
+    const notify = vi.fn()
+    const stop = store.subscribe(notify)
+    const mint = vi.spyOn(globalThis.crypto, 'randomUUID')
+    try {
+      const drag = inspectNode(outer, levels, operations)!.resize!
+      expect(drag.start('A', drag.end, 'move')).toBe(true)
+      drag.cancel()
+      for (const invalid of [0, 0.005, 4])
+        expect(operations.commitWallCornerMove(before, outer.id, invalid)).toBe(false)
+      expect(mint).not.toHaveBeenCalled()
+      expect(notify).not.toHaveBeenCalled()
+      expect(operations.commitWallCornerMove(before, outer.id, d)).toBe(true)
+      expect(operations.commitWallCornerMove(before, outer.id, d)).toBe(false)
+      expect(mint).toHaveBeenCalledTimes(1)
+      expect(notify).toHaveBeenCalledTimes(1)
+    } finally {
+      mint.mockRestore()
+      stop()
+    }
+    const after = store.getState()
+    const added = Object.values(after.nodes).filter(/** 仅一段新墙 */ (node) => !before.nodes[node.id])
+    expect(added).toHaveLength(1)
+    const bridge = wallDefinition.schema.parse(added[0])
+    expect(bridge.id).toMatch(/^wall_/)
+    expect([bridge.start, bridge.end]).toEqual(expect.arrayContaining([[0, 0], [d, 0]]))
+    for (const wall of walls) {
+      /** point 只允许 CE、EF 和内收时的 CD 移动原端点 */
+      function shift(point: WallNode['start']) {
+        if (point[0] !== 0) return point
+        if (wall === outer || point[1] === 3 || (d > 0 && wall.start[1] === 0 && wall.end[1] === 0))
+          return [d, point[1]]
+        return point
+      }
+      expect(after.nodes[wall.id]).toEqual({ ...wall, start: shift(wall.start), end: shift(wall.end) })
+    }
+    expectHistoryRoundTrip(store, [before, after])
+    const restored = openSceneFile(serializeSceneFile(after), registry)
+    expect(restored.getState().nodes).toEqual(after.nodes)
+  }
+})
+
 test('A9-2 矩形工具绘制错台后复用短墙，重开可反推', /** 从外凸半米的独立场景分别向两侧推移 */ () => {
   for (const distance of [-0.5, 0.25]) {
     const { level, registry, store, operations } = session()

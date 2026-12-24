@@ -1,7 +1,7 @@
 /** 管理选中构件的侧面、端点或弯曲拖动，合并指针输入并向两侧和属性面板发布同一份预览 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
-import type { FloorPlanPoint, SceneSnapshot } from '@gl/core'
+import { type FloorPlanPoint, resolveFloorAlignment, type SceneSnapshot, snapPointToGrid } from '@gl/core'
 import type { PlanScreenDistance } from '@gl/viewer-web'
 import { useEffectEvent, useLayoutEffect, useSyncExternalStore } from 'react'
 import { createStore } from 'zustand/vanilla'
@@ -25,7 +25,7 @@ type Endpoint = 'start' | 'end'
 type Action = 'resize' | 'move'
 type Display = { node: SceneSnapshot['nodes'][string]; reason?: string; conflictId?: string }
 
-/** initial 为正式显示，prepare 和 confirm 负责侧面编辑，prepareEndpoint 和 prepareCurve 分别准备端点与弯曲手势 */
+/** initial 为正式显示，prepare 和 confirm 负责侧面编辑，prepareEndpoint 和 prepareCurve 准备端点与弯曲，snapMove 让法向位移使用网格步长 */
 export function createFaceResize<T extends Display>(
   initial: T,
   prepare: (face: ResizeFace, action: Action) => (distance: number) => T,
@@ -35,6 +35,7 @@ export function createFaceResize<T extends Display>(
     evaluate: (distance: number) => T
     confirm: (distance: number) => void
   },
+  snapMove = false,
 ) {
   const store = createStore<
     T & { face?: ResizeFace; action?: Action | 'endpoint' | 'curve'; endpoint?: Endpoint }
@@ -55,6 +56,7 @@ export function createFaceResize<T extends Display>(
       }
     | undefined
   let snapping: PlacementSnapping = { mode: 'grid', step: 0.5 }
+  let lastMove: { measure: () => number | null; free: boolean } | undefined
   let lastInput:
     | { measure: () => FloorPlanPoint | null; free: boolean; distance?: EndpointDistance }
     | undefined
@@ -111,14 +113,25 @@ export function createFaceResize<T extends Display>(
     if (point) evaluate(point, settings, free, distance?.()).confirm()
   }
 
-  /** measure 使用冻结的视口投影，帧内仅为最后一次指针输入计算射线 */
-  function move(measure: () => number | null) {
+  /** distance 为法向总位移，free 临时关闭吸附，局部法向轴的零点对应同轴邻段 */
+  function moveDistance(distance: number, free: boolean) {
+    if (!snapMove || free || snapping.mode === 'off') return distance
+    if (snapping.mode === 'lines') {
+      const { offset } = resolveFloorAlignment([[distance, 0]], [[0, 0]], 'snap')
+      return distance + offset[0]
+    }
+    return Math.sign(distance) * snapPointToGrid([Math.abs(distance), 0], snapping.step)[0]
+  }
+
+  /** measure 使用冻结的视口投影，free 指定是否临时关闭吸附 */
+  function move(measure: () => number | null, free = false) {
     if (!active || active.action === 'endpoint') return
-    const { evaluate } = active
+    const { evaluate, action } = active
+    if (snapMove && action === 'move') lastMove = { measure, free }
     schedule(
       /** 投影失败时不生成候选 */ () => {
         const distance = measure()
-        return distance === null ? null : evaluate(distance)
+        return distance === null ? null : evaluate(action === 'move' ? moveDistance(distance, free) : distance)
       },
     )
   }
@@ -142,19 +155,20 @@ export function createFaceResize<T extends Display>(
     )
   }
 
-  /** distance 取松手时的最终测量，取消或无法投影时只清理预览和待执行帧 */
-  function end(distance: number | null = null) {
+  /** distance 和 free 取松手时的最终测量与吸附开关，取消或无法投影时只清理预览和待执行帧 */
+  function end(distance: number | null = null, free = false) {
     if (!active) return
     const gesture = active
     active = undefined
     lastInput = undefined
+    lastMove = undefined
     if (frame !== undefined) cancelAnimationFrame(frame)
     frame = undefined
     latest = undefined
     store.setState(initial, true)
     if (distance === null || gesture.action === 'endpoint') return
     if (gesture.action === 'curve') gesture.confirm(distance)
-    else confirm(gesture.face, distance, gesture.action)
+    else confirm(gesture.face, gesture.action === 'move' ? moveDistance(distance, free) : distance, gesture.action)
   }
 
   return {
@@ -164,10 +178,15 @@ export function createFaceResize<T extends Display>(
     setSnapping(settings: PlacementSnapping) {
       snapping = settings
       if (lastInput) moveEndpoint(lastInput.measure, lastInput.free, lastInput.distance)
+      if (lastMove) move(lastMove.measure, lastMove.free)
     },
     /** 只订阅端点手势的进入和退出 */
     editingEndpoint() {
       return active?.action === 'endpoint'
+    },
+    /** 仅开放网格推移的手势和端点拖动显示吸附工具 */
+    usesSnapping() {
+      return active?.action === 'endpoint' || (snapMove && active?.action === 'move')
     },
     startEndpoint,
     moveEndpoint,
@@ -228,6 +247,7 @@ export function useFaceResize(
     source?.editingEndpoint ?? noBlocker,
     noBlocker,
   )
+  const snappingMove = !editingEndpoint && phase !== 'idle' && source?.usesSnapping()
   const { mode, step } = settings
   useLayoutEffect(
     /** 同步档位，不重建当前捕获 */ () => {
@@ -242,10 +262,10 @@ export function useFaceResize(
     },
   )
   useLayoutEffect(
-    /** 只有活动端点接收吸附快捷键 */ () => {
-      if (editingEndpoint) return listenForSnappingShortcuts(change)
+    /** 仅由当前支持吸附的手势接收快捷键 */ () => {
+      if (editingEndpoint || snappingMove) return listenForSnappingShortcuts(change)
     },
-    [editingEndpoint],
+    [editingEndpoint, snappingMove],
   )
-  return { editingEndpoint, resizing: phase !== 'idle', invalid: phase === 'invalid', conflictId }
+  return { editingEndpoint, snappingMove, resizing: phase !== 'idle', invalid: phase === 'invalid', conflictId }
 }

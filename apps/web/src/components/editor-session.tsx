@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、历史命令、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -238,6 +238,7 @@ function EditableSite({
   const {
     resizing,
     editingEndpoint,
+    snappingMove,
     invalid: resizeInvalid,
     conflictId,
   } = useFaceResize(inspection?.resize, layoutRevision, placement.snapping)
@@ -453,7 +454,7 @@ function EditableSite({
         snapping={
           mesh
             ? toolSession.meshSnapping
-            : editingEndpoint || placement.snapping.showSnapping
+            : editingEndpoint || snappingMove || placement.snapping.showSnapping
               ? placement.snapping
               : null
         }

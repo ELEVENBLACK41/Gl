@@ -1,5 +1,5 @@
 /** 公开文档、节点注册、摆放查询与网格吸附能力 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 export {
   checkFloorPlacement,
@@ -17,9 +17,10 @@ export type {
   FloorPlanRing,
   NodeDefinition,
 } from './registry/types.js'
-export type {
-  FloorAlignmentGuide,
-  FloorAlignmentMode,
+export {
+  type FloorAlignmentGuide,
+  type FloorAlignmentMode,
+  resolveFloorAlignment,
 } from './spatial/alignment/floor-alignment.js'
 export {
   CONTACT_TOLERANCE,

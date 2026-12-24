@@ -5,6 +5,7 @@ import {
   createWallCurveValidator,
   createWallEndpointValidator,
   createWallMoveValidator,
+  createWallNode,
   createWallPolygonValidator,
   createWallThicknessValidator,
   prepareWallCornerMove,
@@ -446,7 +447,11 @@ export function createEditorOperations(
     const move = prepareWallCornerMove(wallId, current, registry)
     if (move.status !== 'ready') return false
     const result = move.validate(distance)
-    return result.status === 'clear' && sceneStore.applyNodeChanges([], result.replacements).success
+    if (result.status !== 'clear') return false
+    /* 正式 ID 只在松手复核通过后分配，保留领域选择的续接饰面 */
+    const { addition, replacements } = result
+    const additions = addition ? [{ ...addition, id: createWallNode(addition).id }] : []
+    return sceneStore.applyNodeChanges(additions, replacements).success
   }
 
   return {
