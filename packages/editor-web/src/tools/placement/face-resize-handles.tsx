@@ -1,5 +1,5 @@
 /** 绘制侧面、端点和中点手柄，坐标按楼层局部法向和按下时的视口换算 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import { Button } from '@gl/ui-web/components/button'
 import {
@@ -20,6 +20,8 @@ type Measure = (pointer: Pointer) => number | null
 export function FaceResizeHandles({
   source,
   moveOnly,
+  editableEndpoints,
+  hideFaces,
   curve,
   center,
   endpoints,
@@ -31,8 +33,10 @@ export function FaceResizeHandles({
   colors,
 }: {
   source: FaceResize
-  /** moveOnly 只提供法向箭头，三维投影不为未显示的调厚圆盘让位 */
+  /** moveOnly 隐藏调厚和中点，editableEndpoints 提供每个可拖端的宿主 ID，hideFaces 允许只编辑端点 */
   moveOnly?: boolean
+  editableEndpoints?: { start?: ReadonlySet<string>; end?: ReadonlySet<string> }
+  hideFaces?: boolean
   curve?: boolean
   endpoints?: { start: PlanPoint; end: PlanPoint }
   center: PlanPoint
@@ -254,10 +258,11 @@ export function FaceResizeHandles({
       )
     }
     return (
-      /** 三维底角抓点复用楼层平面投影 */
+      /** 独立端和公共角共用墙底抓点及楼层投影 */
       <EndpointHandleOverlay
         key={key}
         source={source}
+        owners={editableEndpoints?.[key]}
         point={point}
         reference={reference}
         peer={key === 'start' ? endpoints.end : endpoints.start}
@@ -288,7 +293,7 @@ export function FaceResizeHandles({
 
   /** face 只决定位置和命中身份，法向符号由构件领域处理 */
   function handle(face: ResizeFace) {
-    if (bending || state.endpoint || (state.face && state.face !== face)) return null
+    if (hideFaces || bending || state.endpoint || (state.face && state.face !== face)) return null
     const offset = ((face === 'A' ? 1 : -1) * size) / 2
     const label = `${face} 面调厚手柄`
     const moveLabel = `${face} 面平移墙体`
@@ -441,8 +446,8 @@ export function FaceResizeHandles({
           {handle('B')}
         </group>
       )}
-      {!moveOnly && endpoint('start')}
-      {!moveOnly && endpoint('end')}
+      {(editableEndpoints?.start ?? !moveOnly) && endpoint('start')}
+      {(editableEndpoints?.end ?? !moveOnly) && endpoint('end')}
     </>
   )
 }

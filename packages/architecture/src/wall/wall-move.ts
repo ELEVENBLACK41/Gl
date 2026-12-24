@@ -1,5 +1,5 @@
 /** 沿等高直墙的原邻墙方向求推移交点，复核接角、新增接点与整组占用 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -24,7 +24,12 @@ import {
   hasBranchOutline,
   prepareWallBranchMove,
 } from './wall-branch-move.js'
-import { getWallCorner, getWallIndependence, wallJunctionTolerance } from './wall-junctions.js'
+import {
+  getWallCorner,
+  getWallIndependence,
+  wallJunctionTolerance,
+  wallOutlinesTouch,
+} from './wall-junctions.js'
 import { prepareSharedWallMove } from './wall-shared-move.js'
 
 /* 单位方向的舍入容差与接角计算 joinRightAngle 一致 */
@@ -42,7 +47,7 @@ function fitsCorner(length: number, thickness: number) {
 }
 
 /** 核对 wall 的两条纵边，footprint 中被限长截短的斜角不能当成完整墙面，shared 允许异厚 T 接背面过渡 */
-function hasFullFaces(wall: WallNode, footprint?: WallFootprint, shared = false) {
+export function hasFullFaces(wall: WallNode, footprint?: WallFootprint, shared = false) {
   const axis = getWallGeometry(wall)
   if (!axis || footprint?.sideEdges?.length !== 2) return false
   const [nx, nz] = axis.normal
@@ -98,13 +103,14 @@ function prepareEndMove(
     (typeof links)[number] & {
       right: boolean
       farRight: boolean
+      sign: number
       normal: FloorPlanPoint
       dx: number
       dz: number
     }
   > = []
-  let oblique = false
-  let toward = 0
+  /* 主墙两端即使都是直角，固定链仍可能含斜接，须复核完整墙面 */
+  let oblique = !!corner.chain
   for (const link of links) {
     const { neighbor, endpoint, fixed } = link
     const side = getWallGeometry(neighbor)
@@ -117,13 +123,12 @@ function prepareEndMove(
     if (Math.abs(depth) / side.length < 0.1 - directionTolerance)
       return { status: 'invalid' as const, reason: '主墙与邻墙近乎平行，无法稳定推墙' }
     const sign = Math.sign(depth)
-    if (toward && sign !== toward)
+    if (!corner.concave && guides.length && sign !== guides[0]!.sign)
       return { status: 'invalid' as const, reason: '两侧邻墙须朝同一侧延伸' }
-    toward = sign
     const right = isRightAngle(main.normal, side.normal)
     const farRight = !!back && isRightAngle(back.normal, side.normal)
     oblique ||= !right || (!!back && !farRight)
-    /* 对边按主墙起点侧到终点侧定向，凹角和共线续接留给后续墙网规划 */
+    /* 凸四边形的对边按主墙起点侧到终点侧定向 */
     if (back) {
       const farDepth = (x * back.normal[0] + z * back.normal[1]) * (corner.forward ? 1 : -1)
       if (farDepth * sign <= wallJunctionTolerance)
@@ -139,6 +144,7 @@ function prepareEndMove(
       return { status: 'invalid' as const, reason: '邻墙过短，无法固定对边接角' }
     guides.push({
       ...link,
+      sign,
       right,
       farRight,
       normal: side.normal,
@@ -154,7 +160,7 @@ function prepareEndMove(
   if (!oblique && links.length === 2 && length - width <= wallJunctionTolerance)
     return { status: 'invalid' as const, reason: '两侧邻墙之间没有净宽' }
   if (oblique) {
-    const local = opposite ? [wall, ...neighbors, opposite] : [wall, ...neighbors]
+    const local = [wall, ...neighbors, ...(corner.chain ?? (opposite ? [opposite] : []))]
     for (const original of local) {
       if (!hasFullFaces(original, footprints.get(original.id)))
         return { status: 'invalid' as const, reason: '原接角已截短，无法保持墙面净长' }
@@ -193,10 +199,19 @@ function prepareEndMove(
       return { status: 'invalid' as const, reason: '主墙过短或无法保持原方向' }
 
     const replacements = [moved]
-    for (const { neighbor, endpoint, neighborEndpoint, fixed, right, farRight, normal } of guides) {
+    for (const {
+      neighbor,
+      endpoint,
+      neighborEndpoint,
+      fixed,
+      right,
+      farRight,
+      normal,
+      sign,
+    } of guides) {
       const next = moved[endpoint]
       /* 从实际新接点量到固定端，不能用无向长度放行翻转后的邻墙 */
-      const remaining = toward * ((fixed[0] - next[0]) * nx + (fixed[1] - next[1]) * nz)
+      const remaining = sign * ((fixed[0] - next[0]) * nx + (fixed[1] - next[1]) * nz)
       if (remaining <= 0) return { status: 'invalid' as const, reason: '不能推至或越过邻墙远端' }
       if (
         !oblique &&
@@ -258,7 +273,9 @@ export function prepareWallCornerMove(
   const passive = 'passive' in prepared ? prepared.passive : undefined
   const oblique = 'oblique' in prepared && prepared.oblique
   const shared = 'fixed' in prepared
-  const fixed = shared ? prepared.fixed : corner?.opposite ? [corner.opposite] : []
+  const fixed = shared
+    ? prepared.fixed
+    : (corner?.chain ?? (corner?.opposite ? [corner.opposite] : []))
   if (
     shared &&
     [wall, ...neighbors, ...fixed].some(
@@ -315,16 +332,19 @@ export function prepareWallCornerMove(
         return { status: 'invalid' as const, reason: '无法生成有效的接角轮廓' }
       if (oblique && !hasFullFaces(candidate, footprint))
         return { status: 'invalid' as const, reason: '墙面净长不足，无法保持完整斜接' }
-      if (shared) {
+      if (shared || corner?.chain) {
         const original: WallFootprint | undefined = footprints.get(candidate.id)
         const ids = original?.joinedWallIds
         if (
           !ids ||
           ids.size !== footprint.joinedWallIds?.size ||
           [...ids].some(/** id 必须仍在同一接缝 */ (id) => !footprint.joinedWallIds?.has(id)) ||
-          !hasFullFaces(candidate, footprint, true)
+          (shared && !hasFullFaces(candidate, footprint, true))
         )
-          return { status: 'invalid' as const, reason: '共墙两侧净空不足或接角发生变化' }
+          return {
+            status: 'invalid' as const,
+            reason: shared ? '共墙两侧净空不足或接角发生变化' : '推墙后无法保持原闭环接角',
+          }
         /* 对边不订阅草稿，正式重算也必须与拖动前的轮廓一致 */
         if (
           !moving.has(candidate.id) &&
@@ -345,6 +365,14 @@ export function prepareWallCornerMove(
     const preview = { replacements, footprints: joined }
     for (const candidate of replacements) {
       const footprint = joined.get(candidate.id)!
+      /* 凹闭环或共墙任一侧非邻边贴合都会切断通道或合死凹口 */
+      if (corner?.concave || (shared && prepared.whole)) {
+        for (const other of local) {
+          if (other.id === candidate.id || footprint.joinedWallIds?.has(other.id)) continue
+          if (wallOutlinesTouch(footprint.outer, joined.get(other.id)!.outer))
+            return { status: 'invalid' as const, reason: '非相邻墙面接触，无法保留凹口或通道净空' }
+        }
+      }
       const previous = footprints.get(candidate.id)
       const relation = getWallIndependence(candidate, external, footprints)
       const contact = relation.connectedWallIds[0]

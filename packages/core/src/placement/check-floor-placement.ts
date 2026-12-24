@@ -1,5 +1,5 @@
 /** 从注册表和场景快照收集同层占用体，按对齐后的最终位置检查摆放冲突 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import type { NodeRegistry } from '../registry/registry.js'
 import type {
@@ -88,7 +88,7 @@ function getPlacementNeighbors(
   snapshot: SceneSnapshot,
   registry: NodeRegistry,
   levelId: string,
-  movingNodeId?: string,
+  movingNodeId?: string | ReadonlySet<string>,
   legacyPlans?: ReadonlyMap<string, FloorPlanPolygon>,
 ) {
   const cacheable = isSceneSnapshot(snapshot) && !legacyPlans
@@ -117,13 +117,13 @@ function getAlignmentReferences(cached: ReturnType<typeof getPlacementNeighbors>
   return cached.references
 }
 
-/** point 为活动点，snapshot、registry 和 levelId 确定楼层，movingNodeId 排除原件，mode 决定只测量还是吸附 */
+/** point 为活动点，snapshot、registry 和 levelId 确定楼层，movingNodeId 排除单件或整组原件，mode 决定只测量还是吸附 */
 export function resolveFloorPointAlignment(
   point: FloorPlanPoint,
   snapshot: SceneSnapshot,
   registry: NodeRegistry,
   levelId: string,
-  movingNodeId: string,
+  movingNodeId: string | ReadonlySet<string>,
   mode: FloorAlignmentMode,
 ) {
   const cached = getPlacementNeighbors(snapshot, registry, levelId, movingNodeId)

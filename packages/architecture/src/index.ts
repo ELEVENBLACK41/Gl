@@ -1,5 +1,5 @@
 /** 公开建筑构件的纯数据定义与类型 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 export { type CreateWallNodeInput, createWallNode } from './wall/create.js'
 export { wallDefinition } from './wall/definition.js'
@@ -24,5 +24,6 @@ export {
   createWallMoveValidator,
 } from './wall/wall-edit.js'
 export { getWallIndependence } from './wall/wall-junctions.js'
+export { prepareWallJointMove } from './wall/wall-joint-move.js'
 export { prepareWallCornerMove } from './wall/wall-move.js'
 export { createWallThicknessValidator } from './wall/wall-thickness.js'

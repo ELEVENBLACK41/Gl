@@ -1,7 +1,12 @@
-/** 识别公共轴两侧的矩形闭环，按绘墙时的分段身份规划整组推移 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/** 识别整边共墙两侧的多边形及已分段的矩形闭环，按原墙身份规划整组推移 */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
-import type { FloorPlanPoint, FloorPlanPolygon, SceneSnapshot } from '@gl/core'
+import {
+  type FloorPlanPoint,
+  type FloorPlanPolygon,
+  getSimpleRingWinding,
+  type SceneSnapshot,
+} from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import { getWallGeometry } from './geometry.js'
 import type { WallFootprint } from './joins.js'
@@ -34,7 +39,7 @@ export function prepareSharedWallMove(
   if (direct.length < 4) return
   const unsupported = {
     status: 'invalid' as const,
-    reason: '共墙两侧须为已分段、无挂载的等高矩形闭环',
+    reason: '共墙两侧须为无挂载、无额外分支的等高直墙闭环，局部共墙仅支持矩形',
   }
   const main = getWallGeometry(wall)
   if (!main || direct.length > 6 || direct.includes(wall)) return unsupported
@@ -67,6 +72,8 @@ export function prepareSharedWallMove(
     for (const point of [part.start, part.end]) joints.set(String(point), point)
   }
   if (joints.size !== axis.size + 1) return unsupported
+  const whole = axis.size === 1 && transverse.size === 4
+  const slopes = new Map<string, number>()
 
   const arms: {
     side: WallNode
@@ -80,7 +87,8 @@ export function prepareSharedWallMove(
     if (atStart === joints.has(String(side.end))) return unsupported
     const joint = atStart ? side.start : side.end
     const far = atStart ? side.end : side.start
-    if (Math.abs(station(far) - station(joint)) > wallJunctionTolerance) return unsupported
+    if (!whole && Math.abs(station(far) - station(joint)) > wallJunctionTolerance)
+      return unsupported
     arms.push({ side, joint, far, position: station(joint), offset: depth(far) })
   }
   if (
@@ -89,8 +97,32 @@ export function prepareSharedWallMove(
   )
     return unsupported
 
-  /* 分别沿两侧的横墙远端寻找原对边，每个区间必须由唯一一面墙闭合 */
+  /* 同端两臂必须反向共线，否则旧转角就是两条轴的唯一交点，矩形对角线也属于此类 */
+  if (whole) {
+    for (const [key, point] of joints) {
+      const [a, b] = arms.filter(/** arm 只取该端的两面外墙 */ (arm) => samePoint(arm.joint, point))
+      if (!a || !b) return unsupported
+      const along = station(a.far) - a.position
+      const other = station(b.far) - b.position
+      if (
+        a.offset * b.offset >= 0 ||
+        Math.abs(along * b.offset - other * a.offset) >
+          1e-10 * Math.hypot(along, a.offset) * Math.hypot(other, b.offset)
+      )
+        return { status: 'invalid' as const, reason: '共墙端点被外墙转角锁定，平推会改变外墙方向' }
+      /* 用两臂固定远端确定贯通方向，按 A5 的夹角正弦判断，避免短臂舍入改变反推资格 */
+      const span = a.offset - b.offset
+      const run = along - other
+      if (Math.abs(span) / Math.hypot(run, span) < 0.1 - 1e-10)
+        return { status: 'invalid' as const, reason: '共墙与外墙近乎平行，无法稳定推墙' }
+      const slope = run / span
+      slopes.set(key, Math.abs(slope) <= 1e-10 ? 0 : slope)
+    }
+  }
+
+  /* 整边共墙沿两侧唯一的固定墙链闭合，局部共墙仍按原矩形区间找对边 */
   const fixed: WallNode[] = []
+  const seen = new Set([...axis, ...transverse])
   for (const sign of [-1, 1]) {
     const row = arms.filter(/** arm 按主墙法向区分两侧 */ (arm) => sign * arm.offset > 0)
     row.sort(/** a、b 沿共墙方向排序 */ (a, b) => a.position - b.position)
@@ -103,8 +135,30 @@ export function prepareSharedWallMove(
     for (let i = 1; i < row.length; i++) {
       const a = row[i - 1]!
       const b = row[i]!
-      if (a.position === b.position || Math.abs(a.offset - b.offset) > wallJunctionTolerance)
-        return unsupported
+      if (a.position === b.position) return unsupported
+      if (whole) {
+        let current = a.side
+        let point = a.far
+        const ring = [a.joint, point]
+        while (!samePoint(point, b.far)) {
+          const next = adjacent(current).filter(
+            /** side 只接受精确端接，墙身临时切点不能充当转角 */ (side) =>
+              samePoint(side.start, point) || samePoint(side.end, point),
+          )
+          const source = next[0]
+          if (next.length !== 1 || !source || seen.has(source)) return unsupported
+          seen.add(source)
+          point = samePoint(source.start, point) ? source.end : source.start
+          ring.push(point)
+          fixed.push(source)
+          current = source
+        }
+        /* 远处凹边允许跨过共墙延长线，沿起点侧外墙绕回终点时，两侧简单环应反向 */
+        ring.push(b.joint)
+        if (getSimpleRingWinding(ring) !== -sign) return unsupported
+        continue
+      }
+      if (Math.abs(a.offset - b.offset) > wallJunctionTolerance) return unsupported
       const backs = adjacent(a.side).filter(
         /** other 按两个远端匹配，允许反向存储 */ (other) =>
           (samePoint(other.start, a.far) && samePoint(other.end, b.far)) ||
@@ -123,6 +177,9 @@ export function prepareSharedWallMove(
     const relation = getWallIndependence(source, nodesByLevel, footprints)
     if (
       relation.hasAttachments ||
+      (whole &&
+        relation.connectedWallIds.length !==
+          (source === wall ? 4 : transverse.has(source) ? 3 : 2)) ||
       relation.connectedWallIds.some(
         /** id 必须在本次闭环内，不能漏掉墙身分支或外部接角 */ (id) =>
           !local.includes(snapshot.nodes[id] as WallNode),
@@ -140,7 +197,15 @@ export function prepareSharedWallMove(
         return { status: 'invalid' as const, reason: '共墙不能越过任一侧对边' }
     }
     const shifted = new Map<string, [number, number]>()
-    for (const [key, [x, z]] of joints) shifted.set(key, [x + nx * distance, z + nz * distance])
+    for (const [key, [x, z]] of joints) {
+      const along = slopes.get(key) ?? 0
+      shifted.set(key, [x + (nx + along * nz) * distance, z + (nz - along * nx) * distance])
+    }
+    if (
+      whole &&
+      station(shifted.get(String(wall.end))!) <= station(shifted.get(String(wall.start))!)
+    )
+      return { status: 'invalid' as const, reason: '共墙不能缩短至消失或翻转' }
     const replacements = moving.map(
       /** source 保留方向、ID、远端和原有扩展字段 */ (source) => ({
         ...source,
@@ -156,5 +221,5 @@ export function prepareSharedWallMove(
     }
   }
 
-  return { status: 'ready' as const, neighbors: moving.slice(1), fixed, roles, plan }
+  return { status: 'ready' as const, neighbors: moving.slice(1), fixed, roles, plan, whole }
 }

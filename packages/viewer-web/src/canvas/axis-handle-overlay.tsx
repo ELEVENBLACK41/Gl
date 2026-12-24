@@ -1,5 +1,5 @@
 /** 在局部空间绘制侧面和端点手柄，分别投影命中区并检查遮挡 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import { useThree } from '@react-three/fiber'
 import { type ReactNode, useMemo, useRef, useState } from 'react'
@@ -39,8 +39,8 @@ const extrusion = { depth: 0.06, bevelEnabled: false }
 
 type HandleSource = { getSnapshot: () => { node: { id: string } } }
 
-/** source 提供需排除的宿主，侧面与端点共用遮挡判定 */
-function useHandleOcclusion(source: HandleSource) {
+/** source 提供选中宿主，owners 只包含当前抓点共同所属的构件 */
+function useHandleOcclusion(source: HandleSource, owners?: ReadonlySet<string>) {
   const get = useThree(/** state 提供当前场景 */ (state) => state.get)
   const [origin] = useState(/** 复用射线起点的投影 */ () => new Vector3())
   return useMemo(
@@ -67,6 +67,7 @@ function useHandleOcclusion(source: HandleSource) {
           /** object 复用正式构件以节点 ID 命名的网格，不拾取辅助线与手柄 */
           (object) => {
             if (hidden || object.type !== 'Mesh' || !object.name || object.name === owner) return
+            if (owners?.has(object.name)) return
             object.updateWorldMatrix(true, false)
             hidden = ray.intersectObject(object, false).length > 0
           },
@@ -74,7 +75,7 @@ function useHandleOcclusion(source: HandleSource) {
         return hidden
       }
     },
-    [source, get, origin],
+    [source, owners, get, origin],
   )
 }
 
@@ -274,9 +275,10 @@ export function getEndpointHitRadius(
   return (radius * Math.max(sx, sy) + shift) / (w - depth)
 }
 
-/** reference 定位正式墙，source 确定遮挡例外，point 和 peer 为楼层两端，color 为抓点颜色，active 保留捕获，children 使用按下时的平面测量器 */
+/** reference 定位正式墙，source 和 owners 确定遮挡例外，point 和 peer 为楼层两端，color 为抓点颜色，active 保留捕获，children 使用按下时的平面测量器 */
 export function EndpointHandleOverlay({
   source,
+  owners,
   point,
   reference,
   peer,
@@ -285,6 +287,7 @@ export function EndpointHandleOverlay({
   children,
 }: {
   source: HandleSource
+  owners?: ReadonlySet<string>
   point: PlanPoint
   reference: PlanReference
   peer: PlanPoint
@@ -299,7 +302,7 @@ export function EndpointHandleOverlay({
 }) {
   const root = useRef<Group>(null)
   const get = useThree(/** state 提供相机与画布 */ (state) => state.get)
-  const blocked = useHandleOcclusion(source)
+  const blocked = useHandleOcclusion(source, owners)
 
   const marker = useRef<Group>(null)
   const hit = useRef<HTMLDivElement>(null)

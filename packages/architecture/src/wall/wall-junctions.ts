@@ -1,7 +1,12 @@
 /** 在同层直墙的有限中心线上查找接点，供独立性判定、接角轮廓和绘墙提交共用 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
-import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
+import {
+  cornerTurn,
+  type FloorPlanPoint,
+  type FloorPlanPolygon,
+  getSimpleRingWinding,
+} from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import { defaultWallThickness } from './create.js'
 import { getWallGeometry, type WallSegment } from './geometry.js'
@@ -32,6 +37,28 @@ function locateWallPoint(axis: ProjectionAxis, point: FloorPlanPoint) {
   const station = axis.dx * x + axis.dz * z
   const beyond = Math.max(0, -station, station - axis.length)
   return { side, station, touches: Math.hypot(side, beyond) <= tolerance }
+}
+
+/** a、b 是凹闭环内不相邻的墙带，贴边或相穿都会封死净空，不能扣除普通摆放的穿透容差 */
+export function wallOutlinesTouch(a: FloorPlanPolygon['outer'], b: FloorPlanPolygon['outer']) {
+  /** r、s 分处 pq 两侧或贴线，按边长换算米制容差，避免旋转后微小舍入缝被当作净空 */
+  function straddles(p: FloorPlanPoint, q: FloorPlanPoint, r: FloorPlanPoint, s: FloorPlanPoint) {
+    const dx = q[0] - p[0]
+    const dz = q[1] - p[1]
+    const limit = tolerance * Math.hypot(dx, dz)
+    const from = dx * (r[1] - p[1]) - dz * (r[0] - p[0])
+    const to = dx * (s[1] - p[1]) - dz * (s[0] - p[0])
+    return Math.min(from, to) <= limit && Math.max(from, to) >= -limit
+  }
+  for (const [i, p] of a.entries()) {
+    const q = a[(i + 1) % a.length]!
+    for (const [j, r] of b.entries()) {
+      const s = b[(j + 1) % b.length]!
+      if (!wallRangesOverlap({ start: p, end: q }, { start: r, end: s })) continue
+      if (straddles(p, q, r, s) && straddles(r, s, p, q)) return true
+    }
+  }
+  return false
 }
 
 /**
@@ -141,7 +168,7 @@ export function getWallIndependence(
   }
 }
 
-/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，识别单端、双端开口及三角形和四边形闭环 */
+/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，识别单端、双端开口及无分支简单闭环 */
 export function getWallCorner(
   wall: WallNode,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
@@ -199,17 +226,47 @@ export function getWallCorner(
     first.fixed[1] === second.fixed[1]
   )
     return { links, opposite: undefined }
-  if (first.farId !== second?.farId) return
-  if (!first.farId || !second) return { links, opposite: undefined }
-
-  /* 四边形必须由同一条无分支对边连接两个远端，不能跨越其他接点 */
-  const opposite = lookup(first.farId)
-  const ends = connections(opposite)
-  if (!ends || ends.length !== 2 || !ids.every(/** id 是两臂之一 */ (id) => ends.includes(id))) return
-  const from = singleEnd(opposite, first.fixed)
-  const to = singleEnd(opposite, second.fixed)
-  if (!from || !to || from === to) return
-  return { links, opposite, forward: from === 'start' }
+  if (first.farId || second?.farId) {
+    if (!first.farId || !second?.farId) return
+    /* 从起点侧远端沿唯一续墙走到终点侧，固定链只在准备时查找 */
+    const chain: WallNode[] = []
+    const seen = new Set([wall.id, ...ids])
+    const ring = [wall.end, wall.start, first.fixed]
+    let previous = first.neighbor.id
+    let id = first.farId
+    let point = first.fixed
+    while (id !== second.neighbor.id) {
+      if (seen.has(id)) return
+      seen.add(id)
+      const source = lookup(id)
+      const from = singleEnd(source, point)
+      if (!from) return
+      const ends = connections(source)
+      if (ends?.length !== 2 || !ends.includes(previous)) return
+      chain.push(source)
+      point = from === 'start' ? source.end : source.start
+      ring.push(point)
+      id = ends[0] === previous ? ends[1]! : ends[0]!
+      previous = source.id
+    }
+    if (previous !== second.farId || point[0] !== second.fixed[0] || point[1] !== second.fixed[1])
+      return
+    const winding = getSimpleRingWinding(ring)
+    if (!winding) return
+    let concave = false
+    for (const [i, a] of ring.entries()) {
+      const turn = cornerTurn(a, ring[(i + 1) % ring.length]!, ring[(i + 2) % ring.length]!)
+      if (!turn) return
+      concave ||= turn !== winding
+    }
+    /* 凸四边形保留原对边的净深与直角约束，凹四边形按固定链复核 */
+    if (!concave && chain.length === 1) {
+      const opposite = chain[0]!
+      return { links, opposite, forward: singleEnd(opposite, first.fixed) === 'start' }
+    }
+    return { links, chain, concave, opposite: undefined }
+  }
+  return { links, opposite: undefined }
 }
 
 /** 按有限墙段 a、b 的平面范围排除不可能相接的墙对 */

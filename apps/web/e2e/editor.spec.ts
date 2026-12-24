@@ -1,5 +1,5 @@
 /** 验证双视口共用草稿与历史、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
@@ -992,7 +992,17 @@ test('S3-4c 双视口端点共享预览，松手确认并一次撤销接墙', as
   await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2)
   await expect(scene.getByText('Endpoint', { exact: true })).toBeVisible()
   await page.mouse.up()
-  await expect(page.locator('[data-edit-endpoint]')).toHaveCount(0)
+  await expect(page.locator('[data-edit-endpoint="start"]')).toHaveCount(2)
+  await expect(page.locator('[data-edit-endpoint="end"]')).toHaveCount(0)
+  /* 公共角与接墙前的独立墙底角共用投影位置，不能跳到墙顶 */
+  await expect(sceneStart).toBeVisible()
+  await expect.poll(/** 比较抓点中心，忽略悬停缩放 */ async () => {
+    const joint = (await sceneStart.boundingBox())!
+    return Math.hypot(
+      joint.x - corner.x + (joint.width - corner.width) / 2,
+      joint.y - corner.y + (joint.height - corner.height) / 2,
+    )
+  }).toBeLessThan(1)
   await expect(plan.locator('[data-plan-node-id]')).toHaveCount(2)
   await undo.click()
   await expect(path).toHaveAttribute('d', original)
@@ -1050,7 +1060,8 @@ test('S3-A3 等高直角推墙同步预览，取消和撤销恢复两面墙', as
   await expect(panel).toHaveAttribute('data-inspector-node-id', id)
   const length = panel.getByText('邻墙长', { exact: true }).locator('..')
   await expect(length).toContainText('4.000 m')
-  await expect(page.locator('[data-edit-endpoint],[data-resize-face],[data-curve-offset-handle]')).toHaveCount(0)
+  await expect(page.locator('[data-edit-endpoint="end"]')).toHaveCount(2)
+  await expect(page.locator('[data-edit-endpoint="start"],[data-resize-face],[data-curve-offset-handle]')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '移动', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '弧度', exact: true })).toBeDisabled()
 
@@ -1171,27 +1182,37 @@ test('S3-A3 等高直角推墙同步预览，取消和撤销恢复两面墙', as
   await expect(linked).toHaveAttribute('d', saved)
 })
 
-for (const shape of ['Wall', 'Rectangle', 'Triangle'] as const) {
+for (const shape of ['Wall', 'Rectangle', 'Triangle', 'Pentagon', 'L'] as const) {
   const triangle = shape === 'Triangle'
-  /** page 用独立直墙画 U 形、三角形或用矩形工具闭合，逐帧核对各 ID 对应的路径 */
-  test(`S3-${triangle ? 'A5' : 'A4'} ${shape} 两端同步推移，取消与历史保持对边和远端`, async ({ page }) => {
+  const pentagon = shape === 'Pentagon'
+  const concave = shape === 'L'
+  const stage = concave ? 'A8-2' : pentagon ? 'A8-1' : triangle ? 'A5' : 'A4'
+  /** page 用独立直墙画 U 形或多边形，矩形用专用工具闭合，逐帧核对各 ID 对应的路径 */
+  test(`S3-${stage} ${shape} 两端同步推移，取消与历史保持对边和远端`, async ({ page }) => {
     await page.goto('/editor')
     await page.getByRole('button', { name: 'Split' }).click()
     const plan = page.getByRole('group', { name: '场地平面图' })
     const scene = page.getByLabel('3D 视图')
-    const tool = page.getByRole('button', { name: triangle ? 'Wall' : shape, exact: true })
+    const closed = shape === 'Rectangle'
+    const tool = page.getByRole('button', { name: closed ? shape : 'Wall', exact: true })
     if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
     await tool.click()
-    const closed = shape === 'Rectangle'
-    const points = closed
-      ? [[140, 450], [355, 592]]
-      : triangle
-        ? [[140, 450], [355, 450], [355, 450], [247, 592], [247, 592], [140, 450]]
-        : [[140, 450], [355, 450], [355, 450], [355, 592], [140, 592], [140, 450]]
+    /* L 形从凹角向右绘制，两臂分别向上和向下延伸 4 m */
+    const points = concave
+      ? [[140, 450], [355, 450], [355, 450], [355, 592], [355, 592], [70, 592],
+         [70, 592], [70, 308], [70, 308], [140, 308], [140, 308], [140, 450]]
+      : closed
+        ? [[140, 450], [355, 592]]
+        : triangle
+          ? [[140, 450], [355, 450], [355, 450], [247, 592], [247, 592], [140, 450]]
+          : pentagon
+            ? [[140, 450], [355, 450], [355, 450], [355, 592], [355, 592], [247, 663],
+               [247, 663], [140, 592], [140, 592], [140, 450]]
+            : [[140, 450], [355, 450], [355, 450], [355, 592], [140, 592], [140, 450]]
     for (const [x, y] of points) await plan.click({ position: { x: x!, y: y! } })
     await page.keyboard.press('Escape')
     const paths = plan.locator('[data-plan-node-id] path')
-    await expect(paths).toHaveCount(closed ? 4 : 3)
+    await expect(paths).toHaveCount(closed ? 4 : points.length / 2)
     /** 以原节点 ID 比较几何，避免依赖节点枚举顺序 */
     async function geometry() {
       return paths.evaluateAll(
@@ -1213,7 +1234,8 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle'] as const) {
     await expect(lengths).toHaveCount(2)
     const originalLength = triangle ? '5.000 m' : '4.000 m'
     await expect(lengths).toContainText([originalLength, originalLength])
-    await expect(page.locator('[data-resize-face],[data-edit-endpoint],[data-curve-offset-handle]')).toHaveCount(0)
+    await expect(page.locator('[data-edit-endpoint]')).toHaveCount(4)
+    await expect(page.locator('[data-resize-face],[data-curve-offset-handle]')).toHaveCount(0)
     const undo = page.getByRole('button', { name: '撤销', exact: true })
     for (const view of [plan, scene]) {
       const arrow = view.locator('[data-move-face="A"]')
@@ -1225,7 +1247,7 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle'] as const) {
       await page.mouse.down()
       await page.mouse.move(x, y + 24, { steps: 3 })
       const shortened = triangle ? /4\.\d+ m/ : /3\.\d+ m/
-      await expect(lengths).toContainText([shortened, shortened])
+      await expect(lengths).toContainText([concave ? /4\.[1-9]\d* m/ : shortened, shortened])
       if (triangle) {
         /* 两侧投影比例不同，推移后相似三角形的底边与腰长仍为 6:5 */
         const arm = Number.parseFloat(await lengths.first().locator('span').last().innerText())
@@ -1249,29 +1271,127 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle'] as const) {
       await expect.poll(geometry).toEqual(initial)
       await page.getByRole('button', { name: '重做', exact: true }).click()
       await expect.poll(geometry).toEqual(draft)
+      if (pentagon || concave) {
+        const download = page.waitForEvent('download')
+        await page.getByRole('button', { name: '导出 JSON' }).click()
+        const buffer = await readFile(await (await download).path())
+        page.once('dialog', /** dialog 确认重新载入闭环 */ (dialog) => dialog.accept())
+        const chooser = page.waitForEvent('filechooser')
+        await page.getByRole('button', { name: '导入 JSON' }).click()
+        await (await chooser).setFiles({ name: `${shape}.json`, mimeType: 'application/json', buffer })
+        await expect(undo).toBeDisabled()
+        if (!(await plan.isVisible())) await page.getByRole('button', { name: 'Split' }).click()
+        await expect.poll(geometry).toEqual(draft)
+      }
     }
   })
 }
 
-for (const shape of ['T', 'X', '整边共墙', '局部共墙'] as const) {
-  const shared = shape === '整边共墙' || shape === '局部共墙'
+/** page 重建上下相邻矩形，在平面取消并从三维确认外角，核对两侧共享接缝与历史 */
+test('S3-A9 相邻矩形外角双视口拖动，远端接缝同步且一次撤销', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const [x, y] of [[140, 361], [355, 468], [140, 468], [355, 575]] as const)
+    await plan.click({ position: { x, y } })
+  await page.keyboard.press('Escape')
+  const paths = plan.locator('[data-plan-node-id] path')
+  await expect(paths).toHaveCount(7)
+  /** 几何按原 ID 对照，包含远端中心线未变的墙带 */
+  function geometry() {
+    return paths.evaluateAll(/** elements 为七面正式墙 */ (elements) =>
+      Object.fromEntries(elements.map(/** path 读取所属墙与候选轮廓 */ (path) =>
+        [path.parentElement!.getAttribute('data-plan-node-id')!, path.getAttribute('d')!],
+      )),
+    )
+  }
+  const original = await geometry()
+  await plan.click({ position: { x: 230, y: 361 } })
+  await expect(page.locator('[data-edit-endpoint]')).toHaveCount(4)
+  await expect(page.locator('[data-move-face]')).toHaveCount(0)
+  for (const view of [plan, scene]) {
+    const grip = view.locator('[data-edit-endpoint="end"]')
+    if (view === scene) {
+      /* 斜视时前方共墙挡住底角，转向俯视后两面宿主墙不应遮挡自己的公共抓点 */
+      await expect(grip).toBeHidden()
+      const canvas = (await scene.locator('canvas').first().boundingBox())!
+      const x = canvas.x + 80
+      const y = canvas.y + canvas.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x, y + canvas.height / 10, { steps: 6 })
+      await page.mouse.up()
+    }
+    await expect(grip).toBeVisible()
+    await grip.hover()
+    const box = (await grip.boundingBox())!
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 - 25, box.y + box.height / 2 + 16, { steps: 4 })
+    await expect(page.getByRole('status').filter({ hasText: '公共角' })).toContainText('松手确认')
+    await expect.poll(geometry).not.toEqual(original)
+    const draft = await geometry()
+    expect(Object.keys(draft).sort()).toEqual(Object.keys(original).sort())
+    if (view === plan) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    if (view === scene) {
+      await expect.poll(geometry).toEqual(draft)
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+      await expect.poll(geometry).toEqual(original)
+      await page.getByRole('button', { name: '重做', exact: true }).click()
+      await expect.poll(geometry).toEqual(draft)
+    } else await expect.poll(geometry).toEqual(original)
+  }
+})
+
+/** page 用四条外墙和对角线形成两个三角形，转角锁定时双视口都不提供推墙手柄 */
+test('S3-A8-3 矩形对角线说明转角约束', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const [x, y] of [[140, 450], [355, 450], [355, 450], [355, 592], [355, 592],
+    [140, 592], [140, 592], [140, 450], [140, 450], [355, 592]] as const)
+    await plan.click({ position: { x, y } })
+  await page.keyboard.press('Escape')
+  await expect(plan.locator('[data-plan-node-id] path')).toHaveCount(5)
+  await plan.click({ position: { x: 248, y: 521 } })
+  const move = page.getByRole('button', { name: '移动', exact: true })
+  await expect(move).toBeDisabled()
+  await expect(page.locator('[data-move-face]')).toHaveCount(0)
+  await move.hover()
+  await expect(page.getByRole('tooltip')).toContainText('转角锁定')
+})
+
+for (const shape of ['T', 'X', '整边共墙', '局部共墙', '五边形共墙'] as const) {
+  const polygon = shape === '五边形共墙'
+  const shared = shape === '整边共墙' || shape === '局部共墙' || polygon
   const inset = shape === '局部共墙' ? 35 : 0
-  /** page 分别画两轴或相邻矩形，按原 ID 核对分段、两侧预览和历史 */
-  test(`S3-${shared ? 'A7' : 'A6'} ${shape} 推墙保留分段、同步预览与一步撤销`, async ({ page }) => {
+  /** page 分别画两轴或相邻闭环，按原 ID 核对分段、两侧预览和历史 */
+  test(`S3-${polygon ? 'A8-3' : shared ? 'A7' : 'A6'} ${shape} 推墙保留分段、同步预览与一步撤销`, async ({ page }) => {
     await page.goto('/editor')
     await page.getByRole('button', { name: 'Split' }).click()
     const plan = page.getByRole('group', { name: '场地平面图' })
     const scene = page.getByLabel('3D 视图')
-    const tool = page.getByRole('button', { name: shared ? 'Rectangle' : 'Wall', exact: true })
+    const tool = page.getByRole('button', { name: shared && !polygon ? 'Rectangle' : 'Wall', exact: true })
     if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
     await tool.click()
-    const points = shared
-      ? [[106, 361], [248, 538], [248, 361 + inset], [389, 538 - inset]] as const
-      : [[140, 450], [355, 450], [247, shape === 'T' ? 450 : 343], [247, 557]] as const
+    const points = polygon
+      ? [[106, 361], [248, 361], [248, 361], [248, 538], [248, 538], [106, 538],
+         [106, 538], [106, 361], [248, 361], [389, 361], [389, 361], [425, 450],
+         [425, 450], [389, 538], [389, 538], [248, 538]] as const
+      : shared
+        ? [[106, 361], [248, 538], [248, 361 + inset], [389, 538 - inset]] as const
+        : [[140, 450], [355, 450], [247, shape === 'T' ? 450 : 343], [247, 557]] as const
     for (const [x, y] of points) await plan.click({ position: { x, y } })
     await page.keyboard.press('Escape')
     const paths = plan.locator('[data-plan-node-id] path')
-    await expect(paths).toHaveCount(shared ? (inset ? 9 : 7) : shape === 'T' ? 3 : 4)
+    await expect(paths).toHaveCount(polygon ? 8 : shared ? (inset ? 9 : 7) : shape === 'T' ? 3 : 4)
     /** 以正式墙 ID 对照拖动、取消和历史恢复的每一条路径 */
     function geometry() {
       return paths.evaluateAll(/** elements 为当前工作层的墙带 */ (elements) =>
@@ -1299,7 +1419,7 @@ for (const shape of ['T', 'X', '整边共墙', '局部共墙'] as const) {
       const draft = await geometry()
       expect(Object.keys(draft).sort()).toEqual(Object.keys(original).sort())
       const fixed = Object.keys(original).filter(/** key 为正式墙 ID */ (key) => draft[key] === original[key])
-      expect(fixed).toHaveLength(shared ? 2 : 0)
+      expect(fixed).toHaveLength(polygon ? 3 : shared ? 2 : 0)
       if (shared) {
         const faces = panel.locator('dt:text-is("A 面") + dd, dt:text-is("B 面") + dd')
         await expect(faces).toHaveText(inset ? ['3.00 m', '2.80 m'] : ['4.80 m', '4.80 m'])
@@ -1342,6 +1462,24 @@ for (const shape of ['T', 'X', '整边共墙', '局部共墙'] as const) {
           await expect(panel).toHaveAttribute('data-inspector-node-id', id!)
         }
         await page.getByRole('button', { name: '撤销', exact: true }).click()
+        if (polygon) {
+          await expect.poll(geometry).toEqual(original)
+          await page.getByRole('button', { name: '重做', exact: true }).click()
+          await expect.poll(geometry).toEqual(draft)
+          const download = page.waitForEvent('download')
+          await page.getByRole('button', { name: '导出 JSON' }).click()
+          const buffer = await readFile(await (await download).path())
+          page.once('dialog', /** dialog 确认重开共墙文件 */ (dialog) => dialog.accept())
+          const chooser = page.waitForEvent('filechooser')
+          await page.getByRole('button', { name: '导入 JSON' }).click()
+          await (await chooser).setFiles({ name: 'shared.json', mimeType: 'application/json', buffer })
+          await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled()
+          if (!(await plan.isVisible())) await page.getByRole('button', { name: 'Split' }).click()
+          await expect.poll(geometry).toEqual(draft)
+          await plan.locator(`[data-plan-node-id="${id}"] path`).click()
+          await expect(plan.locator('[data-move-face="A"]')).toBeVisible()
+          continue
+        }
       }
       await expect.poll(geometry).toEqual(original)
     }

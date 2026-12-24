@@ -1,5 +1,5 @@
 /** 从最新正式快照复核编辑意图，确认后只发布一次 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import {
   createWallCurveValidator,
@@ -8,6 +8,7 @@ import {
   createWallPolygonValidator,
   createWallThicknessValidator,
   prepareWallCornerMove,
+  prepareWallJointMove,
 } from '@gl/architecture'
 import {
   checkFloorPlacement,
@@ -425,6 +426,19 @@ export function createEditorOperations(
     return sceneStore.updateNode(wallId, { start, end })
   }
 
+  /** snapshot 和 wallId 锁定原墙，endpoint 指定公共端，point 为释放时的楼层落点 */
+  function commitWallJointMove(
+    snapshot: SceneSnapshot,
+    wallId: string,
+    endpoint: 'start' | 'end',
+    point: PlanPoint,
+  ) {
+    const current = sceneStore.getState()
+    if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
+    const result = prepareWallJointMove(wallId, endpoint, current, registry)?.validate(point)
+    return result?.status === 'clear' && sceneStore.applyNodeChanges([], result.replacements).success
+  }
+
   /** snapshot 和 wallId 锁定按下时的墙组，distance 为松手时沿主墙法向的总位移 */
   function commitWallCornerMove(snapshot: SceneSnapshot, wallId: string, distance: number) {
     const current = sceneStore.getState()
@@ -438,6 +452,7 @@ export function createEditorOperations(
   return {
     prepareWallMove,
     commitWallCornerMove,
+    commitWallJointMove,
     prepareWallCurve,
     commitWallMove,
     commitWallCurve,

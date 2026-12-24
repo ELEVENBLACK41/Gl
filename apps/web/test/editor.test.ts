@@ -1,5 +1,5 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import { createWallCurveValidator, createWallNode, wallDefinition } from '@gl/architecture'
 import {
@@ -557,7 +557,7 @@ test('A3 推墙双侧共享两面墙的预览，确认只发布一次并可重�
   try {
     expect(inspect.wallMove?.disabledReason).toBeTruthy()
     expect(drag.start('A', drag.end, 'resize')).toBe(false)
-    expect(drag.startEndpoint('end', drag.end)).toBe(false)
+    expect(drag.startEndpoint('start', drag.end)).toBe(false)
     expect(drag.startCurve(drag.end)).toBe(false)
     expect(drag.start('B', drag.end, 'move')).toBe(true)
     drag.move(/** 邻墙将穿过 Block */ () => -1)
@@ -605,6 +605,43 @@ test('A3 推墙双侧共享两面墙的预览，确认只发布一次并可重�
   }
 })
 
+test('A9 相邻矩形外角联动，两墙共用落点，远端 T 接只更新轮廓', /** 预览与正式文件重开共用原 ID */ () => {
+  const { level, registry, store, operations } = session()
+  for (const z of [0, 3]) expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [6, z + 3])).toBeNull()
+  const before = store.getState()
+  const levels = getSceneLevels(before, registry, level)
+  const [top, side, shared] = levels.levelNodes.filter(/** node 为绘制顺序中的墙 */ (node) => node.type === wallDefinition.type)
+  if (!top || !side || !shared) throw new Error('缺少矩形边')
+  const drag = inspectNode(top, levels, operations)!.resize!
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  expect(operations.commitWallJointMove(before, top.id, 'end', [6, 0])).toBe(false)
+  expect(operations.commitWallJointMove(before, top.id, 'end', [0, 0])).toBe(false)
+  expect(operations.commitWallJointMove(before, shared.id, 'end', [1, 3])).toBe(false)
+  expect(publish).not.toHaveBeenCalled()
+  expect(drag.start('A', drag.end, 'move')).toBe(false)
+  expect(drag.startEndpoint('end', drag.end)).toBe(true)
+  drag.setSnapping({ mode: 'grid', step: 0.5 })
+  drag.endEndpoint([5.54, 0.46], false)
+  const after = store.getState()
+  expect(operations.commitWallJointMove(before, top.id, 'end', [5, 0])).toBe(false)
+  expect(publish).toHaveBeenCalledTimes(1)
+  stop()
+  expect(after.nodes[top.id]).toEqual({ ...top, end: [5.5, 0.5] })
+  expect(after.nodes[side.id]).toEqual({ ...side, start: [5.5, 0.5] })
+  expect(after.nodes[shared.id]).toBe(shared)
+  expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes))
+  expectHistoryRoundTrip(store, [before, after])
+  const restored = openSceneFile(serializeSceneFile(after), registry)
+  const commands = createEditorOperations(restored, registry, /** 保持原工作层 */ () => level)
+  const reopened = restored.getState()
+  const reverse = inspectNode(reopened.nodes[side.id]!, getSceneLevels(reopened, registry, level), commands)!.resize!
+  expect(reverse.startEndpoint('end', reverse.end)).toBe(false)
+  expect(reverse.startEndpoint('start', reverse.end)).toBe(true)
+  reverse.endEndpoint([6, 0], true)
+  expect(restored.getState().nodes).toEqual(before.nodes)
+})
+
 test('A4 矩形推边共用两端预览，对边不写入且三墙只发布一次', /** 失败、取消、历史、重开和过期操作 */ () => {
   const { level, registry, store, operations } = session()
   expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [6, 4])).toBeNull()
@@ -617,7 +654,8 @@ test('A4 矩形推边共用两端预览，对边不写入且三墙只发布一�
   if (!main || !right || !opposite || !left) throw new Error('未生成四面墙')
   const drag = inspectNode(main, levels, operations)!.resize!
   const linked = drag.related!
-  expect([...linked.keys()]).toEqual([left.id, right.id])
+  /* 对边仅在拖角时刷新收口，推墙时仍取原正式节点 */
+  expect([...linked.keys()]).toEqual([left.id, right.id, opposite.id])
   const publish = vi.fn()
   const stop = store.subscribe(publish)
   vi.useFakeTimers()
@@ -635,6 +673,7 @@ test('A4 矩形推边共用两端预览，对边不写入且三墙只发布一�
     vi.advanceTimersByTime(16)
     expect(linked.get(left.id)!.getSnapshot().node.end).toBe(drag.getSnapshot().node.start)
     expect(linked.get(right.id)!.getSnapshot().node.start).toBe(drag.getSnapshot().node.end)
+    expect(linked.get(opposite.id)!.getSnapshot().node).toBe(opposite)
     drag.cancel()
     expect(linked.get(left.id)!.getSnapshot().node).toBe(left)
     expect(linked.get(right.id)!.getSnapshot().node).toBe(right)
