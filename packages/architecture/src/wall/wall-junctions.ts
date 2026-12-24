@@ -217,6 +217,22 @@ export function getWallCorner(
   /* 按主墙起点、终点排序，不能将同端分支或单侧续接解释成 U 形 */
   const [first, second] = links
   if (!first || first.endpoint === second?.endpoint) return
+  /* 已有错台的短臂止于 T 点 C，长臂从 F 沿唯一续墙到 D，两端必须接入同一面共墙 CD */
+  if (second && first.farIds.length + second.farIds.length === 3) {
+    const [short, long] = first.farIds.length === 2 ? [first, second] : [second, first]
+    const side = lookup(long.farId!)
+    const from = singleEnd(side, long.fixed)
+    if (!from) return
+    const far = from === 'start' ? side.end : side.start
+    const shared = short.farIds.map(lookup).filter(
+      /** source 必须以两个正式端点连接 C 和 D */ (source) => {
+        const end = singleEnd(source, short.fixed)
+        return end && singleEnd(source, far) === (end === 'start' ? 'end' : 'start')
+      },
+    )
+    if (shared.length !== 1) return
+    return { links, opposite: undefined, step: { shared: shared[0]!, short: short.neighbor } }
+  }
   /* 两个远端必须是同一面正式对墙的不同端点，贯通方向与闭环交给共墙规划复核 */
   if (first.farIds.length === 2 || second?.farIds.length === 2) {
     if (first.farIds.length !== 2 || second?.farIds.length !== 2) return

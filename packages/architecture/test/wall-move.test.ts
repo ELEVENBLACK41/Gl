@@ -859,6 +859,47 @@ test('A8-3 矩形对角线两端都是固定转角，不能按共墙平推', /**
   expect(result).toMatchObject({ status: 'invalid', reason: expect.stringContaining('转角') })
 })
 
+test('A9-2 已有错台只伸缩原短墙与底边，拒绝回齐和跨点', /** 反转存储方向及枚举顺序后仍从同一物理侧推移 */ () => {
+  const points: WallNode['start'][] = [[0, -3], [4, -3], [0, 0], [4, 0], [-0.5, 0], [-0.5, 3], [4, 3]]
+  const edges = [
+    ['AB', 0, 1], ['AC', 0, 2], ['BD', 1, 3], ['CD', 2, 3],
+    ['GC', 4, 2], ['main', 5, 4], ['HF', 5, 6], ['DF', 3, 6],
+  ] as const
+  for (const reverse of [false, true]) {
+    const walls = edges.map(/** a、b 指定墙两端 */ ([id, a, b]) => ({
+      ...main, id, start: points[reverse ? b : a]!, end: points[reverse ? a : b]!,
+    }))
+    if (reverse) walls.reverse()
+    const move = prepare(...walls)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    const sign = reverse ? -1 : 1
+    for (const d of [-0.5, 0.25]) {
+      const result = move.validate(sign * d)
+      if (result.status !== 'clear') throw new Error(result.reason)
+      expect(result.replacements.map(/** 按原 ID 比对 */ (wall) => wall.id).sort()).toEqual(['GC', 'HF', 'main'])
+      expect(result.footprints.size).toBe(8)
+      for (const next of result.replacements) {
+        const original = walls.find(/** 匹配原墙 */ (wall) => wall.id === next.id)!
+        for (const key of ['start', 'end'] as const) {
+          const [x, z] = original[key]
+          expect(next[key]).toEqual([x === -0.5 ? x + d : x, z])
+        }
+      }
+    }
+    for (const d of [0.31, 0.5, 1]) expect(move.validate(sign * d).status).toBe('invalid')
+    const block = obstacle(-0.75, 0)
+    const blocked = prepare(...walls, block)
+    if (blocked.status !== 'ready') throw new Error(blocked.reason)
+    expect(blocked.validate(-0.5 * sign)).toMatchObject({ status: 'conflict', wallId: 'GC' })
+    const thin = prepare(...walls.map(
+      /** 薄墙让直角限长低于 1 cm，单独验证正式分段下限 */ (wall) => ({ ...wall, thickness: 0.005 }),
+    ))
+    if (thin.status !== 'ready') throw new Error(thin.reason)
+    expect(thin.validate(0.49 * sign).status).toBe('clear')
+    expect(thin.validate(0.491 * sign)).toMatchObject({ status: 'invalid', reason: '错台推移后余段不足 1 厘米' })
+  }
+})
+
 test('A9-1 双矩形两侧外墙双向推移，固定两个 T 接与远侧墙带', /** 左右外墙方向相反，分别从原快照推移 */ () => {
   for (const id of ['left', 'east']) {
     const walls = sharedRectangles().map(

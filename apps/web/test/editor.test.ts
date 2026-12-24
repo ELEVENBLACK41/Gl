@@ -643,6 +643,41 @@ test('A9 相邻矩形外角联动，两墙共用落点，远端 T 接只更新�
   expect(restored.getState().nodes).toEqual(before.nodes)
 })
 
+test('A9-2 矩形工具绘制错台后复用短墙，重开可反推', /** 从外凸半米的独立场景分别向两侧推移 */ () => {
+  for (const distance of [-0.5, 0.25]) {
+    const { level, registry, store, operations } = session()
+    const draw = operations.commitTwoPointDrawing
+    expect(draw(rectangleTool, level, [0, -3], [4, 0])).toBeNull()
+    expect(draw(rectangleTool, level, [-0.5, 0], [4, 3])).toBeNull()
+    const before = store.getState()
+    const walls = getSceneLevels(before, registry, level).levelNodes.filter(
+      /** 只取正式墙 */ (node) => node.type === wallDefinition.type,
+    ) as WallNode[]
+    expect(walls).toHaveLength(8)
+    const outer = walls.find(/** GH 两端均在外凸位置 */ (wall) => wall.start[0] === -0.5 && wall.end[0] === -0.5)!
+    const publish = vi.fn()
+    const stop = store.subscribe(publish)
+    for (const d of [0.5, 1]) expect(operations.commitWallCornerMove(before, outer.id, d)).toBe(false)
+    expect(store.getState()).toBe(before)
+    expect(operations.commitWallCornerMove(before, outer.id, distance)).toBe(true)
+    expect(publish).toHaveBeenCalledTimes(1)
+    stop()
+    const after = store.getState()
+    expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes))
+    /** point 只有 G、H 随主墙移动 */
+    function shifted(point: WallNode['start']) {
+      return point[0] === -0.5 ? [point[0] + distance, point[1]] : point
+    }
+    for (const wall of walls)
+      expect(after.nodes[wall.id]).toEqual({ ...wall, start: shifted(wall.start), end: shifted(wall.end) })
+    expectHistoryRoundTrip(store, [before, after])
+    const restored = openSceneFile(serializeSceneFile(after), registry)
+    const commands = createEditorOperations(restored, registry, /** 保持原楼层 */ () => level)
+    expect(commands.commitWallCornerMove(restored.getState(), outer.id, -distance)).toBe(true)
+    expect(restored.getState().nodes).toEqual(before.nodes)
+  }
+})
+
 test('A9-1 上下外墙分别推移只发布三墙，撤销重做保持七个 ID', /** 每次从齐平双矩形开始 */ () => {
   for (const z of [-3, 3]) {
     const { level, registry, store, operations } = session()

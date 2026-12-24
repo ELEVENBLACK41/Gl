@@ -27,6 +27,7 @@ import {
 import {
   getWallCorner,
   getWallIndependence,
+  hasShortPart,
   wallJunctionTolerance,
   wallOutlinesTouch,
 } from './wall-junctions.js'
@@ -127,7 +128,7 @@ function prepareEndMove(
       return { status: 'invalid' as const, reason: '两侧邻墙须朝同一侧延伸' }
     const right = isRightAngle(main.normal, side.normal)
     const farRight = !!back && isRightAngle(back.normal, side.normal)
-    if (corner.branched && (!right || !farRight))
+    if ((corner.branched && (!right || !farRight)) || (corner.step && !right))
       return { status: 'invalid' as const, reason: '远端共墙暂仅支持矩形外墙推移' }
     oblique ||= !right || (!!back && !farRight)
     /* 凸四边形的对边按主墙起点侧到终点侧定向 */
@@ -242,6 +243,8 @@ function prepareEndMove(
         return { status: 'invalid' as const, reason: '当前位移无法保持完整直角' }
       replacements.push(linked)
     }
+    if (corner.step && hasShortPart(replacements))
+      return { status: 'invalid' as const, reason: '错台推移后余段不足 1 厘米' }
     /* getWallCorner 保证主墙至少有一面邻墙，首项始终为主墙 */
     return {
       status: 'candidate',
@@ -276,17 +279,29 @@ export function prepareWallCornerMove(
   const oblique = 'oblique' in prepared && prepared.oblique
   const shared = 'fixed' in prepared
   let fixed = shared ? prepared.fixed : (corner?.chain ?? (corner?.opposite ? [corner.opposite] : []))
-  if (corner?.branched) {
-    /* 只在按下时核对两侧闭环，预览保留共墙和远侧三墙参与收口 */
-    const group = prepareSharedWallMove(corner.opposite, snapshot, nodesByLevel, footprints)
-    if (group?.status !== 'ready' || !group.whole || group.fixed.length !== 2 || !group.fixed.includes(wall))
+  const sharedWall = corner?.branched ? corner.opposite : corner?.step?.shared
+  if (sharedWall) {
+    /* 只在按下时核对两侧闭环，预览保留共墙和所有固定墙参与收口 */
+    const group = prepareSharedWallMove(sharedWall, snapshot, nodesByLevel, footprints)
+    if (group?.status !== 'ready' || group.fixed.length !== 2)
       return { status: 'invalid' as const, reason: '外围墙需要两个完整的无分支四边形共用一面墙' }
-    fixed = [corner.opposite, ...group.neighbors, ...group.fixed].filter(
+    /* 错台只复用局部共墙的拓扑，短臂须是唯一同轴余段，实际推移仍按主墙两端伸缩 */
+    if (corner?.step) {
+      if (
+        group.whole ||
+        group.neighbors.length !== 5 ||
+        group.roles.get(corner.step.short.id) !== 'translate' ||
+        group.roles.get(wall.id) !== 'stretch'
+      )
+        return { status: 'invalid' as const, reason: '错台外墙需要一段已有的同轴短墙' }
+    } else if (!group.whole || !group.fixed.includes(wall))
+      return { status: 'invalid' as const, reason: '外围墙需要完整的整边共墙' }
+    fixed = [sharedWall, ...group.neighbors, ...group.fixed].filter(
       /** source 排除已由主墙规划伸缩的两臂和主墙自身 */ (source) =>
         source !== wall && !neighbors.includes(source),
     )
   }
-  const sharedJoins = shared || corner?.branched
+  const sharedJoins = shared || !!sharedWall
   if (
     sharedJoins &&
     [wall, ...neighbors, ...fixed].some(
@@ -377,7 +392,7 @@ export function prepareWallCornerMove(
     for (const candidate of replacements) {
       const footprint = joined.get(candidate.id)!
       /* 凹闭环或共墙任一侧非邻边贴合都会切断通道或合死凹口 */
-      if (corner?.concave || corner?.branched || (shared && prepared.whole)) {
+      if (corner?.concave || sharedWall || (shared && prepared.whole)) {
         for (const other of local) {
           if (other.id === candidate.id || footprint.joinedWallIds?.has(other.id)) continue
           if (wallOutlinesTouch(footprint.outer, joined.get(other.id)!.outer))

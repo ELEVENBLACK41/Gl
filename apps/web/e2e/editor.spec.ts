@@ -1287,6 +1287,50 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle', 'Pentagon', 'L'] as const)
   })
 }
 
+/** page 画出左凸错台，平面取消后从三维确认，核对原八面墙及一步撤销 */
+test('S3-A9-2 已有错台双视口推墙只改三面', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const [x, y] of [[177, 343], [319, 450], [159, 450], [319, 557]] as const)
+    await plan.click({ position: { x, y } })
+  await page.keyboard.press('Escape')
+  const paths = plan.locator('[data-plan-node-id] path')
+  await expect(paths).toHaveCount(8)
+  /** 按原 ID 对照八面墙的接角轮廓 */
+  function geometry() {
+    return paths.evaluateAll(/** elements 为工作层墙带 */ (elements) =>
+      Object.fromEntries(elements.map(/** path 读取墙 ID 与轮廓 */ (path) =>
+        [path.parentElement!.getAttribute('data-plan-node-id')!, path.getAttribute('d')!],
+      )),
+    )
+  }
+  const original = await geometry()
+  await plan.click({ position: { x: 159, y: 505 } })
+  for (const view of [plan, scene]) {
+    const arrow = view.locator('[data-move-face="B"]')
+    await arrow.hover()
+    const rect = (await arrow.boundingBox())!
+    await page.mouse.down()
+    await page.mouse.move(rect.x + rect.width / 2 - 18, rect.y + rect.height / 2, { steps: 4 })
+    await expect.poll(geometry).not.toEqual(original)
+    const draft = await geometry()
+    expect(Object.keys(draft).sort()).toEqual(Object.keys(original).sort())
+    expect(Object.keys(original).filter(/** id 对照固定墙 */ (id) => draft[id] === original[id])).toHaveLength(5)
+    if (view === plan) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    if (view === scene) {
+      await expect.poll(geometry).toEqual(draft)
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+    }
+    await expect.poll(geometry).toEqual(original)
+  }
+})
+
 /** page 重建上下相邻矩形，在平面取消并从三维确认外角，核对两侧共享接缝与历史 */
 test('S3-A9 相邻矩形外角双视口拖动，远端接缝同步且一次撤销', async ({ page }) => {
   await page.goto('/editor')
