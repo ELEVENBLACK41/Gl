@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、历史命令、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -22,7 +22,7 @@
  *  楼层派生和接角计算由 getSceneLevels 统一提供
  *  createWallPolygonValidator 用于创建墙体多边形绘制的校验器 例如用户通过鼠标绘制墙体轮廓时，需要判断用户点击的点列是否合法
  */
-import { collectWallSnapTargets, createWallPolygonValidator } from '@gl/architecture'
+import { collectWallSnapTargets, createWallPolygonValidator, wallDefinition } from '@gl/architecture'
 import { WallMaterialProvider } from '@gl/architecture/render'
 /**
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
@@ -71,6 +71,7 @@ import { loadSceneDocument } from '@/lib/scene-file'
 import { getSceneLevels } from '@/lib/scene-levels'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
 import { inspectNode, planRenderers, sceneRenderers } from '@/lib/scene-renderers'
+import { prepareWallMergePreview } from '@/lib/wall-merge-preview'
 import { BuildPalette } from './build-palette'
 import { SceneFileControls } from './scene-file-controls'
 import { SiteDisplay } from './site-display'
@@ -219,6 +220,13 @@ function EditableSite({
   const [time, setTime] = useState<string>(daylightPreview.times[1])
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
   const { capturedNode, cancel, meshMode, mesh, hoverComponent, selectComponent } = toolSession
+  const { selectedNodeIds, previewing } = selection
+  const multiple = selectedNodeIds.length > 1
+  const wallMerge = useMemo(
+    /** 选择或文档变化时才校验整组，普通悬停、取景和预览切换复用结果 */
+    () => multiple ? prepareWallMergePreview(levels, selectedNodeIds) : undefined,
+    [levels, multiple, selectedNodeIds],
+  )
   const { numeric } = placement
   const showInspector = selectionEnabled || !!numeric
   const selectedNode =
@@ -231,8 +239,8 @@ function EditableSite({
   const moveTarget = getFloorMoveTarget(selectedNode, registry)
   const inspector = useMemo(
     /** 属性栏在输入时保持挂载，画布仍由工具独占 */
-    () => showInspector && selectedNode ? inspectNode(selectedNode, levels, operations) : undefined,
-    [showInspector, selectedNode, levels, operations],
+    () => showInspector && !multiple && selectedNode ? inspectNode(selectedNode, levels, operations) : undefined,
+    [showInspector, multiple, selectedNode, levels, operations],
   )
   const inspection = selectionEnabled ? inspector : undefined
   const {
@@ -253,6 +261,7 @@ function EditableSite({
   } = useEditorNodeActions(nodeActions, selectedNode, {
     moveTarget,
     wallMove: inspection?.wallMove,
+    wallMerge,
     toolSession,
     operations,
   })
@@ -278,6 +287,7 @@ function EditableSite({
   useLayoutEffect(
     /* 目标消失、被替换或切换时，旧手柄不能继续驱动候选 */
     () => {
+      if (multiple && !wallMerge) selection.setSelectedNodeId(null)
       if (capturedNode && capturedNode !== moveTarget?.node) cancel()
       if (mesh?.source && mesh.source !== selectedNode) {
         mesh.drag?.cancel()
@@ -293,6 +303,8 @@ function EditableSite({
     },
     [
       capturedNode,
+      multiple,
+      wallMerge,
       moveTarget?.node,
       cancel,
       meshMode,
@@ -306,6 +318,14 @@ function EditableSite({
       selection.setSelectedNodeId,
     ],
   )
+
+  /** nodeId 来自当前视口，只有工作层直墙之间的 Ctrl 点击才切换多选成员 */
+  function selectNode(nodeId: string | null, additive: boolean) {
+    const node = nodeId ? levels.snapshot.nodes[nodeId] : undefined
+    const extend = additive && selectedNode?.type === wallDefinition.type && !selectedNode.curveOffset &&
+      node?.type === wallDefinition.type && !node.curveOffset && node.parentId === activeLevelId
+    selectLevelNode(nodeId, extend)
+  }
 
   /* 空白短点击清除构件选择和两侧共享的场地选边 */
   function clearSelection() {
@@ -425,13 +445,13 @@ function EditableSite({
     hoverColor: resizing || moveConflict ? palette?.invalidColor : palette?.nodeHoverColor,
     hiddenHoverColor: palette?.hiddenHoverColor,
     hiddenSelectionColor: palette?.hiddenSelectionColor,
-    selectionColor: mesh
+    selectionColor: mesh || multiple
       ? undefined
       : resizeInvalid
         ? palette?.invalidColor
         : palette?.nodeSelectionColor,
     onHover: selectionEnabled && !meshMode ? hoverFromScene : undefined,
-    onSelect: selectionEnabled ? selectLevelNode : undefined,
+    onSelect: selectionEnabled ? selectNode : undefined,
   }
 
   return (
@@ -449,7 +469,7 @@ function EditableSite({
       <EditorViewports
         history={toolSession.history}
         isEditing={dragging}
-        feedback={resizing ? inspection?.feedback : meshMenu ? null : toolSession.feedback}
+        feedback={wallMerge?.feedback(previewing) ?? (resizing ? inspection?.feedback : meshMenu ? null : toolSession.feedback)}
         feedbackInInspector={editingCurve}
         snapping={
           mesh
@@ -476,7 +496,7 @@ function EditableSite({
                 drag={drag}
                 nodeSelection={
                   selectionEnabled && !meshMode
-                    ? { onHover: hoverFromPlan, onSelect: selectLevelNode }
+                    ? { onHover: hoverFromPlan, onSelect: selectNode }
                     : undefined
                 }
                 selectionActions={
@@ -501,7 +521,7 @@ function EditableSite({
                         renderers={planRenderers}
                         hoveredNodeId={levelSelection.hoveredNodeId}
                         selectedNodeId={levelSelection.selectedNodeId}
-                        customOutline={!!inspection?.plan}
+                        customOutline={!!inspection?.plan || multiple}
                         hiddenNodeId={placement.replacedNodeId}
                       />
                       {/* 当前构件提供的平面选中标记 */}
@@ -513,6 +533,8 @@ function EditableSite({
                         height,
                         distanceFrom,
                       })}
+                      {/* 多选轮廓、分段标注与三维预览共用有序选择 */}
+                      {wallMerge?.plan(heading, pixelsPerMeter, previewing)}
                       {/* 从同一草稿读取平面候选以及吸附测量 */}
                       <PlanNodePlacementPreview
                         source={placement.preview}
@@ -570,9 +592,12 @@ function EditableSite({
                 renderers={sceneRenderers}
                 selection={{
                   ...levelSelection,
-                  overlay: actions,
+                  overlay: multiple ? undefined : actions,
                 }}
-                selectionDecoration={palette && inspection?.scene?.(palette, reference)}
+                selectionDecoration={
+                  palette &&
+                  (wallMerge?.scene(reference, palette, previewing, actions) ?? inspection?.scene?.(palette, reference))
+                }
                 placement={placement}
                 cursor={drawingCursor}
                 drag={drag}
@@ -595,7 +620,7 @@ function EditableSite({
                 }
               />
               {/* 选中构件共用三维视口右侧面板，切换节点时重置折叠状态 */}
-              {showInspector && selectedNode && (
+              {showInspector && !multiple && selectedNode && (
                 <NodeInspector
                   key={selectedNode.id}
                   node={selectedNode}

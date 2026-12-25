@@ -241,11 +241,18 @@ export function prepareSharedWallMove(
 function referencesSegment(value: unknown, id: string): boolean {
   if (value === id) return true
   if (!value || typeof value !== 'object') return false
+  /* 扩展字典可能直接按墙 ID 索引，数组下标不代表引用 */
+  if (!Array.isArray(value) && Object.hasOwn(value, id)) return true
   return Object.values(value).some(/** item 可能是嵌套列表或关联字段 */ (item) => referencesSegment(item, id))
 }
 
-/** 仅在准备删除 short 时核对其与 source 的独立属性和 snapshot 中的外部引用 */
-export function segmentRemovalIssue(short: WallNode, source: WallNode, snapshot: SceneSnapshot) {
+/** 删除 short 前对比保留墙 source 并查找 snapshot 中的引用，action 区分手动合并与自动收段 */
+export function segmentRemovalIssue(
+  short: WallNode,
+  source: WallNode,
+  snapshot: SceneSnapshot,
+  action: '自动收段' | '合并' = '自动收段',
+) {
   if (
     Object.keys(short).some(/** 未识别的扩展字段不能静默丢弃 */ (key) =>
       !(key === 'cutBridge' && short.cutBridge?.sourceId === source.id) &&
@@ -253,10 +260,13 @@ export function segmentRemovalIssue(short: WallNode, source: WallNode, snapshot:
     ) ||
     JSON.stringify('finish' in short ? short.finish : undefined) !==
       JSON.stringify('finish' in source ? source.finish : undefined)
-  ) return `连接墙 ${short.id} 有独立属性或饰面，不能自动收段`
+  ) return `连接墙 ${short.id} 有独立属性或饰面，不能${action}`
   if (Object.values(snapshot.nodes).some(
-    /** 自有身份不计为外部引用 */ (node) => node.id !== short.id && referencesSegment(node, short.id),
-  )) return `连接墙 ${short.id} 仍被引用，不能自动收段`
+    /** 排除被删墙自身，节点顶层字段名不计为引用 */ (node) =>
+      node.id !== short.id && Object.values(node).some(
+        /** value 可能为直接引用或按 ID 索引的扩展字典 */ (value) => referencesSegment(value, short.id),
+      ),
+  )) return `连接墙 ${short.id} 仍被引用，不能${action}`
   return null
 }
 

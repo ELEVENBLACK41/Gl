@@ -1,5 +1,5 @@
 /** Web 宿主安装通用移动、墙体与 Block 操作，按编辑器会话隔离注册表 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { wallDefinition } from '@gl/architecture'
 import { WallPlanSelection, WallSceneSelection, WallSplitPreview } from '@gl/architecture/render'
@@ -26,6 +26,7 @@ import {
 import {
   BoxIcon,
   CheckIcon,
+  FoldHorizontalIcon,
   Grid2X2Icon,
   MoveIcon,
   ScissorsIcon,
@@ -40,11 +41,13 @@ import type { createEditorOperations } from './editor-operations'
 import type { MeshState } from './mesh-preview'
 import type { InspectNode } from './node-inspection'
 import { planRenderers, sceneRenderers } from './scene-renderers'
+import type { prepareWallMergePreview } from './wall-merge-preview'
 
 type SceneNode = SceneSnapshot['nodes'][string]
 type Tools = Pick<
   ReturnType<typeof useToolSession>,
   | 'startPlacement'
+  | 'selection'
   | 'startMeshEdit'
   | 'finishMeshEdit'
   | 'changeMeshMode'
@@ -58,6 +61,7 @@ interface ActionContext {
   node: SceneNode
   moveTarget?: FloorMoveTarget
   wallMove?: NonNullable<ReturnType<InspectNode>>['wallMove']
+  wallMerge?: ReturnType<typeof prepareWallMergePreview>
   toolSession: Tools
   operations: ReturnType<typeof createEditorOperations>
 }
@@ -147,9 +151,30 @@ const floorMove: EditorNodeActionPlugin = {
 const wallActions: EditorNodeActionPlugin = {
   id: 'wall',
   type: wallDefinition.type,
-  policy: { splitView: 'active' },
+  modes: ['object', 'multiple'],
+  policy: {
+    splitView: 'active',
+    /** wallMerge 为整组提供独立的菜单名称 */
+    menu: ({ wallMerge }) => ({ label: wallMerge ? '墙体合并操作' : '构件操作' }),
+  },
   /** wallMove 与手柄共用独立性判定，node 指定目标，operations 生成工具会话所需的墙心和取点规则 */
-  actions({ wallMove, node, operations, toolSession }) {
+  actions({ wallMove, wallMerge, node, operations, toolSession }) {
+    if (wallMerge) {
+      if (!wallMerge.valid) return []
+      const { previewing, setPreviewing } = toolSession.selection
+      return [{
+        id: 'merge',
+        label: '合并墙体',
+        tooltip: previewing ? '返回分段选择' : '预览合并所选墙段',
+        pressed: previewing,
+        icon: (
+          /** 向内箭头标识多段合并 */
+          <FoldHorizontalIcon aria-hidden="true" />
+        ),
+        /** 只切换当前选择的连续墙带预览，正式写入由确认入口负责 */
+        run: () => setPreviewing(!previewing),
+      }]
+    }
     if (!wallMove) return []
     return [
       moveAction(
@@ -408,7 +433,7 @@ export function useEditorNodeActions(
   const { mesh } = toolSession
   if (!node) return {}
   const input = { ...context, node }
-  const { policy, actions } = registry.resolve(input, mesh ? 'mesh' : 'object')
+  const { policy, actions } = registry.resolve(input, mesh ? 'mesh' : context.wallMerge ? 'multiple' : 'object')
   const views: ActionView[] = []
   if (planRenderers.has(node.type)) views.push('2d')
   if (sceneRenderers.has(node.type)) views.push('3d')

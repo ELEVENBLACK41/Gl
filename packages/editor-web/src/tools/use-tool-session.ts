@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 /** 管理同一编辑会话中工作面工具的切换、取消和双视口输入归属
  *  统一激活，取消，输入分发以及反馈
  *  工具管理中心
@@ -455,15 +455,15 @@ export function useToolSession<DrawTool extends DrawingTool>(
     [meshMode, mesh?.selected, mesh?.nodeId, mesh?.drag],
   )
 
-  /* 选中 nodeId 对应的构件，清除场地选边 */
-  function selectLevelNode(nodeId: string | null) {
+  /** nodeId 是命中的构件，additive 由宿主判断本次是否可切换多选成员 */
+  function selectLevelNode(nodeId: string | null, additive = false) {
     if (meshMode) {
       if (!nodeId || nodeId === selection.selectedNodeId) return selectComponent(null)
       finishMeshEdit()
     }
     drag.selectEdge(null)
     placement.cancelPlacement()
-    selection.setSelectedNodeId(nodeId)
+    selection.setSelectedNodeId(nodeId, additive && !meshMode)
   }
 
   /* 选择绘制工具 tool 时先结束现有的新建或移动草稿 */
@@ -482,6 +482,7 @@ export function useToolSession<DrawTool extends DrawingTool>(
 
   /* 切工具或切层时释放旧手势和命中，保留摆放吸附偏好与移动原件的选择 */
   function cancel() {
+    if (selection.selectedNodeIds.length > 1) selection.setSelectedNodeId(null)
     finishMeshEdit()
     drag.resetBoundaryInteraction()
     /* 同一批更新可能连续启动两个工具，不能依赖上次渲染的激活状态 */

@@ -1,5 +1,5 @@
 /** 提供编辑器共用图标 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 export {
   BoxIcon,
@@ -8,6 +8,7 @@ export {
   CloudIcon,
   CloudSunIcon,
   CloudyIcon,
+  FoldHorizontalIcon,
   Grid2X2Icon,
   HammerIcon,
   MoveIcon,

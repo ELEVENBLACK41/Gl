@@ -1,5 +1,5 @@
 /** 按宿主注册的构件渲染器与楼层轮廓绘制三维节点并分派拾取 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon, SceneSnapshot } from '@gl/core'
 import type { ThreeEvent } from '@react-three/fiber'
@@ -35,7 +35,7 @@ interface SceneSelection {
   hoverColor?: string
   selectionColor?: string
   onHover?: (nodeId: string | null) => void
-  onSelect?: (nodeId: string) => void
+  onSelect?: (nodeId: string, additive: boolean) => void
   overlay?: ReactNode
   mesh?: MeshSelection
   meshPreview?: MeshPreviewSource
@@ -97,10 +97,10 @@ export function SceneRenderer({
             ? selection?.meshPreview
             : selection?.meshPreview?.related?.get(node.id)
           const overlay = selected ? selection?.overlay : undefined
-          /* 将子 Mesh 的短点击 event 归到当前节点，最近的有效命中消费事件 */
+          /** 将子 Mesh 的短点击 event 和 Ctrl 状态交给最近命中的节点 */
           function select(event: ThreeEvent<MouseEvent>) {
             event.stopPropagation()
-            selection?.onSelect?.(node.id)
+            selection?.onSelect?.(node.id, event.nativeEvent.ctrlKey && event.nativeEvent.button === 0)
           }
 
           /* 将子 Mesh 的主指针 event 归到当前节点，相机手势期间清除悬停 */

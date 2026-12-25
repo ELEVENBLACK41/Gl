@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 /** 组装场地和楼层图层，分发绘制、选中与场地拖动手势 */
 
 'use client'
@@ -57,7 +57,8 @@ function getPlanActionPosition(
   const id = CSS.escape(nodeId)
   const frame = viewport.getBoundingClientRect()
   if (!anchor) {
-    const node = content.querySelector(`[data-plan-node-id="${id}"]`)
+    const node = content.querySelector(`[data-plan-action-group="${id}"]`) ??
+      content.querySelector(`[data-plan-node-id="${id}"]`)
     if (!node) return
     const bounds = node.getBoundingClientRect()
     return [bounds.left + bounds.width / 2 - frame.left, bounds.top - frame.top - 12]
@@ -115,7 +116,7 @@ export function Editor2D({
   }) => ReactNode
   nodeSelection?: {
     onHover: (nodeId: string | null) => void
-    onSelect: (nodeId: string | null) => void
+    onSelect: (nodeId: string | null, additive: boolean) => void
   }
   selectionActions?: { nodeId: string; anchor?: PlanPoint; content: ReactNode }
   resizing?: boolean
@@ -262,7 +263,7 @@ export function Editor2D({
     setEdgeHover('2d', null)
   }
 
-  /* 记录 event 按下时的目标，短点击优先交给活动工具 */
+  /** event 记录按下时的目标和 Ctrl 状态，短点击优先交给活动工具 */
   function startPan(event: ReactPointerEvent<SVGSVGElement>) {
     const nodeId = getPlanNodeId(event.target)
     const edgeIndex = getSiteEdgeIndex(event.target)
@@ -283,7 +284,7 @@ export function Editor2D({
           )
           return
         }
-        if (nodeSelection && (nodeId || edgeIndex === null)) nodeSelection.onSelect(nodeId)
+        if (nodeSelection && (nodeId || edgeIndex === null)) nodeSelection.onSelect(nodeId, event.ctrlKey && event.button === 0)
         else selectEdge(edgeIndex)
       },
     )
