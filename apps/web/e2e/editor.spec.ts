@@ -1502,7 +1502,8 @@ test('S3-A3 等高直角推墙同步预览，取消和撤销恢复两面墙', as
   const length = panel.getByText('邻墙长', { exact: true }).locator('..')
   await expect(length).toContainText('4.000 m')
   await expect(page.locator('[data-edit-endpoint="end"]')).toHaveCount(2)
-  await expect(page.locator('[data-edit-endpoint="start"],[data-resize-face],[data-curve-offset-handle]')).toHaveCount(0)
+  await expect(page.locator('[data-edit-endpoint="start"],[data-curve-offset-handle]')).toHaveCount(0)
+  await expect(plan.locator('[data-resize-face]')).toHaveCount(2)
   await expect(page.getByRole('button', { name: '移动', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '弧度', exact: true })).toBeDisabled()
 
@@ -1676,7 +1677,8 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle', 'Pentagon', 'L'] as const)
     const originalLength = triangle ? '5.000 m' : '4.000 m'
     await expect(lengths).toContainText([originalLength, originalLength])
     await expect(page.locator('[data-edit-endpoint]')).toHaveCount(4)
-    await expect(page.locator('[data-resize-face],[data-curve-offset-handle]')).toHaveCount(0)
+    await expect(page.locator('[data-curve-offset-handle]')).toHaveCount(0)
+    await expect(page.locator('[data-resize-face]')).toHaveCount(shape === 'Wall' ? 4 : 0)
     const undo = page.getByRole('button', { name: '撤销', exact: true })
     for (const view of [plan, scene]) {
       const arrow = view.locator('[data-move-face="A"]')
@@ -2296,6 +2298,71 @@ test('S3-2b 贴面圆盘只穿过宿主本身，前墙遮挡时让出拾取', as
   await expect(handles.first()).toBeVisible()
   await expect(handles.last()).toBeVisible()
 })
+
+for (const shape of ['L', 'U'] as const) {
+  /** page 从分屏的两侧调厚同一面 4 m 直墙，按原 ID 核对所有接角和一步历史 */
+  test(`S3-A10-1 ${shape} 形墙双视口调厚、取消与撤销重做`, async ({ page }) => {
+    const plan = await openMergeScene(page, {
+      main: { start: [-2, 0], end: [2, 0] },
+      right: { start: [2, 0], end: [2, 3] },
+      ...(shape === 'U' ? { left: { start: [-2, 3], end: [-2, 0] } } : {}),
+    })
+    const scene = page.getByLabel('3D 视图')
+    const panel = scene.locator('[data-inspector-node-id="main"]')
+    const status = page.getByRole('status').filter({ hasText: '墙厚预览' })
+    const paths = plan.locator('[data-plan-node-id] path')
+    /** 只比较实际墙带，选中轮廓和手柄不计入 */
+    async function outlines() {
+      return paths.evaluateAll(/** elements 对应导入时的主墙和一或两面邻墙 */ (elements) =>
+        elements.map(/** path 是墙带 */ (path) => path.getAttribute('d')))
+    }
+    await plan.locator('[data-plan-node-id="main"]').click()
+    await expect(panel).toContainText('0.20 m')
+    const original = await outlines()
+    expect(original).toHaveLength(shape === 'L' ? 2 : 3)
+    await expect(scene.locator('[data-resize-face="B"]')).toBeVisible()
+    const canvas = (await scene.locator('canvas').first().boundingBox())!
+    /** 默认相机下截取右侧接缝，避开属性栏、圆点和箭头，比较拖动、取消与正式重绘 */
+    async function cornerPixels() {
+      const clip = { x: canvas.x + canvas.width / 2 + 63, y: canvas.y + canvas.height / 2 - 57, width: 22, height: 38 }
+      return (await page.screenshot({ clip })).toString('base64')
+    }
+    const before = await cornerPixels()
+    for (const view of [plan, scene]) {
+      const grip = view.locator(view === plan ? '[data-resize-face="A"]' : '[data-resize-face="B"]')
+      await expect(grip).toBeVisible()
+      const box = (await grip.boundingBox())!
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x, y + (view === plan ? 12 : -12), { steps: 4 })
+      await expect(status).toContainText('松手确认')
+      await expect(panel.locator('dd').nth(1)).toHaveText('4.00 m')
+      await expect(panel.getByText(/邻墙长$/).locator('..')).toContainText(
+        shape === 'L' ? ['3.000 m'] : ['3.000 m', '3.000 m'],
+      )
+      await expect.poll(outlines).not.toEqual(original)
+      const preview = await outlines()
+      await expect.poll(cornerPixels).not.toBe(before)
+      const corner = await cornerPixels()
+      for (const [index, path] of preview.entries()) expect(path).not.toEqual(original[index])
+      if (view === plan) await page.keyboard.press('Escape')
+      await page.mouse.up()
+      await expect(status).toHaveCount(0)
+      if (view === scene) {
+        await expect.poll(outlines).toEqual(preview)
+        await expect.poll(cornerPixels).toBe(corner)
+        await page.keyboard.press('Control+z')
+      } else await expect.poll(cornerPixels).toBe(before)
+      await expect.poll(outlines).toEqual(original)
+      if (view === scene) {
+        await page.getByRole('button', { name: '重做', exact: true }).click()
+        await expect.poll(outlines).toEqual(preview)
+      }
+    }
+  })
+}
 
 /** page 从 3 m 宽矩形选中横墙，核对实际面长、中心线和两侧编号 */
 test('S3-1a 直角墙按真实内外角标注，中心线保持 3 m', async ({ page }) => {

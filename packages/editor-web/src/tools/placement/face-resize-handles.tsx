@@ -76,6 +76,7 @@ export function PlanFaceActionBounds({
 export function FaceResizeHandles({
   source,
   moveOnly,
+  hideMove,
   editableEndpoints,
   hideFaces,
   curve,
@@ -91,6 +92,8 @@ export function FaceResizeHandles({
   source: FaceResize
   /** moveOnly 隐藏调厚和中点，editableEndpoints 提供每个可拖端的宿主 ID，hideFaces 允许只编辑端点 */
   moveOnly?: boolean
+  /** 只隐藏平移箭头，允许单独提供调厚圆点 */
+  hideMove?: boolean
   editableEndpoints?: { start?: ReadonlySet<string>; end?: ReadonlySet<string> }
   hideFaces?: boolean
   curve?: boolean
@@ -370,7 +373,7 @@ export function FaceResizeHandles({
 
   /** face 只决定位置和命中身份，法向符号由构件领域处理 */
   function handle(face: ResizeFace) {
-    if (hideFaces || bending || state.endpoint || (state.face && state.face !== face)) return null
+    if (hideFaces || (moveOnly && hideMove) || bending || state.endpoint || (state.face && state.face !== face)) return null
     const offset = ((face === 'A' ? 1 : -1) * size) / 2
     const label = `${face} 面调厚手柄`
     const moveLabel = `${face} 面平移墙体`
@@ -413,7 +416,7 @@ export function FaceResizeHandles({
             </g>
           )}
           {/* 箭头位于墙面与尺寸线之间，反侧只翻转图形 */}
-          {state.action !== 'resize' && (
+          {!hideMove && state.action !== 'resize' && (
             <g transform={`scale(1 ${Math.sign(offset)}) translate(0 ${arrowGap})`} className="group">
               <path
                 d="M-0.047 -0.14 H0.047 V-0.005 H0.12 L0 0.15 L-0.12 -0.005 H-0.047 Z"
@@ -451,7 +454,7 @@ export function FaceResizeHandles({
           <AxisHandleOverlay
             source={source}
             offset={discOffset}
-            peer={{ y: lift, offset: arrowOffset }}
+            peer={hideMove ? undefined : { y: lift, offset: arrowOffset }}
             colors={colors}
             active={state.face === face}
           >
@@ -473,7 +476,7 @@ export function FaceResizeHandles({
           </AxisHandleOverlay>
         )}
         {/* 顶部平移箭头使用独立的投影原点和遮挡检测 */}
-        {state.action !== 'resize' && (
+        {!hideMove && state.action !== 'resize' && (
           <group position={[0, lift, 0]}>
             <AxisHandleOverlay
               source={source}
@@ -519,8 +522,8 @@ export function FaceResizeHandles({
           {handle('B')}
         </group>
       )}
-      {(editableEndpoints?.start ?? !moveOnly) && endpoint('start')}
-      {(editableEndpoints?.end ?? !moveOnly) && endpoint('end')}
+      {(editableEndpoints ? editableEndpoints.start : !moveOnly) && endpoint('start')}
+      {(editableEndpoints ? editableEndpoints.end : !moveOnly) && endpoint('end')}
     </>
   )
 }

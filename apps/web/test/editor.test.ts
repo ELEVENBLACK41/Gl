@@ -556,7 +556,8 @@ test('A3 推墙双侧共享两面墙的预览，确认只发布一次并可重�
   vi.stubGlobal('cancelAnimationFrame', clearTimeout)
   try {
     expect(inspect.wallMove?.disabledReason).toBeTruthy()
-    expect(drag.start('A', drag.end, 'resize')).toBe(false)
+    expect(drag.start('A', drag.end, 'resize')).toBe(true)
+    drag.cancel()
     expect(drag.startEndpoint('start', drag.end)).toBe(false)
     expect(drag.startCurve(drag.end)).toBe(false)
     expect(drag.start('B', drag.end, 'move')).toBe(true)
@@ -598,6 +599,59 @@ test('A3 推墙双侧共享两面墙的预览，确认只发布一次并可重�
     expect(commands.commitWallCornerMove(restored.getState(), b.id, 0.5)).toBe(true)
     expect(restored.getState().nodes[b.id]).toEqual({ ...b, start: [3.5, 0.5], end: [3.5, 3] })
     expect(restored.getState().nodes[a.id]).toEqual({ ...a, start: [0, 0.5], end: [3.5, 0.5] })
+  } finally {
+    stop()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+test('A10-1 调厚时两端只预览收口，确认只替换主墙并产生一步历史', /** 两臂按终点、起点逆序添加 */ () => {
+  const { level, store, registry, operations } = session()
+  const main = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
+  const sides = [
+    createWallNode({ parentId: level, start: [4, 0], end: [4, 3], height: 3 }),
+    createWallNode({ parentId: level, start: [0, 3], end: [0, 0], height: 3 }),
+  ]
+  expect(store.addNodes([main, ...sides]).success).toBe(true)
+  const before = store.getState()
+  const levels = getSceneLevels(before, registry, level)
+  const drag = inspectNode(before.nodes[main.id]!, levels, operations)!.resize!
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', /** callback 模拟下一帧 */ (callback: () => void) => setTimeout(callback, 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  try {
+    expect(drag.start('B', drag.end, 'resize')).toBe(true)
+    drag.move(/** 收至中心线，禁止提交 */ () => 0.1)
+    vi.advanceTimersByTime(16)
+    expect(drag.phase()).toBe('invalid')
+    drag.move(/** 从失效位置回拖至 0.30 m */ () => -0.05)
+    vi.advanceTimersByTime(16)
+    const previews = sides.map(/** 按 id 读取两侧预览 */ ({ id }) => {
+      const preview = drag.related!.get(id)!.getSnapshot()
+      expect(preview.node).toEqual(before.nodes[id])
+      expect(preview.node).not.toBe(before.nodes[id])
+      expect(preview.footprint).not.toEqual(levels.footprints.get(id))
+      return preview.footprint
+    })
+    expect(publish).not.toHaveBeenCalled()
+    drag.end(-0.05)
+    const after = store.getState()
+    expect(after.nodes[main.id]).toEqual({ ...main, thickness: expect.closeTo(0.3, 12) })
+    const saved = getSceneLevels(after, registry, level)
+    for (const [index, side] of sides.entries()) {
+      expect(after.nodes[side.id]).toBe(before.nodes[side.id])
+      expect(saved.footprints.get(side.id)).toEqual(previews[index])
+    }
+    expect(operations.commitWallThickness(before, main.id, 'A', [0, 0.2])).toBe(false)
+    expect(publish).toHaveBeenCalledTimes(1)
+    expectHistoryRoundTrip(store, [before, after])
+    const restored = openSceneFile(serializeSceneFile(after), registry)
+    const commands = createEditorOperations(restored, registry, /** 继续在原层编辑 */ () => level)
+    expect(commands.commitWallThickness(restored.getState(), main.id, 'A', [0, -0.05])).toBe(true)
+    expect(restored.getState().nodes[main.id]!.thickness).toBeCloseTo(0.2, 12)
   } finally {
     stop()
     vi.unstubAllGlobals()

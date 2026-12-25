@@ -334,24 +334,30 @@ function getWallTitle(snapshot: SceneSnapshot, wallId: string) {
   return 'Wall'
 }
 
-/** initial 为正式显示，corner 和 joints 分别锁定推墙和公共角，ids 核对接缝，levels 与 operations 负责吸附和提交 */
+/** initial 为正式显示，corner、thickness 和 joints 分别锁定推墙、调厚和公共角，ids 核对接缝，levels 与 operations 负责吸附和提交 */
 function createCornerResize(
   initial: WallDisplay,
   corner: Extract<ReturnType<typeof prepareWallCornerMove>, { status: 'ready' }> | undefined,
+  thickness: {
+    neighbors: WallNode[]
+    preview: (face: 'A' | 'B', distance: number) => WallDisplay
+    commit: (face: 'A' | 'B', distance: number) => boolean
+  } | undefined,
   joints: Record<'start' | 'end', ReturnType<typeof prepareWallJointMove>>,
   ids: readonly string[],
   levels: ReturnType<typeof getSceneLevels>,
   operations: ReturnType<typeof createEditorOperations>,
 ) {
   const wall = initial.selection.wall
-  const neighbors = new Set(corner?.neighbors)
+  const neighbors = new Set(corner?.neighbors ?? thickness?.neighbors)
   for (const joint of [joints.start, joints.end]) {
     for (const other of joint?.related ?? []) neighbors.add(other)
   }
   const source = createFaceResize<WallDisplay>(
     initial,
-    /** 两侧箭头共用原墙 A 面法向，distance 已包含方向 */
-    () => (distance) => {
+    /** face 只影响调厚方向，action 在按下时锁定，distance 始终沿原墙 A 面法向 */
+    (face, action) => (distance) => {
+      if (action === 'resize') return thickness!.preview(face, distance)
       const result = corner!.validate(distance)
       if (result.status === 'unchanged') return initial
       if (result.status === 'invalid') return { ...initial, reason: result.reason }
@@ -396,8 +402,10 @@ function createCornerResize(
         ),
       }
     },
-    /** face 的正负已包含在 distance 中 */ (_face, distance) =>
-      operations.commitWallCornerMove(levels.snapshot, wall.id, distance),
+    /** 按 action 复核最终 distance，调厚保留抓取面 face */ (face, distance, action) =>
+      action === 'resize'
+        ? thickness!.commit(face, distance)
+        : operations.commitWallCornerMove(levels.snapshot, wall.id, distance),
     /** endpoint 绑定原公共端，拖动时排除两面原墙，不吸回旧角或自动拆墙 */
     (endpoint) => {
       const joint = joints[endpoint]!
@@ -490,9 +498,9 @@ function createCornerResize(
   return {
     ...source,
     related,
-    /** face 与 release 锁定抓取侧和取消入口，连接墙只接受推墙动作 */
+    /** face 与 release 锁定抓取侧和取消入口，action 按各自的编辑资格开始 */
     start(face: 'A' | 'B', release: () => void, action?: 'resize' | 'move') {
-      return !!corner && action === 'move' && source.start(face, release, action)
+      return !!(action === 'move' ? corner : thickness) && source.start(face, release, action)
     },
     /** endpoint 只允许已确定的公共角，release 由抓取视口提供 */
     startEndpoint(endpoint: 'start' | 'end', release: () => void) {
@@ -510,6 +518,14 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
   if (!selection) return
   const initial: WallDisplay = { node, selection, footprint }
   const { normal } = selection
+  /** distance 沿原墙 A 面法向，预览与提交共用同一楼层位移 */
+  function thicknessDelta(distance: number): PlanPoint {
+    return [normal[0] * distance, normal[1] * distance]
+  }
+  /** face 指定抓取侧，distance 为释放时的总位移，宿主按原快照复核 */
+  function commitThickness(face: 'A' | 'B', distance: number) {
+    return operations.commitWallThickness(levels.snapshot, node.id, face, thicknessDelta(distance))
+  }
   /** face 固定抓取面，move 决定沿法向平移还是对称调厚，两个视口共用一次准备 */
   function prepare(face: 'A' | 'B', move: boolean) {
     if (move) {
@@ -520,7 +536,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     const validator = createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
     return /** distance 投影回楼层坐标 */ (distance: number) =>
       validator.status === 'ready'
-        ? validator.validate(face, [normal[0] * distance, normal[1] * distance])
+        ? validator.validate(face, thicknessDelta(distance))
         : validator
   }
 
@@ -535,7 +551,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       'volume' in result && result.volume && 'footprint' in result.volume
         ? result.volume.footprint
         : undefined
-    const selection = getWallSelection(result.candidate, footprint)
+    const selection = getWallSelection(result.candidate, footprint, relation.connectedWallIds)
     const conflictId = result.status === 'conflict' ? result.nodeId : undefined
     const reason =
       result.status === 'invalid'
@@ -553,6 +569,34 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     }
   }
 
+  /** 按正式快照准备连接墙调厚，原节点会让视口复用旧轮廓，每面邻墙只创建一次同 ID 预览对象 */
+  function prepareThickness() {
+    const validator = createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
+    if (validator.status !== 'ready' || !validator.neighbors) return
+    const { neighbors, validate } = validator
+    const sides = neighbors.map(/** side 保留正式端点与尺寸 */ (side) => ({ ...side }))
+    return {
+      neighbors,
+      commit: commitThickness,
+      /** face 与 distance 只改变主墙厚度，邻墙按原节点身份订阅同一批轮廓 */
+      preview(face: 'A' | 'B', distance: number): WallDisplay {
+        const result = validate(face, thicknessDelta(distance))
+        const display = preview(result)
+        const plans = result.footprints
+        if (!plans) return display
+        return {
+          ...display,
+          linked: sides.map(/** side 只换接角，不写正式节点 */ (side) => ({
+            node: side,
+            footprint: plans.get(side.id),
+            stroke: display.reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)',
+          })),
+        }
+      },
+    }
+  }
+
+  const thickness = relation.connected ? prepareThickness() : undefined
   const corner = relation.connected
     ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
     : undefined
@@ -568,7 +612,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     ? undefined
     : { start: joints.start?.moving, end: joints.end?.moving }
   /* T/X 接的多面邻墙共用一个接点，按选中时的原 ID 标明动作，避免每帧扫描文档 */
-  const linkedWalls =
+  const linkedWalls = thickness?.neighbors ?? (
     corner?.status === 'ready'
       ? corner.neighbors
       : joints.start || joints.end
@@ -576,6 +620,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             /** side 只列活动端的直接邻墙 */ (side): side is WallNode => !!side,
           )
         : undefined
+  )
   const roles = corner?.status === 'ready' ? corner.roles : undefined
   const segment = corner?.status === 'ready' && corner.segment
   const moveLabel = segment && corner.middle
@@ -619,10 +664,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         (face, distance, action) =>
           action === 'move'
             ? operations.commitWallMove(levels.snapshot, node.id, distance)
-            : operations.commitWallThickness(levels.snapshot, node.id, face, [
-                normal[0] * distance,
-                normal[1] * distance,
-              ]),
+            : commitThickness(face, distance),
         /** endpoint 固定本轮活动端，吸附只作用于输入点 */
         (endpoint) => {
           const validator = createWallEndpointValidator(
@@ -711,10 +753,11 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           }
         },
       )
-    : corner?.status === 'ready' || joints.start || joints.end
+    : corner?.status === 'ready' || thickness || joints.start || joints.end
       ? createCornerResize(
           initial,
           corner?.status === 'ready' ? corner : undefined,
+          thickness,
           joints,
           relation.connectedWallIds,
           levels,
@@ -885,9 +928,9 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             {resize && (
               <FaceResizeHandles
                 source={resize}
-                moveOnly={!relation.independent}
+                moveOnly={!relation.independent && !thickness}
+                hideMove={!relation.independent && corner?.status !== 'ready'}
                 editableEndpoints={editableEndpoints}
-                hideFaces={!relation.independent && corner?.status !== 'ready'}
                 curve={relation.independent}
                 endpoints={selection.wall}
                 center={selection.center}
@@ -957,9 +1000,9 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             {resize && action !== 'curve' && (
               <FaceResizeHandles
                 source={resize}
-                moveOnly={!relation.independent}
+                moveOnly={!relation.independent && !thickness}
+                hideMove={!relation.independent && corner?.status !== 'ready'}
                 editableEndpoints={editableEndpoints}
-                hideFaces={!relation.independent && corner?.status !== 'ready'}
                 endpoints={selection.wall}
                 center={selection.center}
                 angle={selection.angle}

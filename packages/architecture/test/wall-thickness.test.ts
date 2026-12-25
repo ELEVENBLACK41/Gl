@@ -1,5 +1,5 @@
-/** 验证独立墙调厚、平移和端点编辑，候选与同层占用复核不发布文档 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/** 验证独立墙与连接直墙调厚、平移和端点编辑，候选与同层占用复核不发布文档 */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { createSceneStore, type FloorPlanPoint, NodeRegistry } from '@gl/core'
 import { BaseNodeSchema } from '@gl/core/schema'
@@ -194,6 +194,46 @@ test('A/B 面按起点总位移调厚，切向移动不改厚，所有测量零�
   expect(store.getHistoryState()).toBe(history)
   expect(published).not.toHaveBeenCalled()
   stop()
+})
+
+test('A10-1 单端 L 接和双端 U 形从两面调厚，固定全部中心线', /** 从终点邻墙开始，反向补起点邻墙 */ () => {
+  const { store, wall, level, prepare } = scene()
+  for (const side of [
+    createWallNode({ parentId: level, start: [4, 0], end: [4, 3], height: wall.height }),
+    createWallNode({ parentId: level, start: [0, 3], end: [0, 0], height: wall.height }),
+  ]) {
+    expect(store.addNode(side).success).toBe(true)
+    const before = store.getState()
+    const validate = prepare()
+    for (const result of [validate('A', [0, 0.05]), validate('B', [1, -0.05])]) {
+      if (result.status !== 'clear' || !('footprint' in result.volume)) throw new Error(result.status)
+      expect(result.candidate).toEqual({ ...wall, thickness: expect.closeTo(0.3, 12) })
+      expect(result.volume.footprint.outer).toContainEqual([4.1, expect.closeTo(-0.15, 12)])
+      expect(result.volume.footprint.outer).toContainEqual([3.9, expect.closeTo(0.15, 12)])
+    }
+    expect(validate('A', [0.05, 0]).status).toBe('unchanged')
+    expect(validate('B', [0, 0.1]).status).toBe('invalid')
+    expect(validate('A', [0, 2]).status).toBe('invalid')
+    expect(store.getState()).toBe(before)
+  }
+})
+
+test('A10-1 新接角受阻可以回拖，不开放闭环或共线续墙', /** 障碍只进入主墙中心线端点之外的外角 */ () => {
+  const { store, wall, level, registry, prepare } = scene()
+  const side = createWallNode({ parentId: level, start: [4, 0], end: [4, 3], height: wall.height })
+  const block = createBlockNode({ parentId: level, position: [4.08, 0, -0.14], size: [0.02, 1, 0.02] })
+  expect(store.addNodes([side, block]).success).toBe(true)
+  const validate = prepare()
+  expect(validate('A', [0, 0.05])).toMatchObject({ status: 'conflict', nodeId: block.id })
+  expect(validate('A', [0, 0.02]).status).toBe('clear')
+  expect(store.updateNode(side.id, { end: [6, 0] })).toBe(true)
+  expect(createWallThicknessValidator(wall.id, store.getState(), registry).status).toBe('invalid')
+  /* 接角器已把近乎共线的等厚墙识别为续段，不能显示无法使用的调厚圆点 */
+  expect(store.updateNode(side.id, { end: [7, 1e-11] })).toBe(true)
+  expect(createWallThicknessValidator(wall.id, store.getState(), registry).status).toBe('invalid')
+  expect(store.updateNode(side.id, { end: [4, 3] })).toBe(true)
+  expect(store.addNode(createWallNode({ parentId: level, start: [4, 3], end: [0, 0], height: wall.height })).success).toBe(true)
+  expect(createWallThicknessValidator(wall.id, store.getState(), registry).status).toBe('invalid')
 })
 
 test('斜墙反向存储时 A/B 交换，沿同一物理法向外拉结果相同', /** 3-4-5 直墙单位法向为 [-0.8, 0.6] */ () => {
