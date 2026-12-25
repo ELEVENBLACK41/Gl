@@ -294,6 +294,62 @@ test('S3-A9-6 旧主题下切线从错误状态恢复为有效色', async ({ pag
   await expect(core).toHaveAttribute('stroke', colors[1]!, { timeout: 2000 })
   await plan.click({ position: { x: 215, y: 521 } })
   await expect(paths).toHaveCount(17)
+  /* A9-6a 切割底边后推中间共墙，底边各段不动，两次撤销依次恢复推墙和切割 */
+  await page.keyboard.press('Escape')
+  await plan.click({ position: { x: 215, y: 450 } })
+  const arrow = plan.locator('[data-move-face="A"]')
+  await expect(arrow).toBeVisible()
+  await expect(scene.locator('[data-move-face="A"]')).toBeVisible()
+  /** 按墙 ID 核对移动前后的轮廓，排除正式索引顺序的影响 */
+  function outlines() {
+    return paths.evaluateAll(/** elements 为当前楼层的正式墙 */ (elements) =>
+      Object.fromEntries(elements.map(/** path 对应一面墙 */ (path) =>
+        [path.parentElement!.getAttribute('data-plan-node-id')!, path.getAttribute('d')],
+      )),
+    )
+  }
+  const before = await outlines()
+  await arrow.hover()
+  const rect = (await arrow.boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2 + 18, { steps: 4 })
+  await expect.poll(outlines).not.toEqual(before)
+  const preview = await outlines()
+  expect(Object.keys(before).filter(/** 仅共墙及四条臂改变 */ (id) => before[id] !== preview[id])).toHaveLength(5)
+  await page.mouse.up()
+  await expect.poll(outlines).toEqual(preview)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect.poll(outlines).toEqual(before)
+  /* A9-6b 左右端段分别从平面和三维操作，中段仍不开放单端补墙 */
+  const bridge = plan.locator('[data-wall-bridge]')
+  for (const [view, x, dy, cancel] of [[plan, 150, 18, true], [plan, 150, 18, false], [scene, 327, -15, false]] as const) {
+    await page.keyboard.press('Escape')
+    await plan.click({ position: { x, y: 521 } })
+    const handle = view.locator(`[data-move-face="${dy > 0 ? 'B' : 'A'}"]`)
+    await handle.hover()
+    const bounds = (await handle.boundingBox())!
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 + dy, { steps: 4 })
+    await expect(bridge).toHaveCount(1)
+    await expect(paths).toHaveCount(17)
+    const draft = await outlines()
+    expect(Object.keys(before).filter(/** 仅主墙、伸缩墙和切点邻段的轮廓改变 */ (id) =>
+      before[id] !== draft[id],
+    )).toHaveLength(3)
+    if (cancel) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(bridge).toHaveCount(0)
+    if (!cancel) {
+      await expect(paths).toHaveCount(18)
+      expect(await outlines()).toMatchObject(draft)
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+    }
+    await expect.poll(outlines).toEqual(before)
+  }
+  await page.keyboard.press('Escape')
+  await plan.click({ position: { x: 238, y: 521 } })
+  await expect(plan.locator('[data-wall-selection]')).toHaveCount(1)
+  await expect(plan.locator('[data-move-face]')).toHaveCount(0)
   await page.getByRole('button', { name: '撤销', exact: true }).click()
   await expect(paths).toHaveCount(7)
 })

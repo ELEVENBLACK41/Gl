@@ -75,6 +75,86 @@ function closedWalls(points: WallNode['start'][]): WallNode[] {
   )
 }
 
+test('A9-6b 首尾段沿原邻墙求交，自由端平移，旧切点只换轮廓', /** 正反存储都保持原方向和饰面，重复预览不分配身份 */ () => {
+  const rest: WallNode = { ...main, id: 'rest', start: [4, 0], end: [6, 0] }
+  const corner: WallNode = { ...main, id: 'corner', start: [0, 0], end: [1, 3] }
+  for (const reverse of [false, true]) {
+    const selected = reverse ? { ...main, start: main.end, end: main.start } : main
+    for (const sides of [[], [corner]]) {
+      const move = prepare(rest, ...sides, selected)
+      if (move.status !== 'ready') throw new Error(move.reason)
+      expect(move.validate(0).status).toBe('unchanged')
+      expect(move.validate(0.01).status).toBe('invalid')
+      let id: string | undefined
+      for (const d of [-0.5, 0.5]) {
+        const result = move.validate(reverse ? -d : d)
+        if (result.status !== 'clear' || !result.addition) throw new Error('缺少连接墙')
+        expect(result.replacements).toHaveLength(1 + sides.length)
+        expect(result.replacements[0][reverse ? 'end' : 'start']).toEqual([sides.length ? d / 3 : 0, d])
+        expect(result.addition).toMatchObject({
+          start: reverse ? [4, 0] : [4, d],
+          end: reverse ? [4, d] : [4, 0],
+          finish: main.finish,
+        })
+        id ??= result.addition.id
+        expect(result.addition.id).toBe(id)
+        expect(result.affected.at(-1)).toEqual(rest)
+        expect(result.footprints.get(rest.id)?.joinedWallIds).toContain(id)
+      }
+    }
+  }
+  const block = obstacle(4, -0.25)
+  const blocked = prepare(main, rest, corner, block)
+  if (blocked.status !== 'ready') throw new Error(blocked.reason)
+  const result = blocked.validate(-0.5)
+  if (result.status !== 'conflict') throw new Error('连接墙应被阻挡')
+  expect(result.wallId).toBe(result.addition?.id)
+  expect(result.nodeId).toBe(block.id)
+  expect(blocked.validate(0.5).status).toBe('clear')
+  expect(blocked.validate(3).status).toBe('invalid')
+  for (const parentId of ['main', 'corner', 'rest'])
+    expect(prepare(main, rest, corner, { id: 'door', type: 'fixture', parentId }).status).toBe('invalid')
+  expect(prepare(main, rest, corner, { ...corner, id: 'branch', end: [-1, -3] }).status).toBe('invalid')
+  const tiny = { ...main, start: [3.9, 0] as WallNode['start'] }
+  expect(prepare(tiny, rest).status).toBe('invalid')
+  expect(prepare(main, { ...rest, end: [4.1, 0] }).status).toBe('invalid')
+  const vertical: WallNode = { ...corner, end: [0, 3] }
+  expect(prepare({ ...main, end: [0.1, 0] }, { ...rest, start: [0.1, 0] }, vertical))
+    .toMatchObject({ status: 'invalid', blockedId: main.id })
+  expect(prepare(main, rest, { ...vertical, end: [0, 0.1] }))
+    .toMatchObject({ status: 'invalid', blockedId: main.id })
+})
+
+test('A9-6a 单矩形切割后允许推其余三边，固定切点不可越过', /** 交替端序并倒排文档，检查接角和固定段 */ () => {
+  const walls = closedWalls([[0, 0], [5.5, 0], [5.5, 2], [5, 2], [0.5, 2], [0, 2]])
+  for (const index of [0, 1, 5]) {
+    const source = walls.map(/** 只改变测试目标身份 */ (wall, i) => ({
+      ...wall, id: i === index ? 'main' : String(i),
+    })).reverse()
+    const move = prepare(...source)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    for (const d of [-0.25, 0.25]) {
+      const result = move.validate(d)
+      if (result.status !== 'clear') throw new Error(result.reason)
+      expect(result.replacements).toHaveLength(3)
+      expect(result.footprints.size).toBe(6)
+      expect(result.replacements.some(/** 中段只参与校验 */ (part) => part.id === '3')).toBe(false)
+    }
+    if (index !== 0) expect(move.validate(-0.6).status).toBe('invalid')
+    expect(prepare(...source, { type: 'fixture', id: 'door', parentId: '3' }).status).toBe('invalid')
+    expect(prepare(...source.filter(/** 故意断开中段 */ (part) => part.id !== '3')).status).toBe('invalid')
+  }
+})
+
+test('A9-6a 异厚主墙的直角不能被短端段截断', /** 主墙厚 0.4 m，邻墙厚 0.1 m，端段原长 0.5 m */ () => {
+  const walls = closedWalls([[0, 2], [0, 0], [5, 0], [5, 2], [0.5, 2]])
+  for (const wall of walls) wall.thickness = wall.id === 'main' ? 0.4 : 0.1
+  const move = prepare(...walls)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  expect(move.validate(0.1).status).toBe('clear')
+  expect(move.validate(0.25).status).toBe('invalid')
+})
+
 test('A8-1 凸五、六、八边形逐边双向推移，只改主墙和两邻墙', /** 每轮从不同起点闭合 */ () => {
   const rings: WallNode['start'][][] = [
     [
@@ -359,12 +439,14 @@ test('邻墙缩短放大角度尾差时拒绝转为斜接', /** 原墙满足直�
 
 test('拒绝近似共点、异高和歧义分支', /** 同层不同连接关系必须分别判定 */ () => {
   expect(prepare(main).status).toBe('invalid')
+  /* A9-6b 已允许精确共线的自由端补墙，近似共线或同向重叠仍不可推 */
+  expect(prepare(main, { ...side, end: [7, 0] }).status).toBe('ready')
   for (const patch of [
     { height: 2 },
     { parentId: 'other' },
     { curveOffset: 0.5 },
     { end: [7, 0.001] },
-    { end: [7, 0] },
+    { end: [2, 0] },
     { start: [4, 1e-9] },
   ]) {
     expect(prepare(main, { ...side, ...patch }).status).toBe('invalid')

@@ -13,7 +13,12 @@ import {
   type WallNode,
   WallNodeSchema,
 } from '@gl/architecture'
-import { getWallSelection, WallPlanSelection, WallRenderer, WallSceneSelection } from '@gl/architecture/render'
+import {
+  getWallSelection,
+  WallPlanSelection,
+  WallRenderer,
+  WallSceneSelection,
+} from '@gl/architecture/render'
 import {
   type FloorAlignmentGuide,
   type FloorPlanPolygon,
@@ -51,7 +56,10 @@ import type { getSceneLevels } from './scene-levels'
 
 type Palette = NonNullable<ReturnType<typeof useSitePalette>>
 
-type InspectorTools = Pick<ReturnType<typeof useToolSession>, 'placement' | 'startPlacement' | 'feedback'>
+type InspectorTools = Pick<
+  ReturnType<typeof useToolSession>,
+  'placement' | 'startPlacement' | 'feedback'
+>
 
 interface NodeInspection {
   title: string
@@ -114,13 +122,13 @@ function WallSelectionInfo({
           [curve || bending ? '中心线长度（弧长）' : '中心线长度']:
             `${(curve?.length ?? length).toFixed(curve || bending ? 3 : 2)} m`,
           厚度: `${wall.thickness.toFixed(preview ? 3 : 2)} m`,
-          ...(curve || bending ? {
-            弧度: `${(curve?.arc?.angle ?? 0).toFixed(3)} rad`,
-            弦长: `${length.toFixed(3)} m`,
-            ...(!curveField
-              ? { 弓高: `${(wall.curveOffset ?? 0).toFixed(3)} m` }
-              : {}),
-          } : {}),
+          ...(curve || bending
+            ? {
+                弧度: `${(curve?.arc?.angle ?? 0).toFixed(3)} rad`,
+                弦长: `${length.toFixed(3)} m`,
+                ...(!curveField ? { 弓高: `${(wall.curveOffset ?? 0).toFixed(3)} m` } : {}),
+              }
+            : {}),
         }}
       >
         {curveField}
@@ -159,10 +167,12 @@ function WallSelectionInfo({
             ),
           )}
         </div>
-      ) : !relation.independent && (
-        <div className="border-t border-border p-3 text-muted-foreground">
-          {relation.hasAttachments ? '有挂载构件，暂不支持编辑' : '连接墙暂不支持独立编辑'}
-        </div>
+      ) : (
+        !relation.independent && (
+          <div className="border-t border-border p-3 text-muted-foreground">
+            {relation.hasAttachments ? '有挂载构件，暂不支持编辑' : '连接墙暂不支持独立编辑'}
+          </div>
+        )
       )}
     </>
   )
@@ -202,12 +212,13 @@ function WallCurveEditor({
 
   const draft = useSyncExternalStore(preview.subscribe, getCandidate, getCandidate)
   const volume = draft && 'volume' in draft.result ? draft.result.volume : undefined
-  const current = draft && volume
-    ? getWallSelection(
-        { ...selection.wall, curveOffset: Number(draft.candidate.curveOffset ?? 0) },
-        'footprint' in volume ? volume.footprint : undefined,
-      ) ?? selection
-    : selection
+  const current =
+    draft && volume
+      ? (getWallSelection(
+          { ...selection.wall, curveOffset: Number(draft.candidate.curveOffset ?? 0) },
+          'footprint' in volume ? volume.footprint : undefined,
+        ) ?? selection)
+      : selection
 
   /** text 是弓高原文，confirm 为真时提交，菜单已进入取点时直接接管原草稿 */
   function editCurve(text: string, confirm = false) {
@@ -231,18 +242,22 @@ function WallCurveEditor({
             aria-label="弓高 (m)"
             className="ml-auto h-6 w-24 border-0 bg-transparent px-0 text-right font-mono text-xs text-popover-foreground shadow-none focus-visible:ring-0 md:text-xs dark:bg-transparent"
             value={numeric.text}
-            onChange={/** event 允许暂存负号等不完整输入 */ (event) => editCurve(event.target.value)}
+            onChange={
+              /** event 允许暂存负号等不完整输入 */ (event) => editCurve(event.target.value)
+            }
             onBlur={numeric.cancel}
-            onKeyDown={/** event 在输入法完成后响应确认或取消 */ (event) => {
-              if (event.nativeEvent.isComposing) return
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                numeric.cancel()
-              } else if (event.key === 'Enter') {
-                event.preventDefault()
-                editCurve(event.currentTarget.value, true)
+            onKeyDown={
+              /** event 在输入法完成后响应确认或取消 */ (event) => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  numeric.cancel()
+                } else if (event.key === 'Enter') {
+                  event.preventDefault()
+                  editCurve(event.currentTarget.value, true)
+                }
               }
-            }}
+            }
           />
           <span>m</span>
         </label>
@@ -254,11 +269,15 @@ function WallCurveEditor({
           onClick={/** 使用未舍入的弓高开始编辑 */ () => editCurve(String(offset))}
         >
           弓高
-          <span className="font-mono text-popover-foreground">{Number(offset.toFixed(3)) || offset} m</span>
+          <span className="font-mono text-popover-foreground">
+            {Number(offset.toFixed(3)) || offset} m
+          </span>
         </Button>
       )}
       {numeric && tools.feedback && (
-        <p role="status" className="px-1.5 py-1">{tools.feedback}</p>
+        <p role="status" className="px-1.5 py-1">
+          {tools.feedback}
+        </p>
       )}
     </div>
   )
@@ -339,9 +358,11 @@ function createCornerResize(
       const [node, ...affected] = result.affected
       /* 收段会改变替换列表，按原 ID 恢复面板与联动订阅顺序 */
       const linked = corner!.segment
-        ? corner!.neighbors.filter(/** 待删节点另行隐藏 */ (side) => side.id !== result.deletionId)
-            .map(/** 按原墙身份匹配本帧轮廓 */ (side) =>
-              affected.find(/** item 是当前接角候选 */ (item) => item.id === side.id)!,
+        ? corner!.neighbors
+            .filter(/** 待删节点另行隐藏 */ (side) => side.id !== result.deletionId)
+            .map(
+              /** 按原墙身份匹配本帧轮廓 */ (side) =>
+                affected.find(/** item 是当前接角候选 */ (item) => item.id === side.id)!,
             )
         : affected
       const bridge = result.addition
@@ -385,7 +406,12 @@ function createCornerResize(
         const lines = !atOrigin && !free && mode === 'lines'
         const raw = grid ? snapPointToGrid(point, step) : point
         const alignment = resolveFloorPointAlignment(
-          raw, levels.snapshot, levels.registry, wall.parentId, joint.moving, lines ? 'snap' : 'reference',
+          raw,
+          levels.snapshot,
+          levels.registry,
+          wall.parentId,
+          joint.moving,
+          lines ? 'snap' : 'reference',
         )
         const target: PlanPoint = [raw[0] + alignment.offset[0], raw[1] + alignment.offset[1]]
         return {
@@ -406,16 +432,27 @@ function createCornerResize(
               jointPreview.set(other.id, {
                 node: other.id === peer.id ? peer : { ...other },
                 footprint: result.footprints.get(other.id),
-                stroke: other.id === peer.id
-                  ? conflict ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)'
-                  : undefined,
+                stroke:
+                  other.id === peer.id
+                    ? conflict
+                      ? 'var(--editor-site-invalid)'
+                      : 'var(--editor-node-hover)'
+                    : undefined,
               })
             }
             return {
-              node, footprint, selection, jointPreview, linked: [{ node: peer }],
+              node,
+              footprint,
+              selection,
+              jointPreview,
+              linked: [{ node: peer }],
               guides: alignment.guides,
               grid: grid ? { point: target, step } : undefined,
-              snapLabel: grid ? `公共角 · 网格 ${step} m` : lines ? '公共角 · 对齐线' : '公共角 · 自由',
+              snapLabel: grid
+                ? `公共角 · 网格 ${step} m`
+                : lines
+                  ? '公共角 · 对齐线'
+                  : '公共角 · 自由',
               reason: conflict?.reason,
               conflictId: conflict?.nodeId,
             }
@@ -440,7 +477,10 @@ function createCornerResize(
       getSnapshot: () => {
         const state = source.getSnapshot()
         if (state.deletionId === neighbor.id) return hidden
-        return (state.jointPreview ? state.jointPreview.get(neighbor.id) : state.linked?.[index]) ?? original
+        return (
+          (state.jointPreview ? state.jointPreview.get(neighbor.id) : state.linked?.[index]) ??
+          original
+        )
       },
     })
   }
@@ -488,9 +528,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     if (result.status === 'unchanged') return initial
     if (result.status === 'invalid' && !('candidate' in result))
       return { ...initial, reason: result.reason }
-    const footprint = 'volume' in result && result.volume && 'footprint' in result.volume
-      ? result.volume.footprint
-      : undefined
+    const footprint =
+      'volume' in result && result.volume && 'footprint' in result.volume
+        ? result.volume.footprint
+        : undefined
     const selection = getWallSelection(result.candidate, footprint)
     const conflictId = result.status === 'conflict' ? result.nodeId : undefined
     const reason =
@@ -513,28 +554,45 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
     : undefined
   const joints = {
-    start: relation.startConnected ? prepareWallJointMove(node.id, 'start', levels.snapshot, levels.registry) : undefined,
-    end: relation.endConnected ? prepareWallJointMove(node.id, 'end', levels.snapshot, levels.registry) : undefined,
+    start: relation.startConnected
+      ? prepareWallJointMove(node.id, 'start', levels.snapshot, levels.registry)
+      : undefined,
+    end: relation.endConnected
+      ? prepareWallJointMove(node.id, 'end', levels.snapshot, levels.registry)
+      : undefined,
   }
   const editableEndpoints = relation.independent
     ? undefined
     : { start: joints.start?.moving, end: joints.end?.moving }
   /* T/X 接的多面邻墙共用一个接点，按选中时的原 ID 标明动作，避免每帧扫描文档 */
-  const linkedWalls = corner?.status === 'ready' ? corner.neighbors : joints.start || joints.end
-    ? [joints.start?.related[0], joints.end?.related[0]].filter(
-        /** side 只列活动端的直接邻墙 */ (side): side is WallNode => !!side,
-      )
-    : undefined
+  const linkedWalls =
+    corner?.status === 'ready'
+      ? corner.neighbors
+      : joints.start || joints.end
+        ? [joints.start?.related[0], joints.end?.related[0]].filter(
+            /** side 只列活动端的直接邻墙 */ (side): side is WallNode => !!side,
+          )
+        : undefined
   const roles = corner?.status === 'ready' ? corner.roles : undefined
   const segment = corner?.status === 'ready' && corner.segment
-  const segmentIssue = corner?.status === 'invalid' && 'blockedId' in corner ? corner.reason : undefined
-  const branchLabels = segment ? ['底边伸缩', '共墙联动', '邻段固定', '连接墙伸缩'] : roles && linkedWalls?.map(
-    /** side 对应固定的预览订阅顺序 */ (side) => {
-      const role = roles.get(side.id)
-      const action = role === 'translate' ? '同轴联动' : role === 'fixed' ? '端点固定' : '伸缩'
-      return `${action} · ${getWallTitle(levels.snapshot, side.id)}`
-    },
-  )
+  const segmentIssue =
+    corner?.status === 'invalid' && 'blockedId' in corner ? corner.reason : undefined
+  const branchLabels =
+    segment && corner.cutEnd
+      ? corner.neighbors.length === 1
+        ? ['切点邻段固定']
+        : ['墙角邻墙伸缩', '切点邻段固定']
+      : segment
+        ? ['底边伸缩', '共墙联动', '邻段固定', '连接墙伸缩']
+        : roles &&
+          linkedWalls?.map(
+            /** side 对应固定的预览订阅顺序 */ (side) => {
+              const role = roles.get(side.id)
+              const action =
+                role === 'translate' ? '同轴联动' : role === 'fixed' ? '端点固定' : '伸缩'
+              return `${action} · ${getWallTitle(levels.snapshot, side.id)}`
+            },
+          )
   const resize = relation.independent
     ? createFaceResize(
         initial,
@@ -636,7 +694,11 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             /** distance 使用释放时的总位移，取消时不会进入此处 */
             confirm(distance: number) {
               if (validator.status === 'ready')
-                operations.commitWallCurve(levels.snapshot, node.id, validator.offsetAtDistance(distance))
+                operations.commitWallCurve(
+                  levels.snapshot,
+                  node.id,
+                  validator.offsetAtDistance(distance),
+                )
             },
           }
         },
@@ -672,7 +734,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             selection={selection}
             relation={relation}
             tools={tools}
-            prepare={/** 直接编辑时按正式快照准备校验器 */ () => operations.prepareWallCurve(levels.snapshot, wall.id)}
+            prepare={
+              /** 直接编辑时按正式快照准备校验器 */ () =>
+                operations.prepareWallCurve(levels.snapshot, wall.id)
+            }
           />
         )
       : undefined,
@@ -680,29 +745,46 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       snapshot: levels.snapshot,
       selection,
       relation,
-      splitDisabledReason: wall.curveOffset ? '弧墙暂不支持切割'
-        : relation.hasAttachments ? '带挂载的墙暂不支持切割'
-        : selection.length < 0.1 ? '墙长不足 10 cm，无法切出两段' : undefined,
-      disabledReason: segmentIssue ?? (relation.independent
-        ? undefined
-        : corner?.status === 'ready'
-          ? segment ? '拖动墙面箭头只推选中段，自动处理连接墙' : '请拖动墙面箭头，邻墙将同步伸缩'
-          : joints.start || joints.end
-            ? '请拖动公共角，当前连接不支持整墙平移'
-            : relation.hasAttachments
-              ? '挂载墙暂不支持移动'
-              : corner?.reason ?? '连接墙暂不支持独立移动'),
+      splitDisabledReason: wall.curveOffset
+        ? '弧墙暂不支持切割'
+        : relation.hasAttachments
+          ? '带挂载的墙暂不支持切割'
+          : selection.length < 0.1
+            ? '墙长不足 10 cm，无法切出两段'
+            : undefined,
+      disabledReason:
+        segmentIssue ??
+        (relation.independent
+          ? undefined
+          : corner?.status === 'ready'
+            ? segment
+              ? '拖动墙面箭头只推选中段，自动处理连接墙'
+              : '请拖动墙面箭头，邻墙将同步伸缩'
+            : joints.start || joints.end
+              ? '请拖动公共角，当前连接不支持整墙平移'
+              : relation.hasAttachments
+                ? '挂载墙暂不支持移动'
+                : (corner?.reason ?? '连接墙暂不支持独立移动')),
     },
     title: getWallTitle(levels.snapshot, wall.id),
     content: display(
-      /** selection、linked、action、reason 与画布同帧更新 */ ({ selection, linked, action, reason }) => (
+      /** selection、linked、action、reason 与画布同帧更新 */ ({
+        selection,
+        linked,
+        action,
+        reason,
+      }) => (
         <>
           {action === 'curve' && (
             <p role="status" className="border-t border-border p-3">
               弓高 {(selection.wall.curveOffset ?? 0).toFixed(3)} m · {reason ?? '松手确认'}
             </p>
           )}
-          {segmentIssue && <p className="break-all border-t border-border p-3 text-muted-foreground">{segmentIssue}</p>}
+          {segmentIssue && (
+            <p className="break-all border-t border-border p-3 text-muted-foreground">
+              {segmentIssue}
+            </p>
+          )}
           {/* 墙体专属尺寸和限制 */}
           <WallSelectionInfo
             selection={selection}
@@ -733,19 +815,26 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           {action === 'curve'
             ? `弓高 ${(selection.wall.curveOffset ?? 0).toFixed(3)} m · ${reason ?? '松手确认'}`
             : action === 'endpoint'
-            ? `端点预览 ${selection.length.toFixed(3)} m · ${((selection.angle * 180) / Math.PI).toFixed(1)}° · ${snapLabel ? `${snapLabel} · ` : ''}${reason ?? '松手确认'}`
-            : reason && selection === initial.selection
-              ? reason
-              : action === 'move'
-                ? `${deletionId ? bridge ? '跨点换墙' : '回齐收墙' : segment && !corner.alignment ? '单段推移并补墙' : '墙体平移'} ${Math.abs(distance).toFixed(3)} m · ${reason ?? '松手确认'}`
-                : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
+              ? `端点预览 ${selection.length.toFixed(3)} m · ${((selection.angle * 180) / Math.PI).toFixed(1)}° · ${snapLabel ? `${snapLabel} · ` : ''}${reason ?? '松手确认'}`
+              : reason && selection === initial.selection
+                ? reason
+                : action === 'move'
+                  ? `${deletionId ? (bridge ? '跨点换墙' : '回齐收墙') : segment && !corner.alignment ? '单段推移并补墙' : '墙体平移'} ${Math.abs(distance).toFixed(3)} m · ${reason ?? '松手确认'}`
+                  : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
         </span>
       ),
     ),
     /** view 提供本帧平面比例、朝向和可见区域 */
     plan: (view) =>
       display(
-        /** selection 提供同一墙带与手柄位置，bridge 是尚未提交的连接墙 */ ({ selection, reason, guides, cursor, action, bridge }) => (
+        /** selection 提供同一墙带与手柄位置，bridge 是尚未提交的连接墙 */ ({
+          selection,
+          reason,
+          guides,
+          cursor,
+          action,
+          bridge,
+        }) => (
           <>
             {bridge && (
               <polygon
@@ -805,7 +894,15 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     /** palette 提供主题颜色，reference 为标注提供世界参考 */
     scene: (palette, reference) =>
       display(
-        /** selection 控制端棱与圆点，bridge 和平面共用同一份接角 */ ({ selection, reason, guides, grid, cursor, action, bridge }) => (
+        /** selection 控制端棱与圆点，bridge 和平面共用同一份接角 */ ({
+          selection,
+          reason,
+          guides,
+          grid,
+          cursor,
+          action,
+          bridge,
+        }) => (
           <>
             {/* 临时连接墙不参与三维拾取 */}
             {bridge && <WallRenderer node={bridge.node} footprint={bridge.footprint} preview />}

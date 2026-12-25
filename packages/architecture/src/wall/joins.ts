@@ -1,7 +1,7 @@
 /** 从正式墙中心线派生同层端点和墙身接角轮廓，保持每面墙独立拾取
  *  墙体的斜相交的算法
  */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -22,6 +22,7 @@ interface WallEnd {
   halfThickness: number
   /* 沿当前方向左侧的闭合三角区域统一求出的内角 */
   triangleCorner?: FloorPlanPoint
+  continuation?: string
   ring: FloorPlanPoint[]
   bevels: Map<number, FloorPlanPoint>
   atStart: boolean
@@ -108,7 +109,19 @@ function joinObliqueWalls(a: WallEnd, b: WallEnd, ends: ReadonlyMap<string, Wall
   const sine = Math.abs(cross)
   if (sine <= 1e-10) {
     /* 对角墙移除后，贯通的两个半段在原交点共用左右分界 */
-    if (!a.triangleCorner && !b.triangleCorner) return false
+    if (!a.triangleCorner && !b.triangleCorner) {
+      /* 等厚直墙在正式切点保留各自的平端，只记录反向共线的邻接，不能焊接同向重叠墙 */
+      if (
+        a.id === b.id ||
+        a.height !== b.height ||
+        a.halfThickness !== b.halfThickness ||
+        ax * bx + az * bz >= 0
+      )
+        return false
+      a.continuation = b.id
+      b.continuation = a.id
+      return true
+    }
     const left = a.triangleCorner ?? a.ring[a.atStart ? 3 : 1]!
     const right = b.triangleCorner ?? b.ring[b.atStart ? 3 : 1]!
     setCorner(a, true, left, right, a.point)
@@ -293,6 +306,8 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
 
 /* sideEdges 记录原墙纵向边的起点索引，接角分界和削角边按封边处理 */
 export interface WallFootprint extends FloorPlanPolygon {
+  /** 按精确端点记录直通邻墙，墙身临时切点和多臂接点不进入此表 */
+  readonly continuations?: ReadonlyMap<string, string>
   readonly sideEdges?: readonly number[]
   /** 本轮实际参与接角的邻墙，供量测时核对是否遗漏墙身接点 */
   readonly joinedWallIds?: ReadonlySet<string>
@@ -341,6 +356,7 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
   const ends = new Map<string, WallEnd[]>()
   const parts = new Map<string, WallEnd[]>()
   const joined = new Map<string, Set<string>>()
+  const continuations = new Map<string, Map<string, string>>()
   for (const { wall, start, end } of wallJunctionSegments(straight)) {
     const geometry = getWallGeometry({ start, end, thickness: wall.thickness })
     if (!geometry) continue
@@ -393,12 +409,21 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
       if (!joinWallJunction(group, ends)) continue
     } else if (!joinRightAngle(a, b) && !joinObliqueWalls(a, b, ends)) continue
     for (const end of group) {
+      if (end.continuation) {
+        const links = continuations.get(end.id) ?? new Map<string, string>()
+        links.set(String(end.point), end.continuation)
+        continuations.set(end.id, links)
+      }
       const neighbors = joined.get(end.id) ?? new Set<string>()
       for (const other of group) if (other.id !== end.id) neighbors.add(other.id)
       joined.set(end.id, neighbors)
     }
   }
   for (const [id, joinedWallIds] of joined)
-    plans.set(id, { ...joinWallSides(parts.get(id)!), joinedWallIds })
+    plans.set(id, {
+      ...joinWallSides(parts.get(id)!),
+      joinedWallIds,
+      continuations: continuations.get(id),
+    })
   return plans
 }

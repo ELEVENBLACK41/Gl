@@ -1320,6 +1320,117 @@ test('A9-6 反向墙单切与多刀等分复用首段 ID，一次确认只发布
   }
 })
 
+test('A9-6a 双矩形任一边单切后，其余六面墙仍可推移', /** 横墙、竖墙和共墙使用同一组原始 ID */ () => {
+  const { store, level, operations, registry } = session()
+  for (const z of [-3, 0])
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [6, z + 3])).toBeNull()
+  const original = store.getState()
+  const walls = getSceneLevels(original, registry, level).levelNodes.filter(
+    /** 本层七面正式墙 */ (node) => node.type === wallDefinition.type,
+  ) as WallNode[]
+  expect(walls).toHaveLength(7)
+  for (const target of walls) {
+    const split = operations.prepareSplit(original, target.id)!
+    const middle = Math.hypot(target.end[0] - target.start[0], target.end[1] - target.start[1]) / 2
+    expect(split.commit({ ...split.node, cuts: [middle] })).toBeNull()
+    const before = store.getState()
+    for (const wall of walls) {
+      if (wall === target) continue
+      for (const d of [-0.25, 0.25]) {
+        expect(operations.commitWallCornerMove(before, wall.id, d), `${target.start}→${target.end} 切后推 ${wall.start}→${wall.end}`).toBe(true)
+        expect(operations.commitWallCornerMove(store.getState(), wall.id, -d)).toBe(true)
+        expect(store.getState().nodes).toEqual(before.nodes)
+        store.undo()
+        store.undo()
+      }
+    }
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(original)
+  }
+})
+
+test('A9-6a、A9-6b 底边等分后推未切墙及首尾段，切点与历史身份不变', /** 从截图对应双矩形切割并重开，逐墙独立验收 */ () => {
+  for (const count of [1, 10]) {
+    const { store, registry, level, operations } = session()
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, -3], [5.5, 0])).toBeNull()
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [5.5, 2])).toBeNull()
+    const initial = store.getState()
+    const walls = getSceneLevels(initial, registry, level).levelNodes.filter(
+      /** 仅检查本层正式墙 */ (node) => node.type === wallDefinition.type,
+    ) as WallNode[]
+    const bottom = walls.find(/** 底边与共墙平行 */ (wall) => wall.start[1] === 2 && wall.end[1] === 2)!
+    const split = operations.prepareSplit(initial, bottom.id)!
+    expect(split.commit(split.evaluate([2.75, 2], { mode: 'off', step: 0.5 }, count).candidate)).toBeNull()
+    const reopened = openSceneFile(serializeSceneFile(store.getState()), registry)
+    const commands = createEditorOperations(reopened, registry, /** 按原工作层提交 */ () => level)
+    const before = reopened.getState()
+    const pieces = Object.values(before.nodes).filter(
+      /** 原底边和新段都保留各自的 ID */ (node) => node.id === bottom.id || !initial.nodes[node.id],
+    ) as WallNode[]
+    expect(pieces).toHaveLength(count + 1)
+    for (const wall of walls) {
+      if (wall === bottom) continue
+      for (const d of [-0.25, 0.25]) {
+        expect(commands.commitWallCornerMove(before, wall.id, d), JSON.stringify(wall)).toBe(true)
+        const after = reopened.getState()
+        for (const piece of pieces) {
+          const next = after.nodes[piece.id] as WallNode
+          for (const key of ['start', 'end'] as const) {
+            const x = piece[key][0]
+            if (x > 0 && x < 5.5) expect(next[key]).toEqual(piece[key])
+          }
+        }
+        expect(commands.commitWallCornerMove(after, wall.id, -d)).toBe(true)
+        expect(reopened.getState().nodes).toEqual(before.nodes)
+        expect(reopened.undo()).toBe(true)
+        expect(reopened.undo()).toBe(true)
+        expect(reopened.getState()).toBe(before)
+        expect(reopened.redo()).toBe(true)
+        expect(reopened.getState()).toBe(after)
+        reopened.undo()
+      }
+    }
+    for (const part of pieces.slice(1, -1))
+      expect(commands.commitWallCornerMove(before, part.id, 0.25)).toBe(false)
+    for (const part of [pieces[0]!, pieces.at(-1)!]) {
+      const first = part === pieces[0]
+      const cut = first ? part.end : part.start
+      const corner = first ? part.start : part.end
+      const side = walls.find(/** 只伸缩与选中段共用外角的竖墙 */ (wall) =>
+        wall.start[0] === corner[0] && wall.end[0] === corner[0] && Math.max(wall.start[1], wall.end[1]) === 2,
+      )!
+      for (const d of [-0.5, 0.5]) {
+        const notify = vi.fn()
+        const stop = reopened.subscribe(notify)
+        expect(commands.commitWallCornerMove(before, part.id, d)).toBe(true)
+        stop()
+        expect(notify).toHaveBeenCalledTimes(1)
+        const after = reopened.getState()
+        const added = Object.values(after.nodes).filter(/** 每次只补一段 */ (node) => !before.nodes[node.id])
+        expect(added).toHaveLength(1)
+        const bridge = wallDefinition.schema.parse(added[0])
+        expect([bridge.start, bridge.end]).toEqual(expect.arrayContaining([cut, [cut[0], 2 - d]]))
+        expect(after.nodes[part.id]).toEqual({ ...part, start: [part.start[0], 2 - d], end: [part.end[0], 2 - d] })
+        expect(after.nodes[side.id]).toEqual({ ...side, [first ? 'end' : 'start']: [corner[0], 2 - d] })
+        for (const node of Object.values(before.nodes)) {
+          if (node.id !== part.id && node.id !== side.id) expect(after.nodes[node.id]).toBe(node)
+        }
+        expect(openSceneFile(serializeSceneFile(after), registry).getState().nodes).toEqual(after.nodes)
+        expect(reopened.undo()).toBe(true)
+        expect(reopened.getState()).toBe(before)
+        expect(reopened.redo()).toBe(true)
+        expect(reopened.getState()).toBe(after)
+        reopened.undo()
+      }
+    }
+    const left = walls.find(/** 取下方左侧直墙，从下向上存储 */ (wall) =>
+      wall.start[0] === 0 && wall.start[1] === 2 && wall.end[0] === 0,
+    )!
+    expect(commands.commitWallCornerMove(before, left.id, 5.5 / (count + 1))).toBe(false)
+    expect(reopened.getState()).toBe(before)
+  }
+})
+
 test('A9-6 切点重复、过短、越界或截短接角时零写入', /** 同一矩形边允许中部等分 */ () => {
   const { store, level, operations } = session()
   expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [6, 3])).toBeNull()
