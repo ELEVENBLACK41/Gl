@@ -606,14 +606,16 @@ test('A3 推墙双侧共享两面墙的预览，确认只发布一次并可重�
   }
 })
 
-test('A10-1 调厚时两端只预览收口，确认只替换主墙并产生一步历史', /** 两臂按终点、起点逆序添加 */ () => {
+test.each(['A10-1 开口', 'A10-2 闭环'])('%s 调厚时两端只预览收口，确认只替换主墙并产生一步历史', /** shape 决定是否补对墙，两臂逆序添加 */ (shape) => {
   const { level, store, registry, operations } = session()
   const main = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
   const sides = [
     createWallNode({ parentId: level, start: [4, 0], end: [4, 3], height: 3 }),
     createWallNode({ parentId: level, start: [0, 3], end: [0, 0], height: 3 }),
   ]
-  expect(store.addNodes([main, ...sides]).success).toBe(true)
+  const back = createWallNode({ parentId: level, start: [4, 3], end: [0, 3], height: 3 })
+  const closed = shape === 'A10-2 闭环'
+  expect(store.addNodes(closed ? [main, ...sides, back] : [main, ...sides]).success).toBe(true)
   const before = store.getState()
   const levels = getSceneLevels(before, registry, level)
   const drag = inspectNode(before.nodes[main.id]!, levels, operations)!.resize!
@@ -641,6 +643,10 @@ test('A10-1 调厚时两端只预览收口，确认只替换主墙并产生一�
     const after = store.getState()
     expect(after.nodes[main.id]).toEqual({ ...main, thickness: expect.closeTo(0.3, 12) })
     const saved = getSceneLevels(after, registry, level)
+    if (closed) {
+      expect(after.nodes[back.id]).toBe(before.nodes[back.id])
+      expect(saved.footprints.get(back.id)).toEqual(levels.footprints.get(back.id))
+    }
     for (const [index, side] of sides.entries()) {
       expect(after.nodes[side.id]).toBe(before.nodes[side.id])
       expect(saved.footprints.get(side.id)).toEqual(previews[index])
@@ -1006,6 +1012,39 @@ test('A6 绘墙拆分后推 T/X 接，原 ID 跟随起点区间，重开后可�
     const arm = walls.find(/** wall 取正向竖墙 */ (wall) => wall.end[1] === 3)!
     expect(commands.commitWallCornerMove(restored.getState(), arm.id, 1)).toBe(true)
     expect(restored.getState().nodes[original.id]).toMatchObject({ start: [0, 0.5], end: [3, 0.5] })
+  }
+})
+
+test('A10-3 T/X 调厚只发布选中段，所有邻墙保留原引用，重开可续编', /** 从正式绘制产生的分段和未拆 X 两种文档开始 */ () => {
+  for (const shape of ['T', 'X', '贯通']) {
+    const { level, registry, store, operations } = session()
+    const height = getSceneLevels(store.getState(), registry, level).levelHeight!
+    const main = createWallNode({ parentId: level, start: [0, 0], end: [8, 0], height })
+    expect(store.addNode(main).success).toBe(true)
+    if (shape === '贯通') {
+      expect(store.addNode(createWallNode({ parentId: level, start: [4, -2], end: [4, 3], height })).success).toBe(true)
+    } else {
+      expect(operations.commitTwoPointDrawing(wallTool, level, [4, shape === 'T' ? 0 : -2], [4, 3])).toBeNull()
+    }
+    const before = store.getState()
+    const publish = vi.fn()
+    const stop = store.subscribe(publish)
+    expect(operations.commitWallThickness(before, main.id, 'A', [0, 4])).toBe(false)
+    expect(operations.commitWallThickness(before, main.id, 'A', [0, 0.05])).toBe(true)
+    const after = store.getState()
+    expect(publish).toHaveBeenCalledTimes(1)
+    stop()
+    expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes))
+    for (const [id, original] of Object.entries(before.nodes)) {
+      if (id === main.id) expect(after.nodes[id]).toEqual({ ...original, thickness: expect.closeTo(0.3, 12) })
+      else expect(after.nodes[id]).toBe(original)
+    }
+    expect(after.nodes[main.id]!.end).toEqual([shape === '贯通' ? 8 : 4, 0])
+    expectHistoryRoundTrip(store, [before, after])
+    const restored = openSceneFile(serializeSceneFile(after), registry)
+    const commands = createEditorOperations(restored, registry, /** 原工作层 */ () => level)
+    expect(commands.commitWallThickness(restored.getState(), main.id, 'B', [0, 0.05])).toBe(true)
+    expect(restored.getState().nodes[main.id]!.thickness).toBeCloseTo(0.2, 12)
   }
 })
 

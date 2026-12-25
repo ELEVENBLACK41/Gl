@@ -1,7 +1,7 @@
 /** 验证独立墙与连接直墙调厚、平移和端点编辑，候选与同层占用复核不发布文档 */
 /* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
-import { createSceneStore, type FloorPlanPoint, NodeRegistry } from '@gl/core'
+import { createSceneStore, type FloorPlanPoint, getFloorContext, NodeRegistry } from '@gl/core'
 import { BaseNodeSchema } from '@gl/core/schema'
 import {
   blockDefinition,
@@ -19,6 +19,8 @@ import {
   createWallThicknessValidator,
   wallDefinition,
 } from '../src/index.js'
+import { getWallGeometry } from '../src/wall/geometry.js'
+import { getWallSelection } from '../src/wall/selection.js'
 
 /** start、end 是本层墙轴，保留与默认层高不同的旧墙高度和扩展字段 */
 function scene(start: FloorPlanPoint = [0, 0], end: FloorPlanPoint = [4, 0]) {
@@ -218,7 +220,7 @@ test('A10-1 单端 L 接和双端 U 形从两面调厚，固定全部中心线',
   }
 })
 
-test('A10-1 新接角受阻可以回拖，不开放闭环或共线续墙', /** 障碍只进入主墙中心线端点之外的外角 */ () => {
+test('A10-1 新接角受阻可以回拖，不开放共线续墙', /** 障碍只进入主墙中心线端点之外的外角 */ () => {
   const { store, wall, level, registry, prepare } = scene()
   const side = createWallNode({ parentId: level, start: [4, 0], end: [4, 3], height: wall.height })
   const block = createBlockNode({ parentId: level, position: [4.08, 0, -0.14], size: [0.02, 1, 0.02] })
@@ -231,9 +233,175 @@ test('A10-1 新接角受阻可以回拖，不开放闭环或共线续墙', /** �
   /* 接角器已把近乎共线的等厚墙识别为续段，不能显示无法使用的调厚圆点 */
   expect(store.updateNode(side.id, { end: [7, 1e-11] })).toBe(true)
   expect(createWallThicknessValidator(wall.id, store.getState(), registry).status).toBe('invalid')
-  expect(store.updateNode(side.id, { end: [4, 3] })).toBe(true)
-  expect(store.addNode(createWallNode({ parentId: level, start: [4, 3], end: [0, 0], height: wall.height })).success).toBe(true)
+})
+
+/** points 按中心线顺序给出闭环，第一条边沿用带饰面的原墙 */
+function closedScene(points: readonly FloorPlanPoint[]) {
+  const base = scene(points[0], points[1])
+  const walls = points.slice(1).map(/** start 和下一顶点确定墙段，末段回到原点 */ (start, i) =>
+    createWallNode({ parentId: base.level, start, end: points[i + 2] ?? points[0]!, height: base.wall.height }),
+  )
+  expect(base.store.addNodes(walls).success).toBe(true)
+  return { ...base, walls: [base.wall, ...walls] }
+}
+
+for (const [shape, points] of [
+  ['三角形', [[0, 0], [4, 0], [4, 3]]],
+  ['矩形', [[0, 0], [4, 0], [4, 3], [0, 3]]],
+  ['斜四边形', [[0, 0], [4, 0], [5, 3], [1, 3]]],
+  ['凸五边形', [[0, 0], [4, 0], [5, 3], [2, 5], [-1, 3]]],
+  ['L 形', [[0, 0], [6, 0], [6, 2], [3, 2], [3, 5], [0, 5]]],
+  ['U 形', [[0, 0], [6, 0], [6, 4], [4, 4], [4, 2], [2, 2], [2, 4], [0, 4]]],
+] as const) {
+  test(`A10-2 ${shape}逐边调厚，内外轮廓和两面净长与正式重算一致`, /** 从首边到闭合边分别验证 */ () => {
+    const { store, registry, walls } = closedScene(points)
+    for (const wall of walls) {
+      const before = store.getState()
+      const validator = createWallThicknessValidator(wall.id, before, registry)
+      if (validator.status !== 'ready') throw new Error(validator.reason)
+      expect(validator.neighbors).toHaveLength(2)
+      const [x, z] = getWallGeometry(wall)!.normal
+      const result = validator.validate('A', [x * 0.05, z * 0.05])
+      if (result.status !== 'clear' || !result.footprints) throw new Error(result.status)
+      expect(result.candidate).toEqual({ ...wall, thickness: expect.closeTo(0.3, 12) })
+      expect(store.getState()).toBe(before)
+      expect(store.updateNode(wall.id, { thickness: result.candidate.thickness })).toBe(true)
+      const saved = getFloorContext(store.getState(), registry).footprints
+      const original = getFloorContext(before, registry).footprints
+      for (const side of walls) {
+        const preview = result.footprints.get(side.id) ?? original.get(side.id)
+        expect(preview).toEqual(saved.get(side.id))
+        const node = side === wall ? result.candidate : side
+        const faces = getWallSelection(node, preview)!.faces
+        expect(faces).toHaveLength(2)
+        for (const face of faces) expect(face.length).toBeGreaterThan(0)
+      }
+      const thinner = createWallThicknessValidator(wall.id, store.getState(), registry)
+      if (thinner.status !== 'ready') throw new Error(thinner.reason)
+      expect(thinner.validate('B', [x * 0.05, z * 0.05])).toMatchObject({
+        status: 'clear', candidate: { thickness: expect.closeTo(0.2, 12) },
+      })
+      expect(store.updateNode(wall.id, { thickness: wall.thickness })).toBe(true)
+    }
+  })
+}
+
+test('A10-2 三角形斜接按实际偏移线计算两面净长', /** 斜边方程 3x - 4z = 0，向内和向外各偏 0.1 m */ () => {
+  const { prepare } = closedScene([[0, 0], [4, 0], [4, 3]])
+  const result = prepare()('B', [0, -0.05])
+  if (result.status !== 'clear' || !('footprint' in result.volume)) throw new Error(result.status)
+  const { faces } = getWallSelection(result.candidate, result.volume.footprint)!
+  /* 主墙两面 z = ±0.15，斜边交点 x = ±1.1 / 3，另一端为竖墙两面 */
+  expect(faces[0]!.length).toBeCloseTo(3.9 - 1.1 / 3, 10)
+  expect(faces[1]!.length).toBeCloseTo(4.1 + 1.1 / 3, 10)
+})
+
+test('A10-2 U 形凹口贴合前仍可调厚，贴合和穿透均拒绝', /** 非相邻底边相距 0.5 m，对侧半厚 0.1 m */ () => {
+  const { prepare, store } = closedScene([
+    [0, 0], [6, 0], [6, 4], [4, 4], [4, 0.5], [2, 0.5], [2, 4], [0, 4],
+  ])
+  const before = store.getState()
+  const validate = prepare()
+  for (const distance of [0.3, 0.31]) expect(validate('A', [0, distance]).status).toBe('invalid')
+  expect(validate('A', [0, 0.299]).status).toBe('clear')
+  expect(store.getState()).toBe(before)
+})
+
+test('A10-2 斜角截短和分支闭环不允许调厚', /** 三角形内角耗尽及矩形边上出现支墙 */ () => {
+  const triangle = closedScene([[0, 0], [4, 0], [4, 3]])
+  expect(triangle.prepare()('A', [0, 2]).status).toBe('invalid')
+  const { store, level, registry, wall } = closedScene([[0, 0], [4, 0], [4, 3], [0, 3]])
+  expect(store.addNode(createWallNode({ parentId: level, start: [2, 3], end: [2, 5], height: wall.height })).success).toBe(true)
   expect(createWallThicknessValidator(wall.id, store.getState(), registry).status).toBe('invalid')
+})
+
+/** split 指定横墙是否正式分段，cross 指定竖墙接法，offset 为交点到竖墙远端的水平偏移 */
+function branchScene(split: boolean, cross: 'T' | 'X' | '贯通', offset = 0) {
+  const base = scene([-4, 0], split ? [0, 0] : [4, 0])
+  /** start 和 end 是分支原墙的有向端点 */
+  function arm(start: FloorPlanPoint, end: FloorPlanPoint) {
+    return createWallNode({ parentId: base.level, start, end, height: base.wall.height })
+  }
+  const sides = [arm([offset, 3], cross === '贯通' ? [-offset, -3] : [0, 0])]
+  if (split) sides.push(arm([4, 0], [0, 0]))
+  if (cross === 'X') sides.push(arm([0, 0], [-offset, -3]))
+  expect(base.store.addNodes(sides).success).toBe(true)
+  return { ...base, walls: [base.wall, ...sides] }
+}
+
+test('A10-3 直交和斜交 T/X 逐墙调厚，临时交点不生成新 ID', /** 两轴覆盖正式拆分、混合和未拆墙身 */ () => {
+  for (const split of [true, false]) {
+    for (const cross of ['T', 'X', '贯通'] as const) {
+      for (const offset of [0, 2]) {
+        const { store, registry, walls } = branchScene(split, cross, offset)
+        for (const wall of walls) {
+          const before = store.getState()
+          const edit = createWallThicknessValidator(wall.id, before, registry)
+          if (edit.status !== 'ready') throw new Error(edit.reason)
+          const [x, z] = getWallGeometry(wall)!.normal
+          const result = edit.validate('B', [-x * 0.05, -z * 0.05])
+          if (result.status !== 'clear' || !result.footprints) throw new Error(result.status)
+          expect(result.candidate).toEqual({ ...wall, thickness: expect.closeTo(0.3, 12) })
+          expect(store.getState()).toBe(before)
+          expect(store.updateNode(wall.id, { thickness: result.candidate.thickness })).toBe(true)
+          const saved = store.getState()
+          expect(Object.keys(saved.nodes)).toEqual(Object.keys(before.nodes))
+          for (const side of walls) {
+            const plan = result.footprints.get(side.id)!
+            expect(plan.joinedWallIds?.size).toBe(walls.length - 1)
+            expect(plan).toEqual(getFloorContext(saved, registry).footprints.get(side.id))
+            if (side !== wall) expect(saved.nodes[side.id]).toBe(before.nodes[side.id])
+          }
+          expect(store.undo()).toBe(true)
+        }
+      }
+    }
+  }
+})
+
+test('A10-3 T 接异厚背面共点，支墙两侧各自接入对应墙面', /** 左段加厚到 0.30 m，右段和支墙仍为 0.20 m */ () => {
+  const { wall, walls, prepare } = branchScene(true, 'T')
+  const validate = prepare()
+  expect(validate('A', [0, 4]).status).toBe('invalid')
+  const result = validate('A', [0, 0.05])
+  if (result.status !== 'clear' || !result.footprints) throw new Error(result.status)
+  const left = result.footprints.get(wall.id)!.outer
+  const stem = result.footprints.get(walls[1]!.id)!.outer
+  const right = result.footprints.get(walls[2]!.id)!.outer
+  for (const ring of [left, right]) expect(ring).toContainEqual([0, -0.125])
+  for (const ring of [left, stem]) expect(ring).toContainEqual([-0.1, expect.closeTo(0.15, 12)])
+  for (const ring of [right, stem]) expect(ring).toContainEqual([0.1, 0.1])
+})
+
+test('A10-3 T 接只在另一段背面新增穿透也须拒绝，回拖可恢复', /** 障碍位于右段，左段向外拖动 */ () => {
+  const { store, level, prepare } = branchScene(true, 'T')
+  const block = createBlockNode({ parentId: level, position: [1, 0, -0.115], size: [0.01, 1, 0.01] })
+  expect(store.addNode(block).success).toBe(true)
+  const validate = prepare()
+  expect(validate('B', [0, -0.05])).toMatchObject({ status: 'conflict', nodeId: block.id })
+  expect(validate('B', [0, -0.01]).status).toBe('clear')
+})
+
+test('A10-3 三个方向无法归入两条轴时拒绝调厚', /** Y 形三臂不能作为两轴 T 点 */ () => {
+  const { store, registry, wall, level } = scene()
+  expect(store.addNodes([
+    createWallNode({ parentId: level, start: [0, 0], end: [-2, 3], height: wall.height }),
+    createWallNode({ parentId: level, start: [0, 0], end: [-2, -3], height: wall.height }),
+  ]).success).toBe(true)
+  expect(createWallThicknessValidator(wall.id, store.getState(), registry)).toMatchObject({
+    status: 'invalid', reason: expect.stringContaining('接缝'),
+  })
+})
+
+test('A10-3 矩形对角线独立调厚，不能把转角锁定当作调厚限制', /** 两个三墙角共享一条对角线 */ () => {
+  const { store, registry, wall, level } = closedScene([[0, 0], [6, 0], [6, 4], [0, 4]])
+  const diagonal = createWallNode({ parentId: level, start: [0, 0], end: [6, 4], height: wall.height })
+  expect(store.addNode(diagonal).success).toBe(true)
+  const edit = createWallThicknessValidator(diagonal.id, store.getState(), registry)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  expect(edit.neighbors).toHaveLength(4)
+  expect(edit.validate('A', [0, 0.05]).status).toBe('clear')
+  expect(edit.validate('A', [0, 5]).status).toBe('invalid')
 })
 
 test('斜墙反向存储时 A/B 交换，沿同一物理法向外拉结果相同', /** 3-4-5 直墙单位法向为 [-0.8, 0.6] */ () => {

@@ -1,5 +1,5 @@
-/** 规划单个 T/X 接点的两轴联动，区分已拆墙段和仅在墙身形成的临时分段 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/** 识别单个 T/X 接点并规划两轴联动，区分已拆墙段和仅在墙身形成的临时分段 */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, type FloorPlanPolygon, getSimpleRingWinding } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -77,8 +77,8 @@ export function hasBranchOutline(footprint: WallFootprint) {
   )
 }
 
-/** wall 为选中墙，nodesByLevel 和 footprints 来自按下时的同一快照 */
-export function prepareWallBranchMove(
+/** 从同一快照的 nodesByLevel 和 footprints 识别 wall 的单个两轴接点，推墙和调厚共用原墙顺序 */
+export function getWallBranch(
   wall: WallNode,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
   footprints: ReadonlyMap<string, FloorPlanPolygon>,
@@ -152,6 +152,18 @@ export function prepareWallBranchMove(
     directions.add(`${moving}:${Math.sign(station)}`)
   }
   if (directions.size !== arms.length) return unsupported
+  return { status: 'ready' as const, joint, neighbors, group, roles, main, along, cross }
+}
+
+/** wall 为选中墙，nodesByLevel 和 footprints 来自按下时的同一快照 */
+export function prepareWallBranchMove(
+  wall: WallNode,
+  nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
+  footprints: ReadonlyMap<string, FloorPlanPolygon>,
+) {
+  const branch = getWallBranch(wall, nodesByLevel, footprints)
+  if (branch.status !== 'ready') return branch
+  const { joint, neighbors, group, roles, main, along, cross } = branch
 
   /* 两轴优先用长臂定向，主墙存储方向仍决定推移正负 */
   const [ax, az] = along.normal

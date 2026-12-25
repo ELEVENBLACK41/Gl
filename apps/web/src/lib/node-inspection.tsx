@@ -509,6 +509,30 @@ function createCornerResize(
   }
 }
 
+/** selection 的贯通墙可能在中点被支墙遮住，两侧手柄共用最长连续墙面区间的轴心 */
+function wallHandleCenter(selection: WallDisplay['selection']): PlanPoint {
+  const { center, sideA, sideB, normal: [nx, nz] } = selection
+  if (sideA.length < 2 && sideB.length < 2) return center
+
+  /** point 为墙面净长的端点，投影到以墙心为原点的有向中心线 */
+  function station(point: PlanPoint) {
+    return (point[0] - center[0]) * nz - (point[1] - center[1]) * nx
+  }
+
+  let length = 0
+  let offset = 0
+  for (const a of sideA) {
+    for (const b of sideB) {
+      const start = Math.max(station(a.start), station(b.start))
+      const end = Math.min(station(a.end), station(b.end))
+      if (end - start <= length) continue
+      length = end - start
+      offset = (start + end) / 2
+    }
+  }
+  return [center[0] + nz * offset, center[1] - nx * offset]
+}
+
 /** 从 node 和同一快照的 levels 计算正式轮廓，operations 只在松手时提交 */
 export const inspectWall: InspectNode = (node, levels, operations) => {
   const wall = WallNodeSchema.parse(node)
@@ -569,9 +593,8 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     }
   }
 
-  /** 按正式快照准备连接墙调厚，原节点会让视口复用旧轮廓，每面邻墙只创建一次同 ID 预览对象 */
-  function prepareThickness() {
-    const validator = createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
+  /** validator 按正式快照锁定调厚范围，原节点会让视口复用旧轮廓，每面邻墙只创建一次同 ID 预览对象 */
+  function prepareThickness(validator: ReturnType<typeof createWallThicknessValidator>) {
     if (validator.status !== 'ready' || !validator.neighbors) return
     const { neighbors, validate } = validator
     const sides = neighbors.map(/** side 保留正式端点与尺寸 */ (side) => ({ ...side }))
@@ -596,7 +619,18 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     }
   }
 
-  const thickness = relation.connected ? prepareThickness() : undefined
+  const validator = relation.connected
+    ? createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
+    : undefined
+  const thickness = validator && prepareThickness(validator)
+  const anchor = thickness ? wallHandleCenter(selection) : selection.center
+  /** center 是当前墙心，推墙时跟随平移，调厚时沿用原墙面位置，避免净长变化导致手柄跳臂 */
+  function handleCenter(center: PlanPoint): PlanPoint {
+    const origin = initial.selection.center
+    if (anchor === origin) return center
+    return [center[0] + (anchor[0] - origin[0]), center[1] + (anchor[1] - origin[1])]
+  }
+
   const corner = relation.connected
     ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
     : undefined
@@ -622,6 +656,11 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         : undefined
   )
   const roles = corner?.status === 'ready' ? corner.roles : undefined
+  /* 分支调厚不沿用推墙的伸缩关系，对角线两端的四面邻墙也按正式编号区分 */
+  const thicknessLabels = thickness && (roles || corner?.status !== 'ready')
+    ? thickness.neighbors.map(/** side 的节点字段保持不变 */ (side) =>
+        `仅更新接缝 · ${getWallTitle(levels.snapshot, side.id)}`)
+    : undefined
   const segment = corner?.status === 'ready' && corner.segment
   const moveLabel = segment && corner.middle
     ? corner.alignment ? '中段推移' : '中段推移并补两端'
@@ -836,12 +875,16 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               {segmentIssue}
             </p>
           )}
+          {validator?.status === 'invalid' && !relation.hasAttachments && !segmentIssue && (
+            <p className="border-t border-border p-3 text-muted-foreground">{validator.reason}</p>
+          )}
           {/* 墙体专属尺寸和限制 */}
           <WallSelectionInfo
             selection={selection}
             relation={relation}
             linked={linked?.map(/** side 为当前帧的联动墙 */ (side) => side.node) ?? linkedWalls}
-            branchLabels={action === 'endpoint' ? undefined : branchLabels}
+            branchLabels={action === 'endpoint' ? undefined : action === 'resize'
+              ? thicknessLabels : branchLabels ?? thicknessLabels}
             preview={selection !== initial.selection}
             bending={action === 'curve'}
           />
@@ -933,7 +976,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
                 editableEndpoints={editableEndpoints}
                 curve={relation.independent}
                 endpoints={selection.wall}
-                center={selection.center}
+                center={handleCenter(selection.center)}
                 angle={selection.angle}
                 size={selection.wall.thickness}
                 height={wall.height / 2}
@@ -1004,7 +1047,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
                 hideMove={!relation.independent && corner?.status !== 'ready'}
                 editableEndpoints={editableEndpoints}
                 endpoints={selection.wall}
-                center={selection.center}
+                center={handleCenter(selection.center)}
                 angle={selection.angle}
                 size={selection.wall.thickness}
                 height={wall.height / 2}
