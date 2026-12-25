@@ -198,7 +198,7 @@ const wallActions: EditorNodeActionPlugin = {
           /** 在原有操作栏追加弯曲取点入口 */
           <SplineIcon aria-hidden="true" />
         ),
-        disabledReason: wallMove.disabledReason && '仅支持没有挂载构件的独立墙',
+        disabledReason: wallMove.curveDisabledReason,
         /** 两侧视口共享一次弯曲预览，确认时由宿主复核 */
         run() {
           const curve = operations.prepareWallCurve(wallMove.snapshot, node.id)

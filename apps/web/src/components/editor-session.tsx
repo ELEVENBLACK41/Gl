@@ -52,7 +52,7 @@ import {
   useToolSession,
 } from '@gl/editor-web'
 import { SiteNodeSchema } from '@gl/nodes'
-import { type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
+import { type MeshPreviewSource, type PlanPoint, type PlanReference, PlanSceneRenderer } from '@gl/viewer-web'
 import {
   type ReactNode,
   useLayoutEffect,
@@ -435,7 +435,29 @@ function EditableSite({
     getMoveConflict,
   )
   const editingCurve = !!numeric || inspection?.resize?.getSnapshot().action === 'curve'
-  const selectedPreview = meshPreview ?? inspection?.resize
+  const shapePreview = useMemo(
+    /** 形状取点接管选中态后，仅让关联节点订阅同一份预览，避免逐帧刷新宿主 */
+    (): MeshPreviewSource | undefined => {
+      const source = placement.preview
+      const neighbors = source.getState().draft?.shape?.neighbors
+      if (!neighbors?.length || !selectedNode || !editingCurve) return
+      const related = new Map<string, MeshPreviewSource>()
+      for (const node of neighbors) {
+        const original = { node }
+        related.set(node.id, {
+          subscribe: source.subscribe,
+          /** 无候选或输入无效时恢复正式轮廓 */
+          getSnapshot: () => source.getState().draft?.placement?.related?.find(
+            /** item 对应原始节点身份 */ (item) => item.node.id === node.id,
+          ) ?? original,
+        })
+      }
+      const initial = { node: selectedNode }
+      return { related, subscribe: source.subscribe, getSnapshot: /** 主构件由摆放预览接管 */ () => initial }
+    },
+    [placement.preview, selectedNode, editingCurve],
+  )
+  const selectedPreview = meshPreview ?? inspection?.resize ?? shapePreview
   const meshMenu = meshPreview && menu ? { ...menu, feedbackSource: meshPreview } : undefined
   const levelSelection = {
     mesh: meshPreview?.getSnapshot().mesh,

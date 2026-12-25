@@ -10,13 +10,15 @@ import {
 } from '@gl/ui-web/components/collapsible'
 import { Fragment, type ReactNode, useState } from 'react'
 
-/** title 是分组标题，children 是独立编辑行，fields 按原顺序显示读数或原位编辑控件 */
+/** title 是分组标题，action 为同行操作，children 是独立编辑行，fields 按原顺序显示读数或原位编辑控件 */
 export function NodePropertyGroup({
   title,
+  action,
   fields,
   children,
 }: {
   title: string
+  action?: ReactNode
   fields: Record<string, ReactNode>
   children?: ReactNode
 }) {
@@ -24,7 +26,8 @@ export function NodePropertyGroup({
     <section className="border-t border-border p-3">
       <h3 className="mb-3 flex justify-between font-medium">
         {title}
-        {!children && Object.values(fields).every(/** 字符串为只读量测 */ (value) => typeof value === 'string') && (
+        {action}
+        {!action && !children && Object.values(fields).every(/** 字符串为只读量测 */ (value) => typeof value === 'string') && (
           <span className="text-muted-foreground">只读</span>
         )}
       </h3>

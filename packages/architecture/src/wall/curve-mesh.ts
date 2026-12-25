@@ -1,5 +1,5 @@
 /** 将同一条弧墙的平面墙带连接成一个带连续侧面法线和独立封边的索引网格 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, intersectArcBand } from '@gl/core'
 import { BufferAttribute, BufferGeometry, Matrix4, type Mesh, Ray, Vector3 } from 'three'
@@ -30,7 +30,7 @@ export function createWallCurveRaycast(
 
 /** footprint 按右侧正序、左侧逆序排列，height 为墙高，slots 沿用墙渲染器的材质槽 */
 export function buildWallCurveMesh(
-  { outer, curve }: WallCurveFootprint,
+  { outer, curve, arcBand }: WallCurveFootprint,
   height: number,
   slots: { cap: number; a: number; b: number },
 ) {
@@ -71,7 +71,14 @@ export function buildWallCurveMesh(
     const first = index
     for (let i = 0; i < count; i++) {
       const point = outer[sign > 0 ? outer.length - 1 - i : i]!
-      const [nx, nz] = getWallCurveFrame(curve, i / segments)!.normal
+      /* 斜接后同一截面的两个顶点不再共用径向，从弧中点计算各自的法线 */
+      let [nx, nz] = getWallCurveFrame(curve, i / segments)!.normal
+      if (arcBand?.ends) {
+        const arc = curve.arc!
+        const r = arc.radius - sign * arc.sign * curve.chord.halfThickness
+        nx = (arc.radius * curve.chord.normal[0] - arc.sign * (point[0] - curve.midpoint[0])) / r
+        nz = (arc.radius * curve.chord.normal[1] - arc.sign * (point[1] - curve.midpoint[1])) / r
+      }
       const base = vertex
       add(point, sign > 0 ? 0 : height, sign * nx, 0, sign * nz)
       add(point, sign > 0 ? height : 0, sign * nx, 0, sign * nz)
@@ -93,13 +100,15 @@ export function buildWallCurveMesh(
       if (i) quad(base - 2, base, base + 1, base - 1)
     }
   }
-  /* 端盖垂直于真实弧端切线，拐角不与弧面共用法线 */
+  /* 端盖沿实际接缝计算法线，不与弧面共用顶点 */
   for (const i of [0, segments]) {
     const sign = i === 0 ? -1 : 1
-    const [tx, tz] = getWallCurveFrame(curve, i / segments)!.tangent
-    const base = vertex
     const left = outer[outer.length - 1 - i]!
     const right = outer[i]!
+    const length = Math.hypot(left[0] - right[0], left[1] - right[1])
+    const tx = (left[1] - right[1]) / length
+    const tz = (right[0] - left[0]) / length
+    const base = vertex
     add(right, 0, sign * tx, 0, sign * tz)
     add(left, 0, sign * tx, 0, sign * tz)
     add(left, height, sign * tx, 0, sign * tz)

@@ -1,9 +1,16 @@
-/** 验证独立墙的有向弓高、有限弧投影、墙带几何和可视采样精度 */
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/** 验证单墙弧线、固定端弯曲候选与直弧接角轮廓 */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
-import { type FloorPlanPoint, getSimpleRingWinding } from '@gl/core'
+import {
+  type FloorPlanPoint,
+  getSimpleRingWinding,
+  NodeRegistry,
+  type SceneSnapshot,
+} from '@gl/core'
 import { expect, test } from 'vitest'
+import { type WallNode, wallDefinition } from '../src/index.js'
 import { getWallGeometry } from '../src/wall/geometry.js'
+import { joinWallCurveEnd } from '../src/wall/joins.js'
 import { buildWallRing } from '../src/wall/plan.js'
 import {
   buildWallCurveRing,
@@ -12,6 +19,7 @@ import {
   getWallCurveOffset,
   projectToWallCurve,
 } from '../src/wall/wall-curve.js'
+import { prepareWallCornerCurve } from '../src/wall/wall-edit.js'
 
 const wall = { start: [0, 0], end: [4, 0], thickness: 0.2 } as const
 
@@ -181,4 +189,278 @@ test('拒绝零弦、非法数值、超过半圆和退化内弧', /** 精确输�
   }
   expect(getWallCurveOffset(wall, [Infinity, 0])).toBeNull()
   expect(projectToWallCurve(getWallCurveGeometry(wall, 0.5)!, [NaN, 0])).toBeNull()
+})
+
+const main: WallNode = {
+  id: 'main',
+  type: 'architecture:wall',
+  parentId: 'floor',
+  start: [0, 0],
+  end: [4, 0],
+  height: 3,
+  thickness: 0.2,
+}
+const side: WallNode = { ...main, id: 'side', start: [4, 0], end: [4, 3], thickness: 0.3 }
+
+/** nodes 按传入顺序组成快照，始终选中 main，允许附加其他墙或挂载节点 */
+function prepareCorner(...nodes: SceneSnapshot['nodes'][string][]) {
+  const registry = new NodeRegistry()
+  registry.register(wallDefinition)
+  const snapshot: SceneSnapshot = {
+    schemaVersion: 2,
+    units: 'meters',
+    rootNodeIds: [],
+    nodes: Object.fromEntries(nodes.map(/** node 保留原引用 */ (node) => [node.id, node])),
+  }
+  return prepareWallCornerCurve(main.id, snapshot, registry)
+}
+
+/** 正向弧带 ring 与反向弧带 reversed 的起始侧相反，错开半圈后应逐点重合 */
+function expectReversedRing(ring: readonly FloorPlanPoint[], reversed: readonly FloorPlanPoint[]) {
+  expect(reversed).toHaveLength(ring.length)
+  for (const [i, point] of ring.entries())
+    expectPoint(reversed[(i + ring.length / 2) % ring.length]!, point)
+}
+
+test('B1 等高 L 接只改变主墙弓高，换向后弧带重合', /** 交替使用起终点作为公共端 */ () => {
+  const source = { ...main, finish: { material: 'oak' } }
+  const original = structuredClone([source, side])
+  const forward = prepareCorner(source, side)
+  const reverse = prepareCorner(
+    { ...side, start: side.end, end: side.start },
+    { ...source, start: main.end, end: main.start },
+  )
+  if (forward.status !== 'ready' || reverse.status !== 'ready') throw new Error('应识别 L 接')
+  expect(forward.links).toHaveLength(1)
+  expect(forward.links[0]!.neighbor).toBe(side)
+  expect(forward.links[0]!.endpoint).toBe('end')
+  expect(reverse.links[0]!.endpoint).toBe('start')
+  expect(reverse.links[0]!.fixed).toBe(side.end)
+  for (const offset of [0.5, -0.5]) {
+    const a = forward.plan(offset)
+    const b = reverse.plan(-offset)
+    if (a.status !== 'candidate' || b.status !== 'candidate') throw new Error('应生成弯曲候选')
+    expect(a.candidate).toEqual({ ...source, curveOffset: offset })
+    expect(a.candidate.start).toBe(main.start)
+    expect(a.candidate.end).toBe(main.end)
+    expect(a.footprint.curve.arc?.radius).toBe(4.25)
+    expectPoint(a.footprint.curve.midpoint, [2, -offset])
+    expectReversedRing(a.footprint.outer, b.footprint.outer)
+  }
+  expect([source, side]).toEqual(original)
+})
+
+test('B1 旋转后的 L 接保留浅弧和半圆，越界不截断', /** 弦长 5 米，异层重合墙不参与 */ () => {
+  const target: WallNode = { ...main, end: [3, 4] }
+  const edit = prepareCorner(
+    target,
+    { ...side, start: [3, 4], end: [-1, 7] },
+    { ...target, id: 'upper', parentId: 'upstairs' },
+  )
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  for (const curveOffset of [0.001, -0.001, 2.5, -2.5])
+    expect(edit.plan(curveOffset)).toMatchObject({
+      status: 'candidate',
+      candidate: { curveOffset },
+    })
+  for (const offset of [2.50001, -2.50001, NaN, Infinity])
+    expect(edit.plan(offset).status).toBe('invalid')
+  expect(edit.plan(0)).toEqual({ status: 'unchanged' })
+})
+
+test('B1 排除非单一等高直角、远端续接和挂载', /** 近邻与墙身落点不能充当公共端 */ () => {
+  expect(prepareCorner(main).status).toBe('invalid')
+  expect(prepareCorner({ ...main, curveOffset: 0.5 }, side).status).toBe('ready')
+  for (const change of [
+    { parentId: 'upstairs' },
+    { curveOffset: 0.5 },
+    { height: 2 },
+    { start: [4, 1e-9] },
+    { start: [2, 0] },
+    { end: [5, 0] },
+    { end: [5, 3] },
+  ] satisfies Partial<WallNode>[])
+    expect(prepareCorner(main, { ...side, ...change }).status).toBe('invalid')
+  /* 分别在主墙另一端、公共角和邻墙远端续接第三面墙 */
+  for (const [start, end] of [
+    [main.start, [0, 3]],
+    [main.end, [4, -3]],
+    [side.end, [6, 3]],
+  ] satisfies [WallNode['start'], WallNode['end']][])
+    expect(prepareCorner(main, side, { ...side, id: 'third', start, end }).status).toBe('invalid')
+  for (const parentId of [main.id, side.id])
+    expect(prepareCorner(main, side, { id: 'child', type: 'fixture', parentId }).status).toBe(
+      'invalid',
+    )
+})
+
+const left: WallNode = { ...main, id: 'left', start: [0, 3], end: [0, 0] }
+const back: WallNode = { ...main, id: 'back', start: [4, 3], end: [0, 3] }
+
+test('B1 矩形单边内外弯只改变目标弓高，四角和对墙固定', /** 邻墙顺序与主墙端点顺序相反 */ () => {
+  const source = { ...main, curveOffset: 0, finish: { material: 'oak' } }
+  const walls = [side, source, back, left]
+  const original = structuredClone(walls)
+  const edit = prepareCorner(...walls)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  expect(edit.opposite).toBe(back)
+  expect(edit.links).toHaveLength(2)
+  expect(edit.links[0]!.neighbor).toBe(left)
+  expect(edit.links[0]!.fixed).toBe(left.start)
+  expect(edit.links[1]!.neighbor).toBe(side)
+  expect(edit.links[1]!.fixed).toBe(side.end)
+  for (const offset of [0.5, -0.5, 0.001, -0.001, 2, -2]) {
+    const result = edit.plan(offset)
+    if (result.status !== 'candidate') throw new Error('应生成矩形单边弯曲候选')
+    expect(result.candidate).toEqual({ ...source, curveOffset: offset })
+    const { curve } = result.footprint
+    expect(curve.start).toBe(source.start)
+    expect(curve.end).toBe(source.end)
+    expectPoint(curve.midpoint, [2, -offset])
+    if (Math.abs(offset) === 0.5) expect(curve.arc?.radius).toBe(4.25)
+  }
+  for (const offset of [2.00001, -2.00001]) expect(edit.plan(offset).status).toBe('invalid')
+  expect(edit.plan(0)).toEqual({ status: 'unchanged' })
+  expect(walls).toEqual(original)
+})
+
+test('B1 旋转矩形换向并反转弓高后弧带重合', /** 对墙与两臂各自的存储方向独立 */ () => {
+  const target: WallNode = { ...main, end: [3, 4] }
+  const a: WallNode = { ...left, start: [0, 0], end: [-4, 3] }
+  const b: WallNode = { ...side, start: [-1, 7], end: [3, 4] }
+  const opposite: WallNode = { ...back, start: a.end, end: b.start }
+  const forward = prepareCorner(target, a, b, opposite)
+  const reverse = prepareCorner(opposite, b, a, { ...target, start: target.end, end: target.start })
+  if (forward.status !== 'ready' || reverse.status !== 'ready') throw new Error('应识别旋转矩形')
+  expect(reverse.links[0]!.neighbor).toBe(b)
+  expect(reverse.links[1]!.neighbor).toBe(a)
+  const first = forward.plan(0.5)
+  const second = reverse.plan(-0.5)
+  if (first.status !== 'candidate' || second.status !== 'candidate') throw new Error('弯曲失败')
+  expectReversedRing(first.footprint.outer, second.footprint.outer)
+})
+
+test('B1 矩形排除斜角、分支及不符合条件的对墙', /** 两个近端直角也可能接到斜对墙 */ () => {
+  /* 两臂远端由两面墙闭合成五边形，不能当作一面矩形对墙 */
+  const peak: WallNode['start'] = [2, 4]
+  const roof = { ...back, end: peak }
+  const slope = { ...back, id: 'slope', start: peak }
+  expect(prepareCorner(main, left, side, roof, slope).status).toBe('invalid')
+  const high: WallNode = { ...side, end: [4, 4] }
+  expect(prepareCorner(main, left, high, { ...back, start: high.end }).status).toBe('invalid')
+  for (const change of [
+    { height: 2 },
+    { parentId: 'upstairs' },
+    { curveOffset: 0.5 },
+    { end: [0.000000001, 3] },
+  ] satisfies Partial<WallNode>[])
+    expect(prepareCorner(main, left, side, { ...back, ...change }).status).toBe('invalid')
+  const loop = [main, left, side, back]
+  const child = { id: 'child', type: 'fixture', parentId: back.id }
+  expect(prepareCorner(...loop, child).status).toBe('invalid')
+  const branch: WallNode = { ...left, id: 'branch', start: [0, 3], end: [0, 6] }
+  const other: WallNode = { ...side, id: 'other', start: [4, 3], end: [4, 6] }
+  expect(prepareCorner(...loop, branch).status).toBe('invalid')
+  expect(prepareCorner(...loop, branch, other).status).toBe('invalid')
+})
+
+/** target 和 neighbor 构成原直角，offset 先走 B1 固定端候选，再求单端直弧接缝 */
+function joinedCorner(target: WallNode, neighbor: WallNode, offset: number) {
+  const edit = prepareCorner(target, neighbor)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  const result = edit.plan(offset)
+  if (result.status !== 'candidate') throw new Error('缺少 B1 弯曲候选')
+  return joinWallCurveEnd(result.footprint.curve, edit.links)
+}
+
+test('B2 单端直弧接角按真实偏移圆收口，两墙共用接缝', /** 分别核对锐角、钝角和异厚 */ () => {
+  for (const offset of [0.5, -0.5]) {
+    for (const thickness of [0.2, 0.3]) {
+      const joined = joinedCorner(main, { ...side, thickness }, offset)
+      if (!joined) throw new Error('应生成单端接缝')
+      const { curveRing, straightRing } = joined
+      expect(getSimpleRingWinding(curveRing)).toBe(1)
+      expect(getSimpleRingWinding(straightRing)).toBe(1)
+      expect(straightRing[0]).toBe(curveRing[curveRing.length / 2 - 1])
+      expect(straightRing[3]).toBe(curveRing[curveRing.length / 2])
+      const sign = Math.sign(offset)
+      for (const face of [-1, 1]) {
+        const radius = 4.25 - sign * face * 0.1
+        const x = 4 - (face * thickness) / 2
+        const z = sign * (3.75 - Math.sqrt(radius ** 2 - (x - 2) ** 2))
+        expectPoint(straightRing[face < 0 ? 0 : 3]!, [x, z])
+        expectPoint(straightRing[face < 0 ? 1 : 2]!, [x, 3])
+        const half = curveRing.length / 2
+        const from = face < 0 ? 0 : half
+        for (let i = from; i < from + half; i++) {
+          const [u, v] = curveRing[i]!
+          expect(Math.hypot(u - 2, v - sign * 3.75)).toBeCloseTo(radius, 12)
+          if (i === from) continue
+          const [a, b] = curveRing[i - 1]!
+          const distance = Math.hypot((a + u) / 2 - 2, (b + v) / 2 - sign * 3.75)
+          expect(radius - distance).toBeLessThanOrEqual(0.0005)
+        }
+      }
+    }
+  }
+})
+
+test('B2 旋转 L 接两墙独立换向时接缝不变', /** 斜弦和邻墙按 3、4、5 直角三角形旋转 */ () => {
+  const target: WallNode = { ...main, end: [3, 4] }
+  const neighbor: WallNode = { ...side, start: [3, 4], end: [-1, 7] }
+  const reversed = { ...neighbor, start: neighbor.end, end: neighbor.start }
+  for (const offset of [0.5, -0.5]) {
+    const base = joinedCorner(target, neighbor, offset)
+    if (!base) throw new Error('缺少旋转接缝')
+    for (const other of [neighbor, reversed]) {
+      const joined = joinedCorner(
+        { ...target, start: target.end, end: target.start },
+        other,
+        -offset,
+      )
+      if (!joined) throw new Error('换向后接缝丢失')
+      expectReversedRing(base.curveRing, joined.curveRing)
+      if (other === reversed) expectReversedRing(base.straightRing, joined.straightRing)
+      else expect(joined.straightRing).toEqual(base.straightRing)
+    }
+  }
+})
+
+test('B2 极浅弧保留接缝高度，邻墙换侧时镜像', /** 在远圆心无法表达半厚度时核对直角极限 */ () => {
+  for (const sign of [1, -1]) {
+    const joined = joinedCorner(main, { ...side, end: [4, sign * 3] }, sign * 1e-16)
+    if (!joined) throw new Error('浅弧应当可以收口')
+    /* 邻墙换侧后内外角交换存储索引，按世界坐标比较镜像 */
+    expectPoint(joined.straightRing[sign > 0 ? 0 : 3]!, [4.15, -sign * 0.1])
+    expectPoint(joined.straightRing[sign > 0 ? 3 : 0]!, [3.85, sign * 0.1])
+  }
+})
+
+test('B2 相切、偏移圆无解、尖角超限或邻墙净长耗尽时拒绝', /** B1 可生成弧带不代表可接角 */ () => {
+  const equal = { ...side, thickness: 0.2 }
+  for (const offset of [2, -2, 1.99999, -1.5]) expect(joinedCorner(main, equal, offset)).toBeNull()
+  expect(joinedCorner(main, { ...equal, end: [4, 0.05] }, -0.5)).toBeNull()
+  const thin = { ...main, thickness: 0.02 }
+  expect(joinedCorner(thin, { ...side, thickness: 0.02 }, -1.7)).toBeNull()
+  const rectangle = prepareCorner(main, side, back, left)
+  if (rectangle.status !== 'ready') throw new Error(rectangle.reason)
+  const result = rectangle.plan(0.5)
+  if (result.status !== 'candidate') throw new Error('缺少矩形候选')
+  expect(joinWallCurveEnd(result.footprint.curve, rectangle.links)).toBeNull()
+})
+
+test('B2 大坐标下直墙两侧舍入重合时拒绝接角', /** 弧墙仍能成形，直墙的宽度已不可表达 */ () => {
+  const x = 1e9
+  const target: WallNode = { ...main, start: [x, 0], end: [x + 4, 0] }
+  const neighbor: WallNode = { ...side, start: target.end, end: [x + 4, 3], thickness: 1e-10 }
+  expect(joinedCorner(target, neighbor, 0.5)).toBeNull()
+})
+
+test('B2 接缝不能先切进内圆再穿出', /** 两次穿过内弧的位置可能落在同一采样段内 */ () => {
+  const target = { ...main, thickness: 0.5 }
+  for (const direction of [1, -1]) {
+    const neighbor: WallNode = { ...side, end: [4, direction * 3], thickness: 1 }
+    expect(joinedCorner(target, neighbor, -direction * 0.687)).not.toBeNull()
+    expect(joinedCorner(target, neighbor, -direction * 0.688)).toBeNull()
+  }
 })

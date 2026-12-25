@@ -1,5 +1,5 @@
-/** 为独立墙的调厚、平移、端点和弯曲编辑复用原墙与同层占用检查 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/** 复用独立墙的编辑与占用检查，生成连接墙固定端弯曲候选 */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import {
   checkFloorPlacement,
@@ -9,19 +9,23 @@ import {
   type FloorPlanPoint,
   getAxisAlignedBounds,
   getFloorContext,
+  getFloorPlacementObstacles,
   type NodeRegistry,
   overlapsFloorVolumes,
   type SceneSnapshot,
 } from '@gl/core'
 import { createWallNode } from './create.js'
+import { wallDefinition } from './definition.js'
 import { getWallGeometry } from './geometry.js'
+import { buildJoinedWallPlans, joinConnectedCurve, type WallFootprint } from './joins.js'
 import { createWallPolygonChanges, createWallPolygonValidator } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
-import { getWallCurveFootprint, getWallCurveOffset } from './wall-curve.js'
-import { getWallIndependence, touchesCurveEnd } from './wall-junctions.js'
+import { buildWallCurveFootprint, getWallCurveFootprint, getWallCurveOffset } from './wall-curve.js'
+import { getWallCurveCorner, getWallIndependence, touchesCurveEnd } from './wall-junctions.js'
 
 type WallPlacement = Exclude<FloorPlacementResult, { status: 'unsupported' }> & {
   candidate: WallNode
+  footprints?: ReadonlyMap<string, WallFootprint>
 }
 
 /** 墙体编辑还允许无变化或生成候选前的几何错误 */
@@ -110,40 +114,182 @@ export function prepareWallEdit(
   }
 }
 
+/**
+ * 用 wallId 锁定主墙，按 snapshot 和 registry 一次识别等高 L 接或矩形闭环
+ * 邻墙沿用原节点，候选弧带尚未收口，不能用于正式提交
+ */
+export function prepareWallCornerCurve(
+  wallId: string,
+  snapshot: SceneSnapshot,
+  registry: NodeRegistry,
+) {
+  const source = snapshot.nodes[wallId]
+  if (source?.type !== WallNodeSchema.shape.type.value)
+    return { status: 'invalid' as const, reason: '未找到目标墙体' }
+
+  const wall = source as WallNode
+  const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
+  const corner = getWallCurveCorner(wall, nodesByLevel, footprints)
+  if (corner.status !== 'ready') return corner
+  const { links, opposite, main } = corner
+
+  /** curveOffset 为有符号弓高，每次都从原弦计算，不吸附或截断精确输入 */
+  function plan(curveOffset: number) {
+    if (curveOffset === (wall.curveOffset ?? 0)) return { status: 'unchanged' as const }
+    const footprint = buildWallCurveFootprint(wall, curveOffset)
+    if (!footprint)
+      return { status: 'invalid' as const, reason: '当前弓高和墙厚无法生成有效弧墙轮廓' }
+    return { status: 'candidate' as const, candidate: { ...wall, curveOffset }, footprint }
+  }
+
+  const center = footprints.get(wall.id)?.arcBand?.midpoint ?? main.center
+  return { status: 'ready' as const, wall, links, opposite, plan, center, length: main.length }
+}
+
+/** edit 固定原墙与受影响邻墙，snapshot 和 registry 提供本轮障碍，接缝按同一批候选重算 */
+function prepareConnectedCurve(
+  edit: Extract<ReturnType<typeof prepareWallCornerCurve>, { status: 'ready' }>,
+  snapshot: SceneSnapshot,
+  registry: NodeRegistry,
+) {
+  const { wall, links, opposite } = edit
+  const { footprints: original, nodesByLevel } = getFloorContext(snapshot, registry)
+  const neighbors = links.map(/** 只替换显示轮廓，端点和 ID 不变 */ ({ neighbor }) => neighbor)
+  const ids = new Set([wall.id, ...neighbors.map(/** 邻墙与主墙同时排除旧轮廓 */ (node) => node.id)])
+  let obstacles: ReturnType<typeof getFloorPlacementObstacles> | undefined
+
+  /** curveOffset 使用精确弓高，所有墙体按新接缝验证通过后才可交给宿主 */
+  function check(curveOffset: number): WallEditResult {
+    const draft = edit.plan(curveOffset)
+    if (draft.status !== 'candidate') return draft
+    const { candidate } = draft
+    if (!WallNodeSchema.safeParse(candidate).success)
+      return { status: 'invalid', reason: '弓高超出半弦、内弧退化或墙高不可显示' }
+    const changed = [candidate, ...neighbors]
+    /* 只复制受影响的几面墙，固定对墙和两臂远端沿用正式快照 */
+    let footprints: Map<string, WallFootprint>
+    if (curveOffset === 0) {
+      /* 原弦在弯曲期间可能已经新增墙体，拉直不能静默接入第三面墙 */
+      const relation = getWallIndependence(candidate, nodesByLevel, original)
+      if (relation.connectedWallIds.some(/** id 必须为原邻墙 */ (id) => !ids.has(id)))
+        return { status: 'invalid', reason: '拉直后会形成新接点' }
+      footprints = buildJoinedWallPlans(opposite ? [...changed, opposite] : changed)
+    } else {
+      footprints = new Map([[wall.id, draft.footprint]])
+      if (opposite) {
+        footprints.set(opposite.id, original.get(opposite.id)!)
+        for (const side of neighbors) footprints.set(side.id, original.get(side.id)!)
+      }
+      joinConnectedCurve(candidate, edit, footprints)
+    }
+    const plan = footprints.get(wall.id)
+    if (plan?.joinedWallIds?.size !== neighbors.length)
+      return { status: 'invalid', reason: '直弧接角无解或净空不足，请减小弓高' }
+    const volume = wallDefinition.getFloorPlacementVolume(candidate, plan)!
+    const preview = { candidate, volume, footprints }
+    obstacles ??= getFloorPlacementObstacles(snapshot, registry, wall.parentId, ids)
+    for (const node of changed) {
+      const outline = footprints.get(node.id)!
+      const bounds = getAxisAlignedBounds(wallDefinition.getFloorPlacementVolume(node, outline)!)
+      for (const { nodeId, bounds: other, approximate } of obstacles) {
+        const peer = snapshot.nodes[nodeId]
+        const hit = peer?.type === wall.type
+          ? overlapsFloorVolumes({ ...bounds, y: [0, 1] }, { ...other, y: [0, 1] })
+          : overlapsFloorVolumes(bounds, other)
+        if (hit) return { ...preview, status: 'conflict', nodeId, approximate: !!approximate }
+      }
+    }
+    return { ...preview, status: 'clear' }
+  }
+  return { neighbors, check }
+}
+
 /** wallId 固定原墙，snapshot 与 registry 负责排除自身并复核同层真实墙带 */
 export function createWallCurveValidator(
   wallId: string,
   snapshot: SceneSnapshot,
   registry: NodeRegistry,
 ) {
-  const edit = prepareWallEdit(wallId, snapshot, registry, true)
+  const independent = prepareWallEdit(wallId, snapshot, registry, true)
+  const edit = independent.status === 'ready' ? independent : prepareWallCornerCurve(wallId, snapshot, registry)
   if (edit.status !== 'ready') return edit
-  const { wall, length, check, checkJunction } = edit
+  const { wall, length } = edit
+  const connected = 'links' in edit ? prepareConnectedCurve(edit, snapshot, registry) : undefined
   const original = wall.curveOffset ?? 0
   const limit = length / 2
   const straightSnap = Math.min(0.03, Math.max(0.005, length * 0.005))
 
-  /** distance 是指针相对按下点沿弦左法向的总位移，只对手势限制半圆和近弦回直 */
-  function offsetAtDistance(distance: number) {
-    /* 与法向平移一致，先去掉纯切向投影尾差，保留文件中的精确浅弧 */
-    if (Math.abs(distance) < 1e-6) return original
-    const offset = original - distance
+  /** offset 为有向弓高，只有指针执行近弦回直和半圆限制 */
+  function snapOffset(offset: number) {
     if (Math.abs(offset) <= straightSnap) return 0
     return Math.max(-limit, Math.min(limit, offset))
   }
 
-  /** point 是菜单取点的楼层坐标，按有向弦投影后与手柄共用吸附范围 */
+  /** distance 为相对原墙沿弦左法向的总位移，忽略纯切向投影尾差 */
+  function offsetAtDistance(distance: number) {
+    return Math.abs(distance) < 1e-6 ? original : snapOffset(original - distance)
+  }
+
+  /** point 是菜单取点的楼层坐标，沿有向弦法向投影后应用指针吸附范围 */
   function offsetAtPoint(point: FloorPlanPoint) {
     const offset = getWallCurveOffset(wall, point)
-    return offset === null ? NaN : offsetAtDistance(original - offset)
+    if (offset === null) return NaN
+    return Math.abs(original - offset) < 1e-6 ? original : snapOffset(offset)
   }
 
   /** curveOffset 是精确的有符号弓高，输入非法时不替用户选择另一个落点 */
   function validate(curveOffset: number): WallEditResult {
     if (curveOffset === original) return { status: 'unchanged' }
-    return checkJunction(check({ ...wall, curveOffset }), curveOffset ? '弯曲' : '拉直')
+    if (independent.status !== 'ready') return connected!.check(curveOffset)
+    return independent.checkJunction(independent.check({ ...wall, curveOffset }), curveOffset ? '弯曲' : '拉直')
   }
-  return { status: 'ready' as const, center: edit.center, offsetAtDistance, offsetAtPoint, validate }
+  /* 只在本次菜单取点期间复用可行边界，重新进入工具会从正式墙重新计算 */
+  let safe = original
+  let preview: WallEditResult = { status: 'unchanged' }
+  let blockedDirection = 0
+  let lastRequest = original
+  const floor = getFloorContext(snapshot, registry).nodesByLevel.get(wall.parentId)
+  const hasObstacles = (floor?.length ?? 0) > 1 + (connected?.neighbors.length ?? 0)
+
+  /** offset 已按指针吸附。大跨度移动按墙厚分步检查，再从首次受阻位置逼近边界 */
+  function constrainOffset(offset: number): WallEditResult {
+    if (!Number.isFinite(offset)) return { status: 'invalid', reason: '弓高无效' }
+    /* 点击会用同一落点复核，不能在确认时多推进一段 */
+    if (offset === lastRequest) return preview
+    lastRequest = offset
+    const direction = Math.sign(offset - safe)
+    if (!direction || direction === blockedDirection) return preview
+    blockedDirection = 0
+    const start = safe
+    /* 有障碍时每步不超过墙厚，极端跳点只推进已检查的区间，不能放大步长跨过障碍 */
+    const steps = hasObstacles ? Math.ceil(Math.abs(offset - start) / wall.thickness) : 1
+    let blocked = offset
+    for (let i = 1; i <= Math.min(steps, 32); i++) {
+      const next = i === steps ? offset : start + direction * wall.thickness * i
+      const requested = validate(next)
+      if (requested.status !== 'clear' && requested.status !== 'unchanged') {
+        blocked = next
+        blockedDirection = direction
+        break
+      }
+      safe = next
+      preview = requested
+    }
+    if (!blockedDirection) return preview
+    for (let i = 0; i < 22 && Math.abs(blocked - safe) > 1e-6; i++) {
+      const mid = (safe + blocked) / 2
+      const result = validate(mid)
+      if (result.status === 'clear' || result.status === 'unchanged') {
+        safe = mid
+        preview = result
+      } else blocked = mid
+    }
+    return preview
+  }
+  return {
+    status: 'ready' as const, center: edit.center, neighbors: connected?.neighbors,
+    offsetAtDistance, offsetAtPoint, constrainOffset, validate,
+  }
 }
 
 /** wallId 绑定按下时的目标，snapshot 和 registry 决定同层墙网及碰撞范围 */

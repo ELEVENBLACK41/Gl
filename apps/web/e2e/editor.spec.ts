@@ -175,7 +175,7 @@ test('S3-5b 真实弧墙在双视口命中同一 ID，空弦不选墙', async ({
   await canvas.click({ position: { x: 245, y: 375 } })
   await expect(target).toHaveAttribute('stroke-width', '3')
   await expect(plan.locator('[data-wall-selection]')).toHaveAttribute('data-wall-selection', wall.id)
-  await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(1)
+  await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(0)
   await expect(plan.locator('[data-resize-face]')).toHaveCount(2)
   await expect(plan.locator('[data-move-face]')).toHaveCount(2)
   await expect(plan.locator('[data-edit-endpoint]')).toHaveCount(2)
@@ -661,15 +661,11 @@ test('S3-5c 操作栏保留移动并追加弧度，弧墙可继续编辑', async
   await plan.click({ position: { x: 250, y: 414 } })
   await expect(wall).toHaveAttribute('d', bent)
   await expect(selected).toBeVisible()
-  const grip = plan.locator('[data-curve-offset-handle] circle')
-  const middle = (await grip.boundingBox())!
+  await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(0)
   const a = (await plan.locator('[data-resize-face="A"]').boundingBox())!
   const b = (await plan.locator('[data-resize-face="B"]').boundingBox())!
-  const x = middle.x + middle.width / 2
-  const y = middle.y + middle.height / 2
-  expect(a.x + a.width / 2).toBeCloseTo(x, 2)
+  const x = a.x + a.width / 2
   expect(b.x + b.width / 2).toBeCloseTo(x, 2)
-  expect((a.y + b.y + a.height) / 2).toBeCloseTo(y, 2)
   await page.mouse.move(x, a.y + a.height / 2)
   await page.mouse.down()
   await page.mouse.move(x, a.y + a.height / 2 + 8, { steps: 3 })
@@ -759,8 +755,8 @@ test('S3-5c 操作栏保留移动并追加弧度，弧墙可继续编辑', async
   expect((await hint.boundingBox())!.y).toBeLessThan(200)
 })
 
-/** page 在分屏拖动同一中点，核对最终指针、弧墙再编辑、跨视口读数与历史 */
-test('S3-5c 中点拖弯、取消、反向与拉直共享同一面墙', async ({ page }) => {
+/** page 在分屏用菜单调整弓高，核对指针、弧墙再编辑、跨视口读数与历史 */
+test('S3-5c 菜单弯曲、取消、反向与拉直共享同一面墙', async ({ page }) => {
   await page.goto('/editor')
   await page.getByRole('button', { name: 'Split' }).click()
   const plan = page.getByRole('group', { name: '场地平面图' })
@@ -776,50 +772,42 @@ test('S3-5c 中点拖弯、取消、反向与拉直共享同一面墙', async ({
   const id = (await wall.getAttribute('data-plan-node-id'))!
   const path = wall.locator('path')
   const original = (await path.getAttribute('d'))!
-  const handle = plan.locator('[data-curve-offset-handle] circle')
   const info = scene.locator('[data-inspector-node-id]')
-  const status = page.getByRole('status').filter({ hasText: '弓高' })
   const undo = page.getByRole('button', { name: '撤销', exact: true })
   const redo = page.getByRole('button', { name: '重做', exact: true })
-  /** dy 为向下的屏幕距离，按下时稍偏离中心，水平分量不得影响弓高 */
-  async function pull(dy: number) {
-    await expect(handle).toBeVisible()
-    const rect = (await handle.boundingBox())!
-    const x = rect.x + rect.width / 2
-    const y = rect.y + rect.height / 2 + 2
-    await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.move(x + 21, y + dy, { steps: 4 })
-    await expect(status).toContainText('松手确认')
+  const preview = plan.locator('[data-plan-placement-preview="valid"] path')
+  /** y 为目标屏幕坐标，沿弦移动不改变弓高，菜单点选前保持原始墙体 */
+  async function pull(y: number) {
+    await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(0)
+    await plan.hover({ position: { x: 180, y: 350 } })
+    await page.getByRole('button', { name: '弧度', exact: true }).click()
+    await plan.hover({ position: { x: 250, y } })
+    await expect(preview).toBeVisible()
     await expect(page.locator('[data-resize-face]')).toHaveCount(0)
     await expect(page.locator('[data-edit-endpoint]')).toHaveCount(0)
-    return y
   }
-  const origin = await pull(-36)
-  await expect(path).toHaveAttribute('d', /A/)
+  await pull(414)
+  await expect(preview).toHaveAttribute('d', /A/)
   await expect(info).toContainText('弧长')
   await expect(info).toContainText('弓高')
   await page.keyboard.press('Escape')
-  await page.mouse.up()
   await expect(path).toHaveAttribute('d', original)
-  await expect(handle).toBeVisible()
-  await pull(-36)
-  await page.mouse.up()
+  await pull(414)
+  await plan.click({ position: { x: 250, y: 414 } })
   await expect(info).toHaveAttribute('data-inspector-node-id', id)
   await expect(info.getByRole('heading', { name: 'Wall 1', exact: true })).toBeVisible()
   const bent = (await path.getAttribute('d'))!
-  await pull(72)
-  await expect(path).not.toHaveAttribute('d', bent)
-  await expect(status).toContainText('弓高 -')
-  await page.mouse.up()
+  await pull(486)
+  await expect(preview).not.toHaveAttribute('d', bent)
+  await expect(info.getByRole('button', { name: /^弓高/ })).toContainText('-')
+  await plan.click({ position: { x: 250, y: 486 } })
   const reversed = (await path.getAttribute('d'))!
-  const rect = (await handle.boundingBox())!
-  const y = rect.y + rect.height / 2 + 2
-  await pull(origin - y)
+  await pull(450)
+  await expect(preview).toHaveAttribute('d', original)
+  await plan.click({ position: { x: 250, y: 450 } })
   await expect(path).toHaveAttribute('d', original)
   await expect(info).toContainText('弓高')
   await expect(info).not.toContainText('连接墙暂不支持独立编辑')
-  await page.mouse.up()
   await expect(info.getByRole('heading', { name: 'Wall 1', exact: true })).toBeVisible()
   await expect(plan.locator('[data-resize-face]')).toHaveCount(2)
   await undo.click()
@@ -1475,6 +1463,121 @@ test('S3-4c 双视口端点共享预览，松手确认并一次撤销接墙', as
   await expect(plan.locator('[data-plan-node-id]')).toHaveCount(3)
 })
 
+/** page 在真实分屏里从菜单和属性栏弯墙，核对同步接角、取消、单步历史与文件重开 */
+test('S3-B2 矩形单边弯曲保留两侧接角和原墙身份', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await plan.click({ position: { x: 140, y: 450 } })
+  await plan.click({ position: { x: 355, y: 592 } })
+  await page.keyboard.press('Escape')
+  const paths = plan.locator('[data-plan-node-id] path')
+  await expect(paths).toHaveCount(4)
+  /** 按原始墙序核对主墙和两侧邻墙，固定对墙不得移动 */
+  function geometry() {
+    return paths.evaluateAll(/** nodes 是本层正式墙或其预览 */ (nodes) =>
+      nodes.map(/** path 提供渲染后的楼层轮廓 */ (path) => path.getAttribute('d')))
+  }
+  const before = await geometry()
+  await plan.click({ position: { x: 220, y: 450 } })
+  const panel = scene.locator('[data-inspector-node-id]')
+  const id = await panel.getAttribute('data-inspector-node-id')
+  const field = panel.getByRole('button', { name: /^弓高/ })
+  const input = panel.getByRole('textbox', { name: '弓高 (m)' })
+  const preview = plan.locator('[data-plan-placement-preview="valid"] path')
+  await page.getByRole('button', { name: '弧度', exact: true }).click()
+  await plan.hover({ position: { x: 248, y: 414 } })
+  await expect(preview).toHaveAttribute('d', /A/)
+  await expect(paths.nth(1)).not.toHaveAttribute('d', before[1]!)
+  await expect(paths.nth(3)).not.toHaveAttribute('d', before[3]!)
+  await page.keyboard.press('Escape')
+  await expect.poll(geometry).toEqual(before)
+  await field.click()
+  await input.fill('0.5')
+  await expect(preview).toHaveAttribute('d', /A/)
+  const expected = await preview.getAttribute('d')
+  await input.press('Enter')
+  await expect(paths.first()).toHaveAttribute('d', expected!)
+  const bent = await geometry()
+  expect(bent[2]).toBe(before[2])
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect.poll(geometry).toEqual(before)
+  await page.getByRole('button', { name: '重做', exact: true }).click()
+  await expect.poll(geometry).toEqual(bent)
+  const pending = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 JSON' }).click()
+  const buffer = await readFile(await (await pending).path())
+  expect(JSON.parse(buffer.toString()).nodes[id!].curveOffset).toBe(0.5)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '导入 JSON' }).click()
+  page.once('dialog', /** dialog 确认重开本次导出的文档 */ (dialog) => dialog.accept())
+  await (await chooser).setFiles({ name: 'gl-scene.json', mimeType: 'application/json', buffer })
+  await expect(plan).toHaveCount(0)
+  await page.getByRole('button', { name: 'Split' }).click()
+  await expect.poll(geometry).toEqual(bent)
+  await scene.locator('canvas').first().click({ position: { x: 245, y: 375 } })
+  await expect(panel).toHaveAttribute('data-inspector-node-id', id!)
+  await expect(plan.locator('[data-wall-selection]')).toHaveAttribute('data-wall-selection', id!)
+  await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(0)
+})
+
+/** page 在 L 接上从平面菜单取点验证越界限位，撤销后改用三维菜单 */
+test('S3-B2 L 接菜单限位、回移和三维取点共用接缝', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const [x, y] of [[140, 450], [355, 450], [355, 450], [355, 592]] as const)
+    await plan.click({ position: { x, y } })
+  await page.keyboard.press('Escape')
+  const paths = plan.locator('[data-plan-node-id] path')
+  await expect(paths).toHaveCount(2)
+  const original = await paths.last().getAttribute('d')
+  await plan.click({ position: { x: 220, y: 450 } })
+  await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(0)
+  await page.getByRole('button', { name: '弧度', exact: true }).click()
+  const preview = plan.locator('[data-plan-placement-preview="valid"] path')
+  await plan.hover({ position: { x: 240, y: 486 } })
+  await expect(preview).toHaveAttribute('d', /A/)
+  const small = await preview.getAttribute('d')
+  await plan.hover({ position: { x: 240, y: 625 } })
+  await expect(preview).not.toHaveAttribute('d', small!)
+  const limit = (await preview.getAttribute('d'))!
+  expect(limit).toContain('A')
+  await plan.hover({ position: { x: 240, y: 715 } })
+  await expect(preview).toHaveAttribute('d', limit)
+  await plan.hover({ position: { x: 240, y: 486 } })
+  await expect(preview).toHaveAttribute('d', small!)
+  await plan.click({ position: { x: 240, y: 625 } })
+  await expect(paths.first()).toHaveAttribute('d', limit)
+  await expect(paths.last()).not.toHaveAttribute('d', original!)
+  await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(0)
+  /* 再次从菜单修改已弯曲的墙，取消时还原刚确认的轮廓 */
+  await page.getByRole('button', { name: '弧度', exact: true }).click()
+  await plan.hover({ position: { x: 240, y: 414 } })
+  await expect(preview).not.toHaveAttribute('d', limit)
+  await page.keyboard.press('Escape')
+  await expect(paths.first()).toHaveAttribute('d', limit)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(paths.last()).toHaveAttribute('d', original!)
+  await plan.click({ position: { x: 220, y: 450 } })
+  await scene.locator('canvas').first().hover({ position: { x: 80, y: 260 } })
+  await scene.locator('[data-action="curve"]').click()
+  await scene.locator('canvas').first().hover({ position: { x: 245, y: 405 } })
+  await expect(plan.locator('[data-plan-placement-preview="valid"] path')).toHaveAttribute('d', /A/)
+  await scene.locator('canvas').first().click({ position: { x: 245, y: 405 } })
+  await expect(paths.first()).toHaveAttribute('d', /A/)
+  await expect(paths.last()).not.toHaveAttribute('d', original!)
+})
+
 /** page 在分屏绘制两面 L 接墙，验证两侧箭头共用接角、邻墙远端与同一步历史 */
 test('S3-A3 等高直角推墙同步预览，取消和撤销恢复两面墙', async ({ page }) => {
   await page.goto('/editor')
@@ -1503,10 +1606,11 @@ test('S3-A3 等高直角推墙同步预览，取消和撤销恢复两面墙', as
   const length = panel.getByText('邻墙长', { exact: true }).locator('..')
   await expect(length).toContainText('4.000 m')
   await expect(page.locator('[data-edit-endpoint="end"]')).toHaveCount(2)
-  await expect(page.locator('[data-edit-endpoint="start"],[data-curve-offset-handle]')).toHaveCount(0)
+  await expect(page.locator('[data-edit-endpoint="start"]')).toHaveCount(0)
+  await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(0)
   await expect(plan.locator('[data-resize-face]')).toHaveCount(2)
   await expect(page.getByRole('button', { name: '移动', exact: true })).toBeDisabled()
-  await expect(page.getByRole('button', { name: '弧度', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '弧度', exact: true })).toBeEnabled()
 
   /** view 指定抓取侧，face 决定推向或远离固定端，pixels 为投影位移 */
   async function push(view: typeof plan, face: 'A' | 'B', pixels: number) {

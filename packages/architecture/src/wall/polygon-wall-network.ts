@@ -1,5 +1,5 @@
 /** 统一三种画法的重叠检查、新旧墙分段与占用复核，规划 Polygon 闭合 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -15,7 +15,7 @@ import { type CreateWallNodeInput, createWallNode, defaultWallThickness } from '
 import { wallDefinition } from './definition.js'
 import { buildRectangleWallSegments } from './draft.js'
 import { getWallGeometry, type WallSegment } from './geometry.js'
-import { buildJoinedWallPlans } from './joins.js'
+import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
 import { buildPolygonWallSegments, planWallPolygonClosure } from './polygon.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 import { getWallCurveFootprint } from './wall-curve.js'
@@ -54,7 +54,8 @@ export function collectWallSnapTargets(
     if (!levelId || node.parentId !== levelId || node.type !== WallNodeSchema.shape.type.value)
       continue
     /* 光标会从墙身两端推导直线中点和投影，不能向它提供空弦 */
-    if ((node as WallNode).curveOffset || footprints?.get(node.id)?.arcBand) continue
+    const plan: WallFootprint | undefined = footprints?.get(node.id)
+    if ((node as WallNode).curveOffset || plan?.arcBand || plan?.curveWallId) continue
     const { start, end, height } = WallNodeSchema.parse(node)
     bodies.set(node.id, { start, end, height })
     endpoints.push(
@@ -176,9 +177,11 @@ export function createWallPolygonValidator(
     if (node.parentId !== levelId) continue
     if (node.type === WallNodeSchema.shape.type.value) {
       /* 弧带只参与占用复核，绝不把弦送入直墙接角、借墙或分段 */
-      const footprint = placement?.footprints?.get(node.id) ?? getWallCurveFootprint(node as WallNode)
-      if (footprint?.arcBand) {
-        curveRings.push(footprint.outer)
+      const footprint: WallFootprint | null | undefined = placement?.footprints?.get(node.id) ?? getWallCurveFootprint(node as WallNode)
+      /* 单弧组整组按实际轮廓参与碰撞，不向直墙网络提供可分段或借用的边 */
+      if (footprint?.arcBand || footprint?.curveWallId) {
+        /* 续接判定用原轴端的平截面，斜接缝中点没有端点语义 */
+        curveRings.push(footprint.curveWallId ? wallDefinition.floorplan(node as WallNode)[0]!.outer : footprint.outer)
         obstacles.push({
           bounds: getAxisAlignedBounds({ footprint, minY: 0, maxY: 1 }),
           curveWall: true,

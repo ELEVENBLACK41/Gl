@@ -77,6 +77,7 @@ interface NodeInspection {
   wallMove?: {
     snapshot: SceneSnapshot
     disabledReason?: string
+    curveDisabledReason?: string
     splitDisabledReason?: string
     selection: NonNullable<ReturnType<typeof getWallSelection>>
     relation: ReturnType<typeof getWallIndependence>
@@ -171,12 +172,14 @@ function WallSelectionInfo({
   branchLabels?: readonly string[]
 }) {
   const { wall, length, curve } = selection
+  const compact = linked && !bending
   const faces = selection.arcFaces ?? selection.faces
   return (
     <>
       {/* 墙长按中心线量测，接角延伸不计入长度 */}
       <NodePropertyGroup
         title="尺寸"
+        action={compact && curveField}
         fields={{
           高度: `${wall.height.toFixed(2)} m`,
           [curve || bending ? '中心线长度（弧长）' : '中心线长度']:
@@ -191,7 +194,7 @@ function WallSelectionInfo({
             : {}),
         }}
       >
-        {curveField}
+        {!compact && curveField}
       </NodePropertyGroup>
       {faces.length ? (
         /** 按原墙方向列出各段，隔墙占用的缺口不计入墙面长度 */
@@ -242,6 +245,7 @@ function WallSelectionInfo({
 function WallCurveEditor({
   selection,
   relation,
+  linked,
   thicknessField,
   tools,
   prepare,
@@ -249,6 +253,7 @@ function WallCurveEditor({
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   relation: ReturnType<typeof getWallIndependence>
   tools: InspectorTools
+  linked?: readonly WallNode[]
   thicknessField?: ReactNode
   prepare: () => ReturnType<ReturnType<typeof createEditorOperations>['prepareWallCurve']>
 }) {
@@ -294,7 +299,7 @@ function WallCurveEditor({
 
   const offset = current.wall.curveOffset ?? 0
   const field = (
-    <div className="-mx-1.5 -mt-1.5 mb-1.5 text-muted-foreground">
+    <div className={linked && !numeric ? "-my-1.5 text-muted-foreground" : "-mx-1.5 -mt-1.5 mb-1.5 text-muted-foreground"}>
       {editing ? (
         <label className="flex h-7 items-center justify-between gap-1 rounded-md bg-accent px-1.5">
           弓高
@@ -351,6 +356,7 @@ function WallCurveEditor({
       preview={false}
       bending={!!numeric}
       curveField={field}
+      linked={linked}
       thicknessField={numeric ? undefined : thicknessField}
     />
   )
@@ -703,7 +709,11 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     }
   }
 
-  const validator = relation.connected || (relation.independent && !wall.curveOffset)
+  const bend = relation.connected && (!relation.curveWallId || relation.curveWallId === wall.id)
+    ? createWallCurveValidator(node.id, levels.snapshot, levels.registry)
+    : undefined
+  const canBend = relation.independent || bend?.status === 'ready'
+  const validator = !relation.curveWallId && !wall.curveOffset && (relation.connected || relation.independent)
     ? createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
     : undefined
   const settings = validator && prepareThickness(validator)
@@ -716,14 +726,14 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     return [center[0] + (anchor[0] - origin[0]), center[1] + (anchor[1] - origin[1])]
   }
 
-  const corner = relation.connected
+  const corner = relation.connected && !relation.curveWallId
     ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
     : undefined
   const joints = {
-    start: relation.startConnected
+    start: relation.startConnected && !relation.curveWallId
       ? prepareWallJointMove(node.id, 'start', levels.snapshot, levels.registry)
       : undefined,
-    end: relation.endConnected
+    end: relation.endConnected && !relation.curveWallId
       ? prepareWallJointMove(node.id, 'end', levels.snapshot, levels.registry)
       : undefined,
   }
@@ -855,26 +865,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             }
           }
         },
-        /** 按下时冻结原始弓高，松手同步投影并交给宿主复核 */
-        () => {
-          const validator = createWallCurveValidator(node.id, levels.snapshot, levels.registry)
-          return {
-            /** distance 沿原始弦法向量取，双视口使用同一份弧带 */
-            evaluate(distance: number) {
-              if (validator.status !== 'ready') return preview(validator)
-              return preview(validator.validate(validator.offsetAtDistance(distance)))
-            },
-            /** distance 使用释放时的总位移，取消时不会进入此处 */
-            confirm(distance: number) {
-              if (validator.status === 'ready')
-                operations.commitWallCurve(
-                  levels.snapshot,
-                  node.id,
-                  validator.offsetAtDistance(distance),
-                )
-            },
-          }
-        },
+        undefined,
         false,
         settings?.numeric,
       )
@@ -908,12 +899,13 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
   return {
     resize,
     planActionAnchor: selection.center,
-    editor: relation.independent
+    editor: canBend
       ? /** tools 提供当前编辑会话 */ (tools) => (
-          /** 只有独立墙提供精确弓高编辑 */
+          /** 独立墙和固定端墙组共用精确弓高编辑 */
           <WallCurveEditor
             selection={selection}
             relation={relation}
+            linked={linkedWalls ?? (bend?.status === 'ready' ? bend.neighbors : undefined)}
             thicknessField={thicknessField}
             tools={tools}
             prepare={
@@ -927,7 +919,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       snapshot: levels.snapshot,
       selection,
       relation,
-      splitDisabledReason: wall.curveOffset
+      curveDisabledReason: canBend ? undefined : bend?.status === 'invalid' ? bend.reason : '当前墙体不支持弯曲',
+      splitDisabledReason: relation.curveWallId
+        ? '暂不支持切割直弧接角墙组'
+        : wall.curveOffset
         ? '弧墙暂不支持切割'
         : relation.hasAttachments
           ? '带挂载的墙暂不支持切割'
@@ -1070,7 +1065,6 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
                 moveOnly={!relation.independent && !thickness}
                 hideMove={!relation.independent && corner?.status !== 'ready'}
                 editableEndpoints={editableEndpoints}
-                curve={relation.independent}
                 endpoints={selection.wall}
                 center={handleCenter(selection.center)}
                 angle={selection.angle}

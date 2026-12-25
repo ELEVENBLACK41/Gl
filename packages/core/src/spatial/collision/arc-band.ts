@@ -1,5 +1,5 @@
 /** 计算竖直圆弧带的有限射线命中与空间相交，显示折线不参与精度判定 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import {
   CONTACT_TOLERANCE,
@@ -28,14 +28,38 @@ function localPoint(band: Band, point: FloorPlanPoint): FloorPlanPoint {
   return [x * tx + z * tz, Math.sign(band.sweep) * (z * tx - x * tz)]
 }
 
-/** ring 是凸片，按真实端盖内法向 (nx, ny) 裁剪，圆心在局部 (0, radius) */
-function clipCap(ring: FloorPlanRing, nx: number, ny: number, radius: number) {
+/** band 的两端在弧中点坐标系内重建，避免大半径浅弧相减。只在两条端点半径之间应用斜切线 */
+function bandCaps(band: Band) {
+  const { radius, halfWidth, ends } = band
+  /** index 指定起端或末端，dir 将其转到对应半区 */
+  function cap(index: 0 | 1, dir: number) {
+    const { inner, outer } = ends![index]
+    /** angle 是从中点量起的角度，width 为相对中心线向外的偏移 */
+    function point(angle: number, width: number): FloorPlanPoint {
+      const r = radius + width
+      return [dir * r * Math.sin(angle), 2 * r * Math.sin(angle / 2) ** 2 - width]
+    }
+    const a = point(outer, halfWidth)
+    const b = point(inner, -halfWidth)
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1])
+    const nx = (dir * (a[1] - b[1])) / length
+    const ny = (dir * (b[0] - a[0])) / length
+    const low = Math.min(inner, outer)
+    const high = Math.max(inner, outer)
+    return { a, b, nx, ny, offset: a[0] * nx + a[1] * ny, dir, low, high, outer }
+  }
+  return [cap(0, -1), cap(1, 1)] as const
+}
+
+/** ring 是凸片，按内法向 (nx, ny) 和投影界限 offset 裁剪，内部径向分界不扣接触容差 */
+function clipCap(ring: FloorPlanRing, nx: number, ny: number, offset: number, internal = false) {
   const clipped: FloorPlanPoint[] = []
+  if (!ring.length) return clipped
   let a = ring[ring.length - 1]!
-  let previous = a[0] * nx + (a[1] - radius) * ny
+  let previous = a[0] * nx + a[1] * ny - offset
   let depth = -Infinity
   for (const b of ring) {
-    const current = b[0] * nx + (b[1] - radius) * ny
+    const current = b[0] * nx + b[1] * ny - offset
     depth = Math.max(depth, current)
     if (previous * current < 0) {
       const t = previous / (previous - current)
@@ -45,7 +69,7 @@ function clipCap(ring: FloorPlanRing, nx: number, ny: number, radius: number) {
     previous = current
     a = b
   }
-  return depth > CONTACT_TOLERANCE ? clipped : []
+  return internal || depth > CONTACT_TOLERANCE ? clipped : []
 }
 
 /** (x,y) 到圆心的距离减 radius，靠近弧顶时用平方差消除大半径相减的抵消 */
@@ -74,6 +98,7 @@ export function intersectArcBand(
   const cos = Math.cos(half)
   const sin = Math.sin(half)
   const epsilon = 1e-9
+  const caps = band.ends && bandCaps(band)
   let nearest = Infinity
   /** t 为解析曲面交点的射线参数，越过弧端或墙顶、底时丢弃 */
   function accept(t: number) {
@@ -82,16 +107,32 @@ export function intersectArcBand(
     if (y < -epsilon || y > height + epsilon) return
     const x = u + t * du
     const z = v + t * dv
-    if (Math.abs(x) * cos > (radius - z) * sin + epsilon) return
+    if (caps) {
+      const cap = caps[x < 0 ? 0 : 1]
+      const angle = Math.atan2(Math.abs(x), radius - z)
+      if (angle > cap.high + epsilon / radius) return
+      if (angle >= cap.low && x * cap.nx + z * cap.ny < cap.offset - epsilon) return
+    } else if (Math.abs(x) * cos > (radius - z) * sin + epsilon) return
     if (Math.abs(radialOffset(x, z, radius)) <= halfWidth + epsilon) nearest = t
   }
   if (dy !== 0) accept(((dy < 0 ? height : 0) - origin[1]) / dy)
+  for (const cap of caps ?? []) {
+    const rate = du * cap.nx + dv * cap.ny
+    if (rate <= 0) continue
+    const t = (cap.offset - u * cap.nx - v * cap.ny) / rate
+    const x = u + t * du - cap.a[0]
+    const z = v + t * dv - cap.a[1]
+    const ex = cap.b[0] - cap.a[0]
+    const ez = cap.b[1] - cap.a[1]
+    const fraction = (x * ex + z * ez) / (ex * ex + ez * ez)
+    if (fraction >= -epsilon && fraction <= 1 + epsilon) accept(t)
+  }
   /* 圆柱方程除以半径，避免极浅弧对两个巨大半径做平方差 */
   const a = (du * du + dv * dv) / radius
   const b = (u * du + v * dv) / radius - dv
   for (const sign of [-1, 1]) {
     const rate = sign * du * cos - dv * sin
-    if (rate > 0) accept(((v - radius) * sin - sign * u * cos) / rate)
+    if (!caps && rate > 0) accept(((v - radius) * sin - sign * u * cos) / rate)
     if (!a) continue
     const c = (u * u + v * v - halfWidth * halfWidth) / radius - 2 * (v + sign * halfWidth)
     const discriminant = b * b - a * c
@@ -104,8 +145,21 @@ export function intersectArcBand(
 }
 
 /** band 沿单位轴 (x,y) 的最大投影，cos 和 sin 为半圆心角的余弦和正弦 */
-function support(band: Band, x: number, y: number, cos: number, sin: number) {
+function support(
+  band: Band,
+  x: number,
+  y: number,
+  cos: number,
+  sin: number,
+  caps?: ReturnType<typeof bandCaps>,
+) {
   const { radius, halfWidth } = band
+  if (caps) {
+    if (-y >= Math.cos(caps[x < 0 ? 0 : 1].outer)) return (radius * x * x) / (1 - y) + halfWidth
+    let max = -Infinity
+    for (const { a, b } of caps) max = Math.max(max, a[0] * x + a[1] * y, b[0] * x + b[1] * y)
+    return max
+  }
   /* 轴方向落在外弧内时取圆上极值，1+y 在浅弧处用等价形式求值 */
   if (-y >= cos) return (radius * x * x) / (1 - y) + halfWidth
   const end = Math.abs(x) * sin - y * cos
@@ -123,24 +177,49 @@ function overlapsSection(
   const cos = Math.cos(half)
   const sin = Math.sin(half)
   const local = ring.map(/** point 为楼层坐标 */ (point) => localPoint(band, point))
-  const first = clipCap(local, cos, -sin, radius)
-  if (first.length < 3) return false
-  const section = clipCap(first, -cos, -sin, radius)
-  if (section.length < 3) return false
-  let min = Infinity
-  let max = -Infinity
-  let a = section[section.length - 1]!
-  for (const b of section) {
-    const delta = radialOffset(b[0], b[1], radius)
-    min = Math.min(min, delta)
-    max = Math.max(max, delta)
-    const dx = b[0] - a[0]
-    const dy = b[1] - a[1]
-    const t = ((radius - a[1]) * dy - a[0] * dx) / (dx * dx + dy * dy)
-    if (t > 0 && t < 1) min = Math.min(min, radialOffset(a[0] + t * dx, a[1] + t * dy, radius))
-    a = b
+  const caps = band.ends && bandCaps(band)
+  /** section 为已裁剪到角度范围内的凸片，径向区间按真实圆复核 */
+  function penetrates(section: FloorPlanRing) {
+    if (section.length < 3) return false
+    let min = Infinity
+    let max = -Infinity
+    let a = section[section.length - 1]!
+    for (const b of section) {
+      const delta = radialOffset(b[0], b[1], radius)
+      min = Math.min(min, delta)
+      max = Math.max(max, delta)
+      const dx = b[0] - a[0]
+      const dy = b[1] - a[1]
+      const t = ((radius - a[1]) * dy - a[0] * dx) / (dx * dx + dy * dy)
+      if (t > 0 && t < 1) min = Math.min(min, radialOffset(a[0] + t * dx, a[1] + t * dy, radius))
+      a = b
+    }
+    return min < halfWidth - CONTACT_TOLERANCE && max > -halfWidth + CONTACT_TOLERANCE
   }
-  if (min >= halfWidth - CONTACT_TOLERANCE || max <= -halfWidth + CONTACT_TOLERANCE) return false
+  if (caps) {
+    /* 中段与两侧楔形分开裁剪，斜端盖的延长线不能切掉远端弧身 */
+    let middle = local
+    let hit = false
+    for (const { low, high, dir, nx, ny, offset } of caps) {
+      const u = dir * Math.cos(low)
+      const v = Math.sin(low)
+      middle = clipCap(middle, -u, -v, -radius * v, high !== low)
+      if (high === low) continue
+      const wedge = clipCap(local, u, v, radius * v, true)
+      const bounded = clipCap(
+        wedge,
+        -dir * Math.cos(high),
+        -Math.sin(high),
+        -radius * Math.sin(high),
+        true,
+      )
+      hit ||= penetrates(clipCap(bounded, nx, ny, offset))
+    }
+    if (!hit && !penetrates(middle)) return false
+  } else {
+    const first = clipCap(local, cos, -sin, -radius * sin)
+    if (!penetrates(clipCap(first, -cos, -sin, -radius * sin))) return false
+  }
   /* 端角斜接时最浅的穿入方向可能来自对侧真实边，沿用原有分离轴容差 */
   for (let i = 0; i < local.length; i++) {
     const j = (i + 1) % local.length
@@ -157,7 +236,10 @@ function overlapsSection(
       low = Math.min(low, p)
       high = Math.max(high, p)
     }
-    const extent = [-support(band, -nx, -ny, cos, sin), support(band, nx, ny, cos, sin)] as const
+    const extent = [
+      -support(band, -nx, -ny, cos, sin, caps),
+      support(band, nx, ny, cos, sin, caps),
+    ] as const
     if (!overlaps(extent, [low, high])) return false
   }
   return true
@@ -251,6 +333,27 @@ export function overlapsArcBand(
   const { sweep, sagitta } = band
   const count = ring.length / 2
   const step = sweep / (count - 1)
+  /** 斜接后外弧 a、b 与内弧 d、c 的角步长不同，分别按弦长和半径求切线交点及弧中点 */
+  function visitTrimmed(
+    a: FloorPlanPoint,
+    b: FloorPlanPoint,
+    c: FloorPlanPoint,
+    d: FloorPlanPoint,
+  ): boolean {
+    const outerLength = Math.hypot(a[0] - b[0], a[1] - b[1])
+    const innerLength = Math.hypot(c[0] - d[0], c[1] - d[1])
+    const outside = Math.asin(Math.min(1, outerLength / (2 * (band.radius + band.halfWidth))))
+    const inside = Math.asin(Math.min(1, innerLength / (2 * (band.radius - band.halfWidth))))
+    const tip = midpoint(a, b, Math.tan(outside) / 2)
+    if (!intersects([a, tip, b, c, d])) return false
+    const error = Math.max(outerLength * Math.tan(outside), innerLength * Math.tan(inside)) / 2
+    if (error <= CONTACT_TOLERANCE * 0.0001) return true
+    if (error < band.halfWidth && intersects([a, b, c, midpoint(d, c, Math.tan(inside) / 2), d]))
+      return true
+    const outer = midpoint(a, b, Math.tan(outside / 2) / 2)
+    const inner = midpoint(d, c, Math.tan(inside / 2) / 2)
+    return visitTrimmed(a, outer, inner, d) || visitTrimmed(outer, b, c, inner)
+  }
   for (let i = 0; i < count - 1; i++) {
     /* 负弓高时第二侧才是外弧，反转遍历后共用逆时针公式 */
     const j = step > 0 ? i : count + i
@@ -258,7 +361,8 @@ export function overlapsArcBand(
     const b = ring[j + 1]!
     const c = ring[ring.length - 2 - j]!
     const d = ring[ring.length - 1 - j]!
-    if (visit(a, b, c, d, Math.abs(step), sagitta)) return true
+    if (band.ends ? visitTrimmed(a, b, c, d) : visit(a, b, c, d, Math.abs(step), sagitta))
+      return true
   }
   return false
 }

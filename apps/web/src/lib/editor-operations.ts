@@ -20,6 +20,7 @@ import {
   type createSceneStore,
   type FloorAlignmentMode,
   type FloorPlacementResult,
+  getFloorContext,
   type NodeRegistry,
   type SceneSnapshot,
 } from '@gl/core'
@@ -376,29 +377,40 @@ export function createEditorOperations(
     return result.success ? null : '合并后的墙体未通过文档校验'
   }
 
-  /** snapshot 和 wallId 锁定菜单目标，取点复用中点手柄的弓高与占用判定 */
+  /** snapshot 和 wallId 锁定菜单目标，取点限位与精确输入共用领域校验 */
   function prepareWallCurve(snapshot: SceneSnapshot, wallId: string) {
     const validator = createWallCurveValidator(wallId, snapshot, registry)
     if (validator.status !== 'ready') return
-    const { validate } = validator
+    const { validate, constrainOffset } = validator
     const source = snapshot.nodes[wallId]!
     const [x, z] = validator.center
     const node: PlacementNode = { ...source, position: [x, 0, z] }
+    const sides = validator.neighbors?.map(/** side 保留正式 ID，仅替换双视口使用的显示引用 */ (side) => ({ ...side }))
+    const original = sides && getFloorContext(snapshot, registry).footprints.get(wallId)
 
-    /** offset 是最终弓高，point 仅为指针预览定位，精确输入直接使用墙体自身的几何 */
+    /** offset 为请求弓高，point 存在时按指针限位，精确输入不改写用户给定值 */
     function evaluateOffset(offset: number, point?: PlanPoint) {
-      const result = validate(offset)
+      const result = point ? constrainOffset(offset) : validate(offset)
+      if (original && (result.status === 'unchanged' || result.status === 'invalid')) {
+        const volume = { footprint: original, levelId: source.parentId!, minY: 0, maxY: Number(source.height) }
+        return { candidate: node, result: result.status === 'invalid' ? { ...result, volume } : { status: 'clear' as const, volume } }
+      }
       if (result.status === 'unchanged')
         return { candidate: node, result: checkFloorPlacement(source, snapshot, registry, { movingNodeId: wallId }) }
       if (result.status === 'invalid') return { candidate: node, result }
       const position: PlacementNode['position'] = point ? [point[0], 0, point[1]] : node.position
-      return { candidate: { ...result.candidate, position }, result }
+      const related = sides?.map(/** side 与主墙同帧取接角轮廓 */ (side) => ({
+        node: side,
+        footprint: result.footprints?.get(side.id),
+      }))
+      return { candidate: { ...result.candidate, position }, result, related }
     }
 
     return {
       node,
       shape: {
         hint: '取点调整弧度，或在 3D 属性栏点击弓高',
+        neighbors: validator.neighbors,
         numeric: {
           initial: Number(source.curveOffset ?? 0),
           evaluate: evaluateOffset,

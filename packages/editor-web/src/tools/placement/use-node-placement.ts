@@ -12,7 +12,7 @@ import {
   snapPointToGrid,
 } from '@gl/core'
 import type { SceneDocument } from '@gl/core/schema'
-import type { PlanPoint, PlanReference, PlanScreenDistance } from '@gl/viewer-web'
+import type { MeshPreviewSource, PlanPoint, PlanReference, PlanScreenDistance } from '@gl/viewer-web'
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
@@ -56,6 +56,8 @@ export interface PlacementSnapping {
 
 interface EvaluatedPlacement {
   candidate: PlacementNode
+  /** 与主候选共用同一帧的联动显示，不进入正式提交 */
+  related?: readonly ReturnType<MeshPreviewSource['getSnapshot']>[]
   rawAngle?: number
   rotationDelta?: number
   result: FloorPlacementResult
@@ -64,6 +66,8 @@ interface EvaluatedPlacement {
 export interface PlacementGesture {
   /** 形状取点由领域解释原始楼层坐标，预览使用候选几何，不平移原始模型 */
   shape?: {
+    /** 取点开始时锁定与本次形状编辑联动的正式节点 */
+    neighbors?: readonly SceneDocument['nodes'][string][]
     evaluate: (point: PlanPoint, snapping: PlacementSnapping, cuts: number) => EvaluatedPlacement
     hint: string
     /** 分段工具保留正式本体，切线和读数由领域显示贡献提供 */

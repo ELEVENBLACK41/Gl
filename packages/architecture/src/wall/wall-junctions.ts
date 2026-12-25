@@ -1,5 +1,5 @@
 /** 在同层直墙的有限中心线上查找接点，供独立性判定、接角轮廓和绘墙提交共用 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -10,6 +10,7 @@ import {
 import type { BaseNode } from '@gl/core/schema'
 import { defaultWallThickness } from './create.js'
 import { getWallGeometry, type WallSegment } from './geometry.js'
+import type { WallFootprint } from './joins.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 import { getWallCurveFootprint, getWallCurveFrame } from './wall-curve.js'
 
@@ -129,11 +130,22 @@ export function getWallIndependence(
     if (node.id === wall.id || node.type !== WallNodeSchema.shape.type.value) continue
     /* 楼层索引来自已校验快照，拖动时先按范围筛选，避免每帧重新解析全部墙 */
     const other = node as WallNode
-    if (!axis) continue
+    if (!axis) {
+      /* 斜接缝的中点不是弧端，连接关系始终按原轴端识别，空弦不参与 */
+      if (!curved || other.curveOffset) continue
+      const line = createAxis(other)
+      if (!line) continue
+      const start = locateWallPoint(line, wall.start).touches
+      const end = locateWallPoint(line, wall.end).touches
+      if (start || end) connectedWallIds.push(other.id)
+      startConnected ||= start
+      endConnected ||= end
+      continue
+    }
     /* 弧身穿入由真实占用复核，端盖相接还需排除没有穿透的切向续接 */
     const footprint = footprints?.get(other.id) ?? getWallCurveFootprint(other)
     if (footprint?.arcBand) {
-      const contact = curveEndContact(axis, footprint.outer)
+      const contact = curveEndContact(axis, footprint.arcBand.ends ? getWallCurveFootprint(other)!.outer : footprint.outer)
       if (contact.touches) connectedWallIds.push(node.id)
       startConnected ||= contact.start
       endConnected ||= contact.end
@@ -157,9 +169,11 @@ export function getWallIndependence(
       connectedWallIds.push(node.id)
   }
   const connected = connectedWallIds.length > 0
+  const original: WallFootprint | undefined = footprints?.get(wall.id)
   return {
     connectedWallIds,
-    /* 正式弧墙在文档校验时已排除接墙，和独立直墙共用编辑资格 */
+    curveWallId: original?.curveWallId,
+    /* 已接墙的弧段不能走独立移动、调厚或拖端点 */
     independent: (!!axis || !!wall.curveOffset) && !connected && !hasAttachments,
     connected,
     startConnected,
@@ -168,15 +182,16 @@ export function getWallIndependence(
   }
 }
 
-/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，识别开口、简单闭环及远端共墙候选 */
+/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，curve 仅允许主墙按弧端参与 */
 export function getWallCorner(
   wall: WallNode,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
   footprints: ReadonlyMap<string, FloorPlanPolygon>,
+  curve = false,
 ) {
   /** source 必须为同层等高直墙，接点和挂载沿用正式墙网查询 */
   function connections(source: WallNode) {
-    if (source.curveOffset || source.height !== wall.height) return
+    if ((source.curveOffset && !(curve && source === wall)) || source.height !== wall.height) return
     const relation = getWallIndependence(source, nodesByLevel, footprints)
     if (relation.hasAttachments) return
     return relation.connectedWallIds
@@ -294,6 +309,36 @@ export function getWallCorner(
     return { links, chain, concave, opposite: undefined }
   }
   return { links, opposite: undefined }
+}
+
+/** wall 的端点关系由 nodesByLevel 和 footprints 统一提供，编辑和加载共用接型与直角约束 */
+export function getWallCurveCorner(
+  wall: WallNode,
+  nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
+  footprints: ReadonlyMap<string, FloorPlanPolygon>,
+) {
+  const corner = getWallCorner(wall, nodesByLevel, footprints, true)
+  /* 双端连接须有唯一对墙，排除开口、其他多边形及远端带分支的共墙 */
+  if (!corner || corner.branched || (corner.links.length === 2 && !corner.opposite))
+    return { status: 'invalid' as const, reason: '固定端弯曲需要无挂载、无分支的等高 L 接或矩形' }
+
+  const { links, opposite } = corner
+  const main = getWallGeometry(wall)
+  const back = opposite && getWallGeometry(opposite)
+  if (!main || (opposite && !back)) return { status: 'invalid' as const, reason: '墙段尺寸无效' }
+  /* 沿用直墙接角的单位法向点积容差，两臂还须垂直于对墙，排除斜对边 */
+  for (const { neighbor } of links) {
+    const side = getWallGeometry(neighbor)
+    if (!side) return { status: 'invalid' as const, reason: '邻墙尺寸无效' }
+    const [nx, nz] = side.normal
+    if (
+      Math.abs(nx * main.normal[0] + nz * main.normal[1]) > 1e-10 ||
+      (back && Math.abs(nx * back.normal[0] + nz * back.normal[1]) > 1e-10)
+    )
+      return { status: 'invalid' as const, reason: '固定端弯曲当前仅支持直角 L 接或矩形' }
+  }
+
+  return { status: 'ready' as const, links, opposite, main }
 }
 
 /** 按有限墙段 a、b 的平面范围排除不可能相接的墙对 */

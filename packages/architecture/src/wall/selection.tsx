@@ -1,5 +1,5 @@
 /** 从正式墙带派生选中斜线、端点和三维竖向虚线，所有标记均不参与拾取 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon } from '@gl/core'
 import type {} from '@react-three/fiber'
@@ -32,9 +32,16 @@ export function getWallSelection(
   const { outer, holes, sideEdges } = polygon
   /* 正弓高时 A 面靠近圆心，反向时互换，面长沿各自的同心圆弧量取 */
   const arc = curve?.arc
+  const ends = polygon.arcBand?.ends
+  /** inner 指定量取内圆还是外圆，接角后两侧的实际扫角不同 */
+  function faceLength(inner: boolean) {
+    const key = inner ? 'inner' : 'outer'
+    const angle = ends ? ends[0][key] + ends[1][key] : arc!.angle
+    return (inner ? arc!.innerRadius : arc!.outerRadius) * angle
+  }
   const arcFaces = arc && [
-    { label: 'A', length: (arc.sign > 0 ? arc.innerRadius : arc.outerRadius) * arc.angle },
-    { label: 'B', length: (arc.sign > 0 ? arc.outerRadius : arc.innerRadius) * arc.angle },
+    { label: 'A', length: faceLength(arc.sign > 0) },
+    { label: 'B', length: faceLength(arc.sign < 0) },
   ]
   const complete = connectedWallIds.every(
     /** id 必须出现在实际接角中 */ (id) => polygon.joinedWallIds?.has(id),

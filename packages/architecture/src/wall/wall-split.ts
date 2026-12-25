@@ -1,5 +1,5 @@
 /** 规划正式直墙的手动切割，预览只派生沿墙距离与分段，不生成正式 ID */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, getFloorContext, getSimpleRingWinding, type NodeRegistry, type SceneSnapshot } from '@gl/core'
 import { getWallGeometry } from './geometry.js'
@@ -21,7 +21,8 @@ export function prepareWallSplit(wallId: string, snapshot: SceneSnapshot, regist
   if (!axis || nodesByLevel.get(wall.id)?.length) return
   const { length, normal, center } = axis
   const [nx, nz] = normal
-  const { connectedWallIds } = getWallIndependence(wall, nodesByLevel, footprints)
+  const { connectedWallIds, curveWallId } = getWallIndependence(wall, nodesByLevel, footprints)
+  if (curveWallId) return
   /* 直接邻墙的远端可能触发三角闭环内缩，沿正式接缝收集整组，避免遗漏被分段的斜边 */
   const related = new Set(connectedWallIds)
   for (const id of related) {

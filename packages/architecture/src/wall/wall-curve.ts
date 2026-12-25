@@ -1,5 +1,5 @@
 /** 按楼层局部 XZ 坐标计算单墙圆弧、有限中心线投影和双视口共享墙带 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -82,8 +82,12 @@ export function getWallCurveGeometry(
 /** geometry 是预先计算的墙几何，t 是从起点量起的弧长比例，越界时取最近端点 */
 export function getWallCurveFrame(geometry: WallCurveGeometry, t: number) {
   if (!Number.isFinite(t)) return null
+  return sampleCurveFrame(geometry, Math.max(0, Math.min(1, t)))
+}
+
+/** 沿 geometry 以弧长比例 fraction 求截面，接角采样允许按已求得的交点短距延伸 */
+function sampleCurveFrame(geometry: WallCurveGeometry, fraction: number) {
   const { start, end, chord, arc, midpoint, tangent } = geometry
-  const fraction = Math.max(0, Math.min(1, t))
   const angle = arc ? (fraction - 0.5) * arc.angle : 0
   const sine = Math.sin(angle)
   const cosine = Math.cos(angle)
@@ -95,7 +99,7 @@ export function getWallCurveFrame(geometry: WallCurveGeometry, t: number) {
   const normal: FloorPlanPoint = [-direction[1], direction[0]]
   /* 两端使用原坐标。内点从弧中点沿弦和法向偏移，浅弧避免大圆心减大半径 */
   let point = fraction === 0 ? start : fraction === 1 ? end : midpoint
-  if (fraction > 0 && fraction < 1 && fraction !== 0.5) {
+  if (fraction !== 0 && fraction !== 1 && fraction !== 0.5) {
     const along = arc ? arc.radius * sine : (fraction - 0.5) * chord.length
     const halfSine = Math.sin(angle / 2)
     const rise = arc ? arc.sign * (arc.radius * halfSine) * (2 * halfSine) : 0
@@ -153,8 +157,18 @@ function isForwardStrip(
   )
 }
 
-/** geometry 提供同心内外弧，按外弧最大弦高误差 0.5 mm 取偶数段，保留弧中点 */
-export function buildWallCurveRing(geometry: WallCurveGeometry) {
+/** inset 为从接点向弧内退让的圆心角，负值表示延伸，point 与邻墙共用 */
+interface CurveSideEnd {
+  point: FloorPlanPoint
+  inset: number
+}
+
+export type WallCurveEnds = Partial<
+  Record<'start' | 'end', { right: CurveSideEnd; left: CurveSideEnd }>
+>
+
+/** geometry 提供同心内外弧，ends 指定两端交点，采样保留中点和 0.5 mm 误差上限 */
+export function buildWallCurveRing(geometry: WallCurveGeometry, ends?: WallCurveEnds) {
   const { start, end, chord, arc } = geometry
   if (!arc) {
     const ring = buildWallRing(start, end, chord)
@@ -171,16 +185,39 @@ export function buildWallCurveRing(geometry: WallCurveGeometry) {
   if (tolerance <= 0) return null
   /* 每段误差为 2R sin²(段角 / 4)，避免浅弧用 acos(1 - 极小值) 丢失精度 */
   const maxAngle = 4 * Math.asin(Math.min(1, Math.sqrt(tolerance / 2 / arc.outerRadius)))
-  const count = 2 * Math.ceil(arc.angle / (2 * maxAngle))
+  const extension = -Math.min(
+    0,
+    ends?.start?.right.inset ?? 0,
+    ends?.start?.left.inset ?? 0,
+    ends?.end?.right.inset ?? 0,
+    ends?.end?.left.inset ?? 0,
+  )
+  const { angle } = arc
+  const count = 2 * Math.ceil((angle / 2 + extension) / maxAngle)
   /* 极端尺寸无法在单墙预览预算内达到精度时拒绝生成，不静默降低精度 */
   if (count > maxSegments) return null
   const ring: FloorPlanPoint[] = new Array(2 * (count + 1))
+  /** end 提供本侧交点，side 为墙面符号，weight 从弧中点的零变至起端的负一或末端的正一 */
+  function joinedPoint(end: CurveSideEnd, side: number, weight: number) {
+    if (Math.abs(weight) === 1) return end.point
+    const t = 0.5 + weight * (0.5 - end.inset / angle)
+    const frame = sampleCurveFrame(geometry, t)
+    return offsetPoint(frame.point, frame.normal, side * chord.halfThickness)
+  }
+
   for (let i = 0; i <= count; i++) {
-    const { point, normal } = getWallCurveFrame(geometry, i / count)!
-    /* 与直墙一致，右侧正向、左侧反向，两个平端封口，首点不重复 */
-    ring[i] = offsetPoint(point, normal, -chord.halfThickness)
+    /* 接角两侧的收缩量不同，分别重采样，不能直接挪动平端的最后两个顶点 */
     const j = ring.length - 1 - i
-    ring[j] = offsetPoint(point, normal, chord.halfThickness)
+    const join = i < count / 2 ? ends?.start : ends?.end
+    if (join && i !== count / 2) {
+      const weight = (2 * i) / count - 1
+      ring[i] = joinedPoint(join.right, -1, weight)
+      ring[j] = joinedPoint(join.left, 1, weight)
+    } else {
+      const { point, normal } = sampleCurveFrame(geometry, i / count)
+      ring[i] = offsetPoint(point, normal, -chord.halfThickness)
+      ring[j] = offsetPoint(point, normal, chord.halfThickness)
+    }
     if (i && !isForwardStrip(ring[i - 1]!, ring[i]!, ring[j]!, ring[j + 1]!, geometry.tangent))
       return null
   }
@@ -193,8 +230,15 @@ export function buildWallCurveFootprint(
   curveOffset: number,
 ): WallCurveFootprint | null {
   const curve = getWallCurveGeometry(wall, curveOffset)
-  if (!curve) return null
-  const outer = buildWallCurveRing(curve)
+  return curve && sampleWallCurveFootprint(curve)
+}
+
+/** curve 是已验证的中心弧，ends 给出需要重采样的实际接缝，平端与斜端共用渲染精度检查 */
+export function sampleWallCurveFootprint(
+  curve: WallCurveGeometry,
+  ends?: WallCurveEnds,
+): WallCurveFootprint | null {
+  const outer = buildWallCurveRing(curve, ends)
   if (!outer) return null
   if (curve.arc) {
     /* 顶底按弦中点转为 GPU 局部坐标，舍入后仍需保持截面顺序和宽度 */
@@ -210,7 +254,17 @@ export function buildWallCurveFootprint(
     }
     /* 用弧中点和有向切线定位有限弧带，极浅弧不依赖远处圆心的绝对坐标 */
     const sweep = curve.arc.sign * curve.arc.angle
-    const step = sweep / (outer.length / 2 - 1)
+    const { angle, sign } = curve.arc
+    /** key 对应弧线起端或末端，左右纵边按弓高方向换算成内外圆 */
+    function endAngles(key: 'start' | 'end') {
+      const end = ends?.[key]
+      const left = angle / 2 - (end?.left.inset ?? 0)
+      const right = angle / 2 - (end?.right.inset ?? 0)
+      return sign > 0 ? { inner: left, outer: right } : { inner: right, outer: left }
+    }
+    const limits = ends && ([endAngles('start'), endAngles('end')] as const)
+    const span = limits ? 2 * Math.max(limits[0].outer, limits[1].outer) : angle
+    const step = span / (outer.length / 2 - 1)
     const sine = Math.sin(step / 4)
     const sagitta = curve.arc.outerRadius * sine * (2 * sine)
     return {
@@ -223,6 +277,7 @@ export function buildWallCurveFootprint(
         halfWidth: curve.chord.halfThickness,
         sweep,
         sagitta,
+        ...(limits && { ends: limits }),
       },
     }
   }
