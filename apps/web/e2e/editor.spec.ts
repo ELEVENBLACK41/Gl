@@ -712,6 +712,7 @@ test('S3-5c 操作栏保留移动并追加弧度，弧墙可继续编辑', async
   await expect(wall).toHaveAttribute('d', shallow)
   await expect(input).toHaveCount(0)
   await expect(field).toContainText('-0.001 m')
+  await expect(sidebar.getByRole('button', { name: /^厚度/ })).toHaveCount(0)
   await page.keyboard.press('Control+z')
   await expect(wall).toHaveAttribute('d', bent)
   await page.getByRole('button', { name: '重做', exact: true }).click()
@@ -2298,6 +2299,181 @@ test('S3-2b 贴面圆盘只穿过宿主本身，前墙遮挡时让出拾取', as
   await expect(marker).not.toHaveAttribute('data-wall-selection', back)
   await expect(handles.first()).toBeVisible()
   await expect(handles.last()).toBeVisible()
+})
+
+/** page 以两面平行墙验证精确值、碰撞回改、取消及等值确认保留重做栈 */
+test('S3-A10-6 独立直墙原位输入厚度，不吸附且不与弓高输入抢占', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    main: { start: [-2, 0], end: [2, 0] },
+    obstacle: { start: [-2, 0.35], end: [2, 0.35] },
+  })
+  const wall = plan.locator('[data-plan-node-id="main"] path')
+  await wall.click()
+  const panel = page.locator('[data-inspector-node-id="main"]')
+  const field = panel.getByRole('button', { name: /^厚度/ })
+  const input = panel.getByRole('textbox', { name: '厚度 (m)' })
+  const original = (await wall.getAttribute('d'))!
+  await expect(field).toHaveText('0.20 m')
+  await field.click()
+  await expect(input).toBeFocused()
+  await expect(input).toHaveValue('0.2')
+  for (const text of ['', '0', '-0.1', '1e999', '1e40', '1e-50', '2mm', '0.6']) {
+    await input.fill(text)
+    await input.press('Enter')
+    await expect(input).toHaveAttribute('aria-invalid', 'true')
+    await expect(input).toHaveValue(text)
+  }
+  await expect(page.getByRole('status').filter({ hasText: '与同层构件重叠' })).toBeVisible()
+  await input.fill('0.237')
+  await expect(wall).not.toHaveAttribute('d', original)
+  const draft = (await wall.getAttribute('d'))!
+  await plan.hover({ position: { x: 100, y: 200 } })
+  await expect(wall).toHaveAttribute('d', draft)
+  await input.press('Escape')
+  await expect(wall).toHaveAttribute('d', original)
+  await field.click()
+  await input.fill('0.237')
+  await input.blur()
+  await expect(wall).toHaveAttribute('d', original)
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled()
+  await field.click()
+  await input.fill('0.237')
+  await input.press('Enter')
+  await expect(field).toHaveText('0.237 m')
+  await expect(wall).toHaveAttribute('d', draft)
+  await expect(panel.getByRole('button', { name: /^弓高/ })).toBeVisible()
+  await page.keyboard.press('Control+z')
+  await expect(wall).toHaveAttribute('d', original)
+  const bounds = (await wall.boundingBox())!
+  await page.mouse.click(bounds.x + bounds.width / 4, bounds.y + bounds.height / 2)
+  await field.click()
+  await input.fill('0.200')
+  await input.press('Enter')
+  await expect(field).toHaveText('0.20 m')
+  await page.getByRole('button', { name: '重做', exact: true }).click()
+  await expect(wall).toHaveAttribute('d', draft)
+})
+
+/** page 输入共墙厚度，连续核对两侧四面邻墙和两条固定边 */
+test('S3-A10-6 共墙精确输入共享接角，重新编辑保留完整精度', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    AB: { start: [-2, -3], end: [2, -3] },
+    AC: { start: [-2, -3], end: [-2, 0] },
+    BD: { start: [2, -3], end: [2, 0] },
+    CD: { start: [-2, 0], end: [2, 0] },
+    CE: { start: [-2, 0], end: [-2, 3] },
+    DF: { start: [2, 0], end: [2, 3] },
+    EF: { start: [-2, 3], end: [2, 3] },
+  })
+  const panel = page.locator('[data-inspector-node-id="CD"]')
+  const field = panel.getByRole('button', { name: /^厚度/ })
+  const input = panel.getByRole('textbox', { name: '厚度 (m)' })
+  /** 每个正式 ID 对应当前帧的接角路径 */
+  function outlines() {
+    return plan.locator('[data-plan-node-id] path').evaluateAll(
+      /** paths 是该层所有墙带 */ (paths) => Object.fromEntries(paths.map(
+        /** path 的父组提供节点 ID */ (path) => [path.parentElement!.getAttribute('data-plan-node-id')!, path.getAttribute('d')],
+      )),
+    )
+  }
+  await plan.locator('[data-plan-node-id="CD"]').click()
+  const original = await outlines()
+  await field.click()
+  const status = page.getByRole('status').filter({ hasText: '墙厚预览' })
+  await input.fill('0.0004')
+  await expect(status).toContainText('0.0004 m')
+  await input.fill('0.2376')
+  await expect(status).toContainText('0.2376 m')
+  await expect(page.locator('[data-resize-face]')).toHaveCount(0)
+  await expect(panel.getByText(/^仅更新接缝/)).toHaveCount(4)
+  const preview = await outlines()
+  for (const id of ['AC', 'BD', 'CD', 'CE', 'DF']) expect(preview[id]).not.toBe(original[id])
+  for (const id of ['AB', 'EF']) expect(preview[id]).toBe(original[id])
+  await input.press('Enter')
+  await expect.poll(outlines).toEqual(preview)
+  await expect(field).toHaveText('0.2376 m')
+  await field.click()
+  await expect(input).toHaveValue('0.2376')
+  await input.press('Escape')
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect.poll(outlines).toEqual(original)
+})
+
+/** page 只选一次 AB，交替从两侧视口调厚、推墙和拖角，核对每一步的正式接角与历史 */
+test('S3-A10-5 异厚矩形双视口连续编辑保持选中，按步撤销重做', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    AB: { start: [-3, -1], end: [3, -1], thickness: 0.2 },
+    BC: { start: [3, 3], end: [3, -1], thickness: 0.15 },
+    CD: { start: [3, 3], end: [-3, 3], thickness: 0.3 },
+    DA: { start: [-3, -1], end: [-3, 3] },
+  })
+  const scene = page.getByLabel('3D 视图')
+  const panel = scene.locator('[data-inspector-node-id="AB"]')
+  /** 每次都按同一组正式 ID 对照墙带 */
+  function geometry() {
+    return plan.locator('[data-plan-node-id] path').evaluateAll(
+      /** paths 是四面墙的实际轮廓 */ (paths) => Object.fromEntries(paths.map(
+        /** path 归属原墙 */ (path) => [path.parentElement!.getAttribute('data-plan-node-id')!, path.getAttribute('d')],
+      )),
+    )
+  }
+  await plan.locator('[data-plan-node-id="AB"]').click()
+  await expect(panel).toContainText('0.20 m')
+  const steps = [await geometry()]
+  /** view 指定输入侧，handle 是该帧手柄，dy 为屏幕位移，label 校验动作，cancel 只回退当前拖动 */
+  async function drag(view: typeof plan, handle: string, dy: number, label: string, cancel = false) {
+    const grip = view.locator(handle)
+    await expect(grip).toBeVisible()
+    const box = (await grip.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x, y + dy, { steps: 3 })
+    const status = page.getByRole('status').filter({ hasText: label })
+    await expect(status).toContainText('松手确认')
+    await expect.poll(geometry).not.toEqual(steps.at(-1))
+    const preview = await geometry()
+    if (cancel) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(status).toHaveCount(0)
+    await expect(panel).toBeVisible()
+    if (!cancel) steps.push(preview)
+    await expect.poll(geometry).toEqual(steps.at(-1))
+  }
+  await drag(plan, '[data-resize-face="A"]', 5, '墙厚预览')
+  const thickness = panel.locator('dd').nth(2)
+  const thick = await thickness.innerText()
+  expect(thick).not.toBe('0.20 m')
+  await drag(scene, '[data-move-face="A"]', 15, '墙体平移')
+  await expect(thickness).toHaveText(thick)
+  await page.keyboard.down('Alt')
+  await drag(plan, '[data-edit-endpoint="end"]', 9, '公共角')
+  await page.keyboard.up('Alt')
+  await expect(thickness).toHaveText(thick)
+  await drag(scene, '[data-resize-face="B"]', 3, '墙厚预览', true)
+  await drag(scene, '[data-resize-face="B"]', 3, '墙厚预览')
+  const thin = await thickness.innerText()
+  expect(Number.parseFloat(thin)).toBeLessThan(Number.parseFloat(thick))
+  /* A10-6 斜墙切换到数值输入，下一次推移沿用精确厚度 */
+  await panel.getByRole('button', { name: /^厚度/ }).click()
+  const input = panel.getByRole('textbox', { name: '厚度 (m)' })
+  await input.fill('0.237')
+  await expect(page.getByRole('status').filter({ hasText: '墙厚预览' })).toContainText('0.237 m')
+  const precise = await geometry()
+  await input.press('Enter')
+  await expect(thickness).toHaveText('0.237 m')
+  await expect.poll(geometry).toEqual(precise)
+  steps.push(precise)
+  await drag(plan, '[data-move-face="A"]', 18, '墙体平移')
+  await expect(thickness).toHaveText('0.237 m')
+  for (const action of ['撤销', '重做']) {
+    const history = action === '撤销' ? steps.slice(0, -1).reverse() : steps.slice(1)
+    for (const expected of history) {
+      await page.getByRole('button', { name: action, exact: true }).click()
+      await expect.poll(geometry).toEqual(expected)
+    }
+  }
 })
 
 /** page 选中两个矩形共用的 CD，核对两侧收口、对墙、取消和单步历史 */

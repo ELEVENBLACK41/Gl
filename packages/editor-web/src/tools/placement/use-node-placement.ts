@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 /** 摆放协调器，管理构件新建与移动的草稿、吸附和确认
  *  主要负责构件得hover和选中状态，鼠标当前悬停在哪个构件，当前选中了哪个构件，2D，3D同步hoverh和选中状态
  *
@@ -41,6 +41,13 @@ const nextSnappingMode = { grid: 'lines', lines: 'off', off: 'grid' } as const
 
 export type PlacementSnappingMode = keyof typeof nextSnappingMode
 type PlacementView = '2d' | '3d'
+
+/** text 是属性栏原文，摆放与侧面编辑都只接受有限十进制数，拒绝空串和非零尾数下溢 */
+export function parsePlacementNumber(text: string) {
+  const value = Number(text)
+  const decimal = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:e[+-]?\d+)?$/i.exec(text.trim())
+  if (decimal && Number.isFinite(value) && (value !== 0 || !/[1-9]/.test(decimal[1]!))) return value
+}
 
 export interface PlacementSnapping {
   mode: PlacementSnappingMode
@@ -451,10 +458,8 @@ export function useNodePlacement(
     const { draft } = store.getState()
     const input = draft?.shape?.numeric
     if (!draft || !input) return
-    const value = Number(text)
-    const decimal = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:e[+-]?\d+)?$/i.exec(text.trim())
-    /* 非零尾数下溢时拒绝提交，避免把极小值误作归零命令 */
-    const valid = decimal && Number.isFinite(value) && (value !== 0 || !/[1-9]/.test(decimal[1]!))
+    const value = parsePlacementNumber(text)
+    const valid = value !== undefined
     const placement = valid ? input.evaluate(value) : null
     const next = {
       ...draft,

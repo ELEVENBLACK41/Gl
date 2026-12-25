@@ -1,7 +1,7 @@
 /** 从正式墙中心线派生同层端点和墙身接角轮廓，保持每面墙独立拾取
  *  墙体的斜相交的算法
  */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -9,7 +9,7 @@ import { getWallGeometry } from './geometry.js'
 import { buildWallRing } from './plan.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 import { getWallCurveFootprint } from './wall-curve.js'
-import { wallJunctionSegments } from './wall-junctions.js'
+import { wallJunctionSegments, wallJunctionTolerance } from './wall-junctions.js'
 
 interface WallEnd {
   id: string
@@ -291,7 +291,15 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
       getInsetLimit(b, ends) / Math.max(0, dx * bx + dz * bz),
     )
     /* 墙身两侧必须保持原宽，短余段无法容纳交点时保留整组原墙带 */
-    if (crossesBody && scale < 1) return false
+    if (crossesBody && scale < 1) {
+      /* 临界短段旋转平移后可能略短于理论长度。只吸收坐标舍入，且不得吞掉薄墙 */
+      const rounding = Math.min(
+        wallJunctionTolerance,
+        Math.min(a.halfThickness, b.halfThickness) * 1e-10,
+        8 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(z), distance),
+      )
+      if ((1 - scale) * distance > rounding) return false
+    }
     corners.push([x + dx * scale, z + dz * scale])
   }
 

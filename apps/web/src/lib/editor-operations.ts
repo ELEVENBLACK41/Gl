@@ -300,20 +300,21 @@ export function createEditorOperations(
     return sceneStore.updateNode(node.id, { rotation }) ? null : '未能完成旋转'
   }
 
-  /** snapshot 锁定拖动起点，wallId 指定原墙，face 和 delta 表示抓取面与楼层内最终位移 */
+  /** snapshot 锁定编辑起点，wallId 指定原墙，input 是目标墙厚或手柄抓取面与楼层位移 */
   function commitWallThickness(
     snapshot: SceneSnapshot,
     wallId: string,
-    face: 'A' | 'B',
-    delta: PlanPoint,
+    ...input: [thickness: number] | [face: 'A' | 'B', delta: PlanPoint]
   ) {
     const current = sceneStore.getState()
     if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
     const validator = createWallThicknessValidator(wallId, current, registry)
     if (validator.status !== 'ready') return false
-    const result = validator.validate(face, delta)
+    const result = input.length === 1
+      ? validator.validateValue?.(input[0])
+      : validator.validate(input[0], input[1])
     return (
-      result.status === 'clear' &&
+      result?.status === 'clear' &&
       sceneStore.updateNode(wallId, { thickness: result.candidate.thickness })
     )
   }

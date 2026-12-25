@@ -466,6 +466,34 @@ test('A10-4 齐平与内外错台逐边验收，短墙受阻后可回拖', /** �
   }
 })
 
+test('A10-6 斜墙直接使用目标厚度，不经过方向或位移反算', /** 原墙带有饰面和扩展字段 */ () => {
+  const { store, registry, wall } = scene([3, 4], [0, 0])
+  const before = store.getState()
+  const edit = createWallThicknessValidator(wall.id, before, registry)
+  if (edit.status !== 'ready' || !edit.validateValue) throw new Error('缺少直墙精确输入')
+  for (const value of [0, -0.2, NaN, Infinity, -Infinity, 1e40, 1e-50])
+    expect(edit.validateValue(value).status).toBe('invalid')
+  expect(edit.validateValue(wall.thickness).status).toBe('unchanged')
+  for (const thickness of [0.237, 0.0987654321]) {
+    expect(edit.validateValue(thickness)).toMatchObject({
+      status: 'clear', candidate: { ...wall, thickness },
+    })
+  }
+  expect(store.getState()).toBe(before)
+})
+
+test('A10-6 数值和圆点共同拒绝邻墙背面穿透，回改后接缝一致', /** 左墙加厚影响 T 接右段的背面 */ () => {
+  const { store, registry, wall, level } = branchScene(true, 'T')
+  const block = createBlockNode({ parentId: level, position: [1, 0, -0.115], size: [0.01, 1, 0.01] })
+  expect(store.addNode(block).success).toBe(true)
+  const edit = createWallThicknessValidator(wall.id, store.getState(), registry)
+  if (edit.status !== 'ready' || !edit.validateValue) throw new Error('缺少连接墙精确输入')
+  expect(edit.validateValue(0.3)).toMatchObject({ status: 'conflict', nodeId: block.id })
+  const valid = edit.validateValue(0.237)
+  expect(valid.status).toBe('clear')
+  expect(valid).toEqual(edit.validate('B', [0, -(0.237 - 0.2) / 2]))
+})
+
 test('斜墙反向存储时 A/B 交换，沿同一物理法向外拉结果相同', /** 3-4-5 直墙单位法向为 [-0.8, 0.6] */ () => {
   const forward = scene([0, 0], [3, 4]).prepare()
   const reverse = scene([3, 4], [0, 0]).prepare()

@@ -314,14 +314,16 @@ export function prepareWallSegmentMove(
   const aligned = group.neighbors.find(/** 另一侧固定臂 */ (side) => side !== wall && adjacentIds?.has(side.id))
   const axis = getWallGeometry(wall)
   if (!base || !aligned || !axis || group.roles.get(wall.id) !== 'stretch') return
+  /* 补出的短墙继承共墙尺寸，收段时只与共墙比对。反向调厚只容许浮点舍入尾差 */
+  if (short) {
+    const rounding = 4 * Number.EPSILON * Math.max(short.thickness, shared.thickness)
+    if (Math.abs(short.thickness - shared.thickness) > rounding)
+      return { status: 'invalid' as const, blockedId: short.id, reason: `墙段 ${short.id} 与共墙厚度不同，不能自动收段` }
+  }
   const [nx, nz] = axis.normal
   for (const side of [shared, ...group.neighbors, ...group.fixed]) {
     const geometry = getWallGeometry(side)
     if (!geometry) return
-    /* 调厚后反向拖回可能残留浮点尾差，收段只容许数值舍入，不使用几何接触容差 */
-    const rounding = 4 * Number.EPSILON * Math.max(side.thickness, wall.thickness)
-    if (Math.abs(side.thickness - wall.thickness) > rounding)
-      return { status: 'invalid' as const, blockedId: side.id, reason: `墙段 ${side.id} 与主墙厚度不同，不能自动收段` }
     if (side === short) continue
     const [x, z] = geometry.normal
     const transverse = group.fixed.includes(side) || side === shared
@@ -359,7 +361,8 @@ export function prepareWallSegmentMove(
       if (removalIssue) return { status: 'invalid' as const, reason: removalIssue }
     }
     const inward = !flush && offset * width > 0
-    if (Math.abs(width) - distance * Math.sign(width) <= wall.thickness + wallJunctionTolerance)
+    /* 这里防止轴线越过对边，异厚墙的实际净宽由整组接角和占用复核 */
+    if (Math.abs(width) - distance * Math.sign(width) <= wallJunctionTolerance)
       return { status: 'invalid' as const, reason: '推墙后没有净宽或越过对边' }
     /** point 是主墙的原始端点，两条伸缩墙复用移动后的同一坐标 */
     function shift(point: FloorPlanPoint): [number, number] {
@@ -387,7 +390,8 @@ export function prepareWallSegmentMove(
     if (reuse && short) replacements.push({ ...short, [shortStart ? 'start' : 'end']: next })
     if (hasShortPart(addition ? [addition, ...replacements] : replacements))
       return { status: 'invalid' as const, reason: '错台推移后余段不足 1 厘米' }
-    if (!flush && Math.abs(offset) < wall.thickness - wallJunctionTolerance)
+    /* 外凸时短墙直角接主墙，内收时直角接另一侧固定臂 */
+    if (!flush && Math.abs(offset) < (inward ? aligned : wall).thickness - wallJunctionTolerance)
       return { status: 'invalid' as const, reason: '连接墙过短，无法保持完整直角' }
     return { status: 'candidate' as const, replacements, addition, deletionId, previewOnly }
   }

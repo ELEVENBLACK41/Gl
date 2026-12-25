@@ -92,13 +92,72 @@ export type InspectNode = (
   operations: ReturnType<typeof createEditorOperations>,
 ) => NodeInspection | undefined
 
-/** selection 为当前墙，relation 给出限制，preview 使用毫米精度，bending 保留弧量测，curveField 提供弓高编辑行，linked 为联动邻墙，branchLabels 标明各分支的动作 */
+/** thickness 为米制原值，墙厚预览和属性栏共用读数，消除浮点尾差且不把小数显示为零 */
+function formatWallThickness(thickness: number) {
+  const rounded = Number(thickness.toPrecision(12))
+  return rounded === Number(rounded.toFixed(2)) ? rounded.toFixed(2) : String(rounded)
+}
+
+/** source 提供两侧共用的数值会话，thickness 为正式墙厚，编辑时保留未舍入的输入 */
+function WallThicknessField({ source, thickness }: { source: FaceResize; thickness: number }) {
+  const { numericText, reason } = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
+  const input = useRef<HTMLInputElement>(null)
+  const editing = numericText !== undefined
+  useLayoutEffect(
+    /** 进入数值编辑时选中原文，离开窗口与输入框都取消 */
+    () => {
+      if (!editing) return
+      input.current?.focus()
+      input.current?.select()
+      window.addEventListener('blur', source.cancel)
+      return /** 结束本轮监听 */ () => window.removeEventListener('blur', source.cancel)
+    },
+    [editing, source],
+  )
+  const value = formatWallThickness(thickness)
+  if (!editing)
+    return (
+      <Button
+        variant="ghost"
+        aria-label={`厚度 ${value} m`}
+        className="-my-1.5 -mr-1.5 h-7 w-full justify-end px-1.5 font-mono text-xs font-normal"
+        onClick={source.startNumber}
+      >
+        {value} m
+      </Button>
+    )
+  return (
+    <label className="-my-1.5 -mr-1.5 flex h-7 items-center justify-end gap-1 rounded-md bg-accent px-1.5">
+      <Input
+        ref={input}
+        aria-label="厚度 (m)"
+        aria-invalid={!!reason}
+        inputMode="decimal"
+        className="h-6 min-w-0 border-0 bg-transparent px-0 text-right font-mono text-xs shadow-none focus-visible:ring-0 md:text-xs dark:bg-transparent"
+        value={numericText}
+        onChange={/** event 保留不完整的小数原文 */ (event) => source.updateNumber(event.target.value)}
+        onBlur={source.cancel}
+        onKeyDown={/** event 只在输入法完成后处理确认或取消 */ (event) => {
+          if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === 'Escape') source.cancel()
+          else source.updateNumber(event.currentTarget.value, true)
+        }}
+      />
+      <span>m</span>
+    </label>
+  )
+}
+
+/** selection 为当前墙，relation 给出限制，preview 使用毫米精度，bending 保留弧量测，curveField 和 thicknessField 提供弓高与墙厚编辑，linked 为联动邻墙，branchLabels 标明各分支的动作 */
 function WallSelectionInfo({
   selection,
   relation,
   preview,
   bending,
   curveField,
+  thicknessField,
   linked,
   branchLabels,
 }: {
@@ -107,6 +166,7 @@ function WallSelectionInfo({
   preview: boolean
   bending: boolean
   curveField?: ReactNode
+  thicknessField?: ReactNode
   linked?: readonly WallNode[]
   branchLabels?: readonly string[]
 }) {
@@ -121,7 +181,7 @@ function WallSelectionInfo({
           高度: `${wall.height.toFixed(2)} m`,
           [curve || bending ? '中心线长度（弧长）' : '中心线长度']:
             `${(curve?.length ?? length).toFixed(curve || bending ? 3 : 2)} m`,
-          厚度: `${wall.thickness.toFixed(preview ? 3 : 2)} m`,
+          厚度: thicknessField ?? `${wall.thickness.toFixed(preview ? 3 : 2)} m`,
           ...(curve || bending
             ? {
                 弧度: `${(curve?.arc?.angle ?? 0).toFixed(3)} rad`,
@@ -178,16 +238,18 @@ function WallSelectionInfo({
   )
 }
 
-/** selection 是原墙，relation 提供墙网信息，tools 共用取点草稿，prepare 仅在直接编辑时调用 */
+/** selection 是原墙，relation 提供墙网信息，tools 共用取点草稿，prepare 仅在直接编辑时调用，thicknessField 仅空闲时可用 */
 function WallCurveEditor({
   selection,
   relation,
+  thicknessField,
   tools,
   prepare,
 }: {
   selection: NonNullable<ReturnType<typeof getWallSelection>>
   relation: ReturnType<typeof getWallIndependence>
   tools: InspectorTools
+  thicknessField?: ReactNode
   prepare: () => ReturnType<ReturnType<typeof createEditorOperations>['prepareWallCurve']>
 }) {
   const { numeric, preview, updateNumber } = tools.placement
@@ -289,6 +351,7 @@ function WallCurveEditor({
       preview={false}
       bending={!!numeric}
       curveField={field}
+      thicknessField={numeric ? undefined : thicknessField}
     />
   )
 }
@@ -342,6 +405,11 @@ function createCornerResize(
     neighbors: WallNode[]
     preview: (face: 'A' | 'B', distance: number) => WallDisplay
     commit: (face: 'A' | 'B', distance: number) => boolean
+    numeric?: {
+      initial: number
+      evaluate: (value: number) => WallDisplay
+      commit: (value: number) => boolean
+    }
   } | undefined,
   joints: Record<'start' | 'end', ReturnType<typeof prepareWallJointMove>>,
   ids: readonly string[],
@@ -478,6 +546,7 @@ function createCornerResize(
     },
     undefined,
     corner?.alignment === undefined ? false : { alignment: corner.alignment },
+    thickness?.numeric,
   )
   const related = new Map<string, MeshPreviewSource>()
   for (const neighbor of neighbors) {
@@ -556,11 +625,11 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       return /** distance 沿 A 面法向为正 */ (distance: number) =>
         validator.status === 'ready' ? validator.validate(distance) : validator
     }
-    const validator = createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
+    const checker = validator ?? createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
     return /** distance 投影回楼层坐标 */ (distance: number) =>
-      validator.status === 'ready'
-        ? validator.validate(face, thicknessDelta(distance))
-        : validator
+      checker.status === 'ready'
+        ? checker.validate(face, thicknessDelta(distance))
+        : checker
   }
 
   /** result 是同层校验后的候选，几何无效时保留原墙，能绘制的冲突墙仍显示实际位置 */
@@ -594,34 +663,51 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
 
   /** validator 按正式快照锁定调厚范围，原节点会让视口复用旧轮廓，每面邻墙只创建一次同 ID 预览对象 */
   function prepareThickness(validator: ReturnType<typeof createWallThicknessValidator>) {
-    if (validator.status !== 'ready' || !validator.neighbors) return
-    const { neighbors, validate } = validator
+    if (validator.status !== 'ready') return
+    const { neighbors = [], validate, validateValue } = validator
     const sides = neighbors.map(/** side 保留正式端点与尺寸 */ (side) => ({ ...side }))
+    /** result 是手柄或输入框共用的墙带，邻墙只换接角，不写正式节点 */
+    function showThickness(result: ReturnType<typeof validate>): WallDisplay {
+      const display = preview(result)
+      const plans = result.footprints
+      if (!plans) return display
+      return {
+        ...display,
+        linked: sides.map(/** side 通过原 ID 读取同批接角 */ (side) => ({
+          node: side,
+          footprint: plans.get(side.id),
+          stroke: display.reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)',
+        })),
+      }
+    }
     return {
       neighbors,
       commit: commitThickness,
+      numeric: validateValue ? {
+        initial: wall.thickness,
+        /** value 为目标墙厚，直接复用占用与接角校验 */
+        evaluate(value: number) {
+          const result = validateValue(value)
+          const display = showThickness(result)
+          return result.status === 'conflict'
+            ? { ...display, reason: '与同层构件重叠，请调整厚度' }
+            : display
+        },
+        /** value 松手或确认时均由宿主按当前快照复核 */
+        commit: (value: number) => operations.commitWallThickness(levels.snapshot, node.id, value),
+      } : undefined,
       /** face 与 distance 只改变主墙厚度，邻墙按原节点身份订阅同一批轮廓 */
       preview(face: 'A' | 'B', distance: number): WallDisplay {
-        const result = validate(face, thicknessDelta(distance))
-        const display = preview(result)
-        const plans = result.footprints
-        if (!plans) return display
-        return {
-          ...display,
-          linked: sides.map(/** side 只换接角，不写正式节点 */ (side) => ({
-            node: side,
-            footprint: plans.get(side.id),
-            stroke: display.reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)',
-          })),
-        }
+        return showThickness(validate(face, thicknessDelta(distance)))
       },
     }
   }
 
-  const validator = relation.connected
+  const validator = relation.connected || (relation.independent && !wall.curveOffset)
     ? createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
     : undefined
-  const thickness = validator && prepareThickness(validator)
+  const settings = validator && prepareThickness(validator)
+  const thickness = relation.connected ? settings : undefined
   const anchor = thickness ? wallHandleCenter(selection) : selection.center
   /** center 是当前墙心，推墙时跟随平移，调厚时沿用原墙面位置，避免净长变化导致手柄跳臂 */
   function handleCenter(center: PlanPoint): PlanPoint {
@@ -789,6 +875,8 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             },
           }
         },
+        false,
+        settings?.numeric,
       )
     : corner?.status === 'ready' || thickness || joints.start || joints.end
       ? createCornerResize(
@@ -801,6 +889,11 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           operations,
         )
       : undefined
+
+  const thicknessField = resize && settings?.numeric ? (
+    /** 直墙尺寸栏中的精确墙厚输入 */
+    <WallThicknessField source={resize} thickness={wall.thickness} />
+  ) : undefined
 
   /** render 从同一份候选读取墙体、尺寸及限制 */
   function display(render: (current: WallDisplay) => ReactNode) {
@@ -821,6 +914,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           <WallCurveEditor
             selection={selection}
             relation={relation}
+            thicknessField={thicknessField}
             tools={tools}
             prepare={
               /** 直接编辑时按正式快照准备校验器 */ () =>
@@ -880,9 +974,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           <WallSelectionInfo
             selection={selection}
             relation={relation}
+            thicknessField={!action || action === 'number' ? thicknessField : undefined}
             linked={linked?.map(/** side 为当前帧的联动墙 */ (side) => side.node) ??
-              (action === 'resize' ? thickness?.neighbors : linkedWalls)}
-            branchLabels={action === 'endpoint' ? undefined : action === 'resize'
+              (action === 'resize' || action === 'number' ? thickness?.neighbors : linkedWalls)}
+            branchLabels={action === 'endpoint' ? undefined : action === 'resize' || action === 'number'
               ? thicknessLabels : branchLabels ?? thicknessLabels}
             preview={selection !== initial.selection}
             bending={action === 'curve'}
@@ -913,7 +1008,9 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
                 ? reason
                 : action === 'move'
                   ? `${deletionIds?.length ? (bridge?.length ? '跨点换墙' : '回齐收墙') : moveLabel} ${Math.abs(distance).toFixed(3)} m · ${reason ?? '松手确认'}`
-                  : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
+                  : action === 'number'
+                    ? `墙厚预览 ${formatWallThickness(selection.wall.thickness)} m · ${reason ?? 'Enter 确认 · Esc 取消'}`
+                    : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
         </span>
       ),
     ),
@@ -967,7 +1064,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               />
             )}
             {/* 平面端点、调厚圆点和平移箭头 */}
-            {resize && (
+            {resize && action !== 'number' && (
               <FaceResizeHandles
                 source={resize}
                 moveOnly={!relation.independent && !thickness}
@@ -1039,7 +1136,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               />
             )}
             {/* 三维端点、调厚圆点和平移箭头 */}
-            {resize && action !== 'curve' && (
+            {resize && action !== 'curve' && action !== 'number' && (
               <FaceResizeHandles
                 source={resize}
                 moveOnly={!relation.independent && !thickness}

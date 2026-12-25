@@ -473,8 +473,9 @@ export function prepareWallCornerMove(
       if (sharedJoins || corner?.chain) {
         /* 补墙改变了原 T 接，按候选的精确端点复核实际接缝，未动的远端继续核对原轮廓 */
         if (segment && (moving.has(candidate.id) || additions.includes(candidate))) {
+          /* 共墙回齐允许异厚 T 接背面过渡，手动切段仍按完整纵边检查 */
           if (
-            !hasFullFaces(candidate, footprint) ||
+            !hasFullFaces(candidate, footprint, !cut) ||
             !hasSegmentJoins(candidate, local, footprint.joinedWallIds)
           )
             return { status: 'invalid' as const, reason: '连接墙过短或接角不完整' }

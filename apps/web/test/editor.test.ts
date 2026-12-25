@@ -1159,6 +1159,147 @@ test('A10-4 内外错台调厚后重开，保护短段直到恢复原厚', /** o
   }
 })
 
+test('A10-5 异厚矩形连续调厚、推墙、拖角、减薄和再推，历史和重开保留原墙', /** 反转存储方向并旋转整组 */ () => {
+  for (const reverse of [false, true]) {
+    const { store, registry, level, operations } = session()
+    const sign = reverse ? -1 : 1
+    /** x、z 是矩形局部坐标，反向样例同时用三四五三角形旋转 */
+    function point(x: number, z: number): [number, number] {
+      return reverse ? [13 + 0.8 * x - 0.6 * z, 17 + 0.6 * x + 0.8 * z] : [x, z]
+    }
+    const points = [point(0, 0), point(6, 0), point(6, 4), point(0, 4)]
+    const walls = points.map(/** start 和 i 指定各墙原始端序与饰面 */ (start, i) => {
+      const end = points[(i + 1) % 4]!
+      return {
+        ...createWallNode({ parentId: level, start: reverse ? end : start, end: reverse ? start : end,
+          thickness: [0.2, 0.15, 0.3, 0.2][i]!, height: 2.7 }),
+        finish: { material: 'oak', face: i }, extra: { key: i },
+      }
+    })
+    expect(store.addNodes(walls).success).toBe(true)
+    const target = walls[0]!
+    const history = [store.getState()]
+    const stop = store.subscribe(/** 每次正式发布收集一次完整快照 */ () => history.push(store.getState()))
+    /** distance 从最新中心线量取，反向存储时抓取另一面 */
+    function resize(distance: number) {
+      const snapshot = store.getState()
+      const { normal } = inspectNode(snapshot.nodes[target.id]!, getSceneLevels(snapshot, registry, level), operations)!.wallMove!.selection
+      return operations.commitWallThickness(snapshot, target.id, reverse ? 'B' : 'A',
+        [normal[0] * sign * distance, normal[1] * sign * distance])
+    }
+    expect(resize(0.05)).toBe(true)
+    expect(operations.commitWallCornerMove(store.getState(), target.id, sign * 0.5)).toBe(true)
+    expect(operations.commitWallJointMove(store.getState(), target.id, reverse ? 'start' : 'end', point(6, 0.75))).toBe(true)
+    const tilted = store.getState()
+    expect(tilted.nodes[target.id]!.thickness).toBeCloseTo(0.3, 12)
+    expect(resize(-0.075)).toBe(true)
+    expect(store.getState().nodes[target.id]).toEqual({ ...tilted.nodes[target.id], thickness: expect.closeTo(0.15, 12) })
+    expect(operations.commitWallCornerMove(store.getState(), target.id, sign * 0.25)).toBe(true)
+    stop()
+    expect(history).toHaveLength(6)
+    for (const wall of walls) {
+      expect(store.getState().nodes[wall.id]).toMatchObject({
+        height: wall.height, finish: wall.finish, extra: wall.extra,
+        thickness: expect.closeTo(wall === target ? 0.15 : wall.thickness, 12),
+      })
+    }
+    expectHistoryRoundTrip(store, history)
+    const restored = openSceneFile(serializeSceneFile(store.getState()), registry)
+    const commands = createEditorOperations(restored, registry, /** 保留原工作层 */ () => level)
+    expect(commands.commitWallCornerMove(restored.getState(), target.id, -sign * 0.25)).toBe(true)
+    const saved = wallDefinition.schema.parse(restored.getState().nodes[target.id])
+    for (const key of ['start', 'end'] as const) {
+      const expected = wallDefinition.schema.parse(tilted.nodes[target.id])[key]
+      expect(saved[key][0]).toBeCloseTo(expected[0], 10)
+      expect(saved[key][1]).toBeCloseTo(expected[1], 10)
+    }
+  }
+})
+
+test('A10-5 局部外墙改厚拖角后可恢复并回齐，跨点只替换旧短段', /** CE 改为斜墙后按新法向减薄 */ () => {
+  const { level, registry, store, operations } = session()
+  for (const z of [-3, 0])
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+  const initial = store.getState()
+  const side = getSceneLevels(initial, registry, level).levelNodes.find(
+    /** node 是从 E 指向 C 的下段 */ (node) => String(node.start) === '0,3' && String(node.end) === '0,0',
+  )!
+  const steps = [initial]
+  const stop = store.subscribe(/** 每次确认只应发布一次 */ () => steps.push(store.getState()))
+  expect(operations.commitWallCornerMove(initial, side.id, -0.5)).toBe(true)
+  const bridge = Object.keys(store.getState().nodes).find(/** id 是新增的 GC */ (id) => !initial.nodes[id])!
+  expect(operations.commitWallThickness(store.getState(), side.id, 'B', [-0.05, 0])).toBe(true)
+  expect(operations.commitWallJointMove(store.getState(), side.id, 'start', [-0.75, 3])).toBe(true)
+  const tilted = store.getState()
+  const scale = -0.03 / Math.hypot(3, 0.25)
+  expect(operations.commitWallThickness(tilted, side.id, 'A', [3 * scale, 0.25 * scale])).toBe(true)
+  expect(store.getState().nodes[side.id]).toEqual({ ...tilted.nodes[side.id], thickness: expect.closeTo(0.24, 12) })
+  expect(operations.commitWallJointMove(store.getState(), side.id, 'start', [-0.5, 3])).toBe(true)
+  const stepped = store.getState()
+  expect(operations.commitWallCornerMove(stepped, side.id, 1)).toBe(true)
+  const crossed = store.getState()
+  expect(crossed.nodes[bridge]).toBeUndefined()
+  expect(crossed.nodes[side.id]).toMatchObject({ thickness: expect.closeTo(0.24, 12), start: [0.5, 3], end: [0.5, 0] })
+  expect(operations.commitWallThickness(crossed, bridge, 'A', [0, 0.05])).toBe(false)
+  expect(operations.commitWallThickness(crossed, side.id, 'A', [-0.02, 0])).toBe(true)
+  expect(operations.commitWallCornerMove(store.getState(), side.id, -0.5)).toBe(true)
+  stop()
+  expect(steps).toHaveLength(9)
+  expect(store.getState().nodes).toEqual({ ...initial.nodes, [side.id]: { ...side, thickness: expect.closeTo(0.2, 12) } })
+  expectHistoryRoundTrip(store, steps)
+})
+
+test('A10-6 共享墙输入原文和双侧预览，等值、非法、取消与过期确认零发布', /** 从共墙当前快照进入数值编辑 */ () => {
+  const { level, upper, store, registry, operations, selection } = session()
+  for (const z of [-3, 0])
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+  const before = store.getState()
+  const levels = getSceneLevels(before, registry, level)
+  const wall = levels.levelNodes.find(/** node 的中心线对应两个矩形共用的 CD */ (node) =>
+    node.type === wallDefinition.type && wallDefinition.schema.parse(node).start[1] === 0 &&
+      wallDefinition.schema.parse(node).end[1] === 0)!
+  const edit = inspectNode(wall, levels, operations)!.resize!
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  edit.startNumber()
+  expect(edit.getSnapshot().numericText).toBe('0.2')
+  expect(edit.start('A', edit.end, 'resize')).toBe(false)
+  for (const text of ['', ' ', 'NaN', '1e309', '1e-999', '0x12', '0', '-1', '9']) {
+    edit.updateNumber(text, true)
+    expect(edit.phase()).toBe('invalid')
+    expect(edit.getSnapshot().numericText).toBe(text)
+  }
+  edit.updateNumber('0.200', true)
+  expect(edit.phase()).toBe('idle')
+  edit.startNumber()
+  edit.updateNumber('0.237')
+  expect(edit.getSnapshot().node.thickness).toBe(0.237)
+  edit.cancel()
+  expect(edit.getSnapshot().node).toBe(wall)
+  selection.level = upper
+  expect(operations.commitWallThickness(before, wall.id, 0.237)).toBe(false)
+  selection.level = level
+  edit.startNumber()
+  edit.updateNumber('0.237')
+  const previews = new Map([...edit.related!].map(/** id 指向两侧四面相接的墙 */ ([id, source]) =>
+    [id, source.getSnapshot().footprint] as const))
+  expect(previews.size).toBe(4)
+  expect(publish).not.toHaveBeenCalled()
+  edit.updateNumber('0.237', true)
+  const after = store.getState()
+  expect(after.nodes[wall.id]).toEqual({ ...wall, thickness: 0.237 })
+  for (const [id, footprint] of previews) {
+    expect(after.nodes[id]).toBe(before.nodes[id])
+    expect(getFloorContext(after, registry).footprints.get(id)).toEqual(footprint)
+  }
+  expect(operations.commitWallThickness(before, wall.id, 0.3)).toBe(false)
+  expect(publish).toHaveBeenCalledTimes(1)
+  stop()
+  expectHistoryRoundTrip(store, [before, after])
+  const restored = openSceneFile(serializeSceneFile(after), registry)
+  expect(restored.getState().nodes[wall.id]!.thickness).toBe(0.237)
+})
+
 test('A7 整边和局部共墙一次提交，重开反推保留各区间 ID 和固定对边', /** 复用矩形工具的拆分与接角，原首段持有扩展字段 */ () => {
   for (const inset of [0, 1]) {
     const { level, registry, store, operations } = session()

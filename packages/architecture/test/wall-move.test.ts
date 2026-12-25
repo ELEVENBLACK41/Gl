@@ -1018,6 +1018,87 @@ test('A8-3 矩形对角线两端都是固定转角，不能按共墙平推', /**
   expect(result).toMatchObject({ status: 'invalid', reason: expect.stringContaining('转角') })
 })
 
+test('A10-5 异厚局部推墙继承共墙厚度，回齐只收兼容短段', /** 反向存储并旋转，分别核对外凸与内收 */ () => {
+  for (const reverse of [false, true]) {
+    /** point 从原矩形局部坐标旋转平移到工作层 */
+    function transform([x, z]: WallNode['start']): WallNode['start'] {
+      return [13 + x * 0.8 - z * 0.6, 17 + x * 0.6 + z * 0.8]
+    }
+    const walls = sharedRectangles().map(/** wall 只改底边与对边厚度，竖直共墙仍为 0.20 m */ (wall) => ({
+      ...wall,
+      id: wall.id === 'main' ? 'shared' : wall.id === 'bottom' ? 'main' : wall.id,
+      start: transform(reverse ? wall.end : wall.start),
+      end: transform(reverse ? wall.start : wall.end),
+      thickness: wall.id === 'bottom' ? 0.3 : wall.id === 'back' ? 0.15 : 0.2,
+    }))
+    if (reverse) walls.reverse()
+    const move = prepare(...walls)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    for (const distance of [-0.5, 0.5]) {
+      const delta = reverse ? -distance : distance
+      const result = move.validate(delta)
+      if (result.status !== 'clear' || !result.addition) throw new Error(result.status)
+      expect(result.addition.thickness).toBe(0.2)
+      expect(result.replacements[0].thickness).toBe(0.3)
+      const stepped = walls.map(/** 按原 ID 还原正式快照 */ (wall) =>
+        result.replacements.find(/** item 为本次实际改动 */ (item) => item.id === wall.id) ?? wall)
+      const back = prepare(...stepped, { ...result.addition, id: 'bridge' })
+      if (back.status !== 'ready') throw new Error(back.reason)
+      expect(back.validate(-delta)).toMatchObject({ status: 'clear', deletionId: 'bridge' })
+      const edited = prepare(...stepped, { ...result.addition, id: 'bridge', thickness: 0.3 })
+      expect(edited).toMatchObject({ status: 'invalid', reason: expect.stringContaining('bridge') })
+    }
+  }
+})
+
+test('A10-5 异厚 T 接临界长度不因旋转或反向存储误拒', /** 内推 0.30 m 时主墙半厚恰好占短墙的一半 */ () => {
+  for (const degrees of [0, 6, 37, 98, 175]) {
+    const angle = degrees * Math.PI / 180
+    const c = Math.cos(angle)
+    const s = Math.sin(angle)
+    /** x、z 为双矩形基准的坐标 */
+    function point(x: number, z: number): WallNode['start'] {
+      return [13 + x * c - z * s, 17 + x * s + z * c]
+    }
+    const corners = [point(0, -3), point(4, -3), point(0, 0), point(4, 0), point(0, 3), point(4, 3)]
+    const edges = [
+      ['AB', 0, 1, 0.2], ['AC', 0, 2, 0.15], ['BD', 1, 3, 0.3], ['CD', 2, 3, 0.2],
+      ['main', 4, 2, 0.3], ['DF', 3, 5, 0.15], ['EF', 4, 5, 0.2],
+    ] as const
+    for (const sign of [1, -1]) {
+      const walls = edges.map(/** a、b 指向原端点，sign 控制存储方向 */ ([id, a, b, thickness]) => ({
+        ...main, id, thickness, start: corners[sign > 0 ? a : b]!, end: corners[sign > 0 ? b : a]!,
+      }))
+      const move = prepare(...walls)
+      if (move.status !== 'ready') throw new Error(move.reason)
+      expect(move.validate(0.3 * sign).status, `${degrees}° / ${sign}`).toBe('clear')
+      expect(move.validate(0.299999 * sign).status).toBe('invalid')
+      expect(move.validate(0.300001 * sign).status).toBe('clear')
+    }
+  }
+})
+
+test('A10-5 主墙让开时仍复核邻墙外角和拖角后的远端收口', /** 右墙厚 0.15 m，主墙厚 0.30 m，远端横墙厚 0.20 m */ () => {
+  const a = { ...main, thickness: 0.3 }
+  const b = { ...side, thickness: 0.15 }
+  const block = obstacle(4.06, -0.39)
+  const push = prepare(a, b, left, back, block)
+  if (push.status !== 'ready') throw new Error(push.reason)
+  expect(push.validate(-0.5)).toMatchObject({ status: 'conflict', wallId: b.id, nodeId: block.id })
+  expect(push.validate(-0.1).status).toBe('clear')
+  const other: WallNode = { ...main, id: 'other', start: [4.106, 3.09], end: [4.106, 4], thickness: 0.01 }
+  const joint = jointMove('end', a, b, left, back, other)!
+  const result = joint.validate([2.5, 0])
+  if (result.status !== 'conflict') throw new Error(result.status)
+  expect(result.nodeId).toBe(other.id)
+  const bounds = getAxisAlignedBounds(wallDefinition.getFloorPlacementVolume(other)!)
+  for (const node of [...result.replacements, back]) {
+    const volume = wallDefinition.getFloorPlacementVolume(node, result.footprints.get(node.id))!
+    expect(overlapsFloorVolumes(bounds, getAxisAlignedBounds(volume))).toBe(node.id === back.id)
+  }
+  expect(joint.validate([3.9, 0]).status).toBe('clear')
+})
+
 test('A9-4 齐平外墙只推选中段，两向补墙且固定同轴邻段', /** 共墙竖直，左下边向下外推、向上内收 */ () => {
   for (const reverse of [false, true]) {
     const walls = sharedRectangles().map(/** 选中左侧底边 */ (wall) => ({

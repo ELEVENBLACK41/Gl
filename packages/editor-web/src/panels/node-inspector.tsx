@@ -1,5 +1,5 @@
 /** 选中构件共用的属性侧栏，字段和编辑内容由宿主提供 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { ChevronDownIcon, XIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
@@ -10,21 +10,23 @@ import {
 } from '@gl/ui-web/components/collapsible'
 import { Fragment, type ReactNode, useState } from 'react'
 
-/** title 是分组标题，children 是可编辑行，fields 按传入顺序显示只读值 */
+/** title 是分组标题，children 是独立编辑行，fields 按原顺序显示读数或原位编辑控件 */
 export function NodePropertyGroup({
   title,
   fields,
   children,
 }: {
   title: string
-  fields: Record<string, string>
+  fields: Record<string, ReactNode>
   children?: ReactNode
 }) {
   return (
     <section className="border-t border-border p-3">
       <h3 className="mb-3 flex justify-between font-medium">
         {title}
-        {!children && <span className="text-muted-foreground">只读</span>}
+        {!children && Object.values(fields).every(/** 字符串为只读量测 */ (value) => typeof value === 'string') && (
+          <span className="text-muted-foreground">只读</span>
+        )}
       </h3>
       {children}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-3 text-muted-foreground">

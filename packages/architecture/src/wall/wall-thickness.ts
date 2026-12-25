@@ -309,10 +309,20 @@ export function createWallThicknessValidator(
     /* 轴向墙直接取坐标分量，斜墙才需吸收两项投影相消及内收至中心线的舍入误差 */
     const roundoff =
       nx === 0 || nz === 0 ? 0 : 4 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(z))
-    if (thickness === wall.thickness || (Number.isFinite(change) && Math.abs(change) <= roundoff))
+    if (Number.isFinite(change) && Math.abs(change) <= roundoff)
       return { status: 'unchanged' as const }
+    return validateThickness(thickness, roundoff)
+  }
+
+  /** thickness 是目标墙厚（米），roundoff 仅用于手柄投影，数值输入不经过位移反算或吸附 */
+  function validateThickness(thickness: number, roundoff = 0): ThicknessResult {
+    if (thickness === wall.thickness) return { status: 'unchanged' }
     if (!Number.isFinite(thickness) || thickness <= roundoff)
       return { status: 'invalid' as const, reason: '墙厚必须是大于零的有限数值' }
+    /* 三维墙面按单精度半厚生成顶点，只校验可表示范围，正式尺寸保留输入精度 */
+    const half = Math.fround(thickness / 2)
+    if (!Number.isFinite(half) || half === 0)
+      return { status: 'invalid', reason: '墙厚超出三维可显示范围' }
 
     /* 墙轴不动时，加厚也可能让端盖与弧墙形成偏心续接 */
     const candidate = { ...wall, thickness }
@@ -324,6 +334,8 @@ export function createWallThicknessValidator(
   return {
     status: 'ready' as const,
     validate,
+    /** value 为直墙输入框中的原始数值，弧墙保留已有手柄 */
+    validateValue: wall.curveOffset ? undefined : (value: number) => validateThickness(value),
     neighbors: 'neighbors' in edit ? edit.neighbors : undefined,
   }
 }

@@ -1,12 +1,12 @@
-/** 管理选中构件的侧面、端点或弯曲拖动，合并指针输入并向两侧和属性面板发布同一份预览 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/** 管理选中构件的侧面数值输入、手柄和端点拖动，向两侧和属性面板发布同一份预览 */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, resolveFloorAlignment, type SceneSnapshot, snapPointToGrid } from '@gl/core'
 import type { PlanScreenDistance } from '@gl/viewer-web'
 import { useEffectEvent, useLayoutEffect, useSyncExternalStore } from 'react'
 import { createStore } from 'zustand/vanilla'
 import { listenForSnappingShortcuts } from '../snapping/snapping-shortcuts'
-import type { PlacementSnapping, useNodePlacement } from './use-node-placement'
+import { parsePlacementNumber, type PlacementSnapping, type useNodePlacement } from './use-node-placement'
 
 /** 先按同一套吸附规则确定落点，再按手势阶段生成预览或复核提交 */
 type EndpointDistance = () => PlanScreenDistance | undefined
@@ -25,7 +25,7 @@ type Endpoint = 'start' | 'end'
 type Action = 'resize' | 'move'
 type Display = { node: SceneSnapshot['nodes'][string]; reason?: string; conflictId?: string }
 
-/** initial 为正式显示，prepare 和 confirm 负责侧面编辑，prepareEndpoint 和 prepareCurve 准备端点与弯曲，snapMove 让法向位移使用网格步长 */
+/** initial 为正式显示，prepare 和 confirm 负责侧面编辑，prepareEndpoint 和 prepareCurve 准备端点与弯曲，snapMove 控制平移吸附，numeric 直接接收目标尺寸 */
 export function createFaceResize<T extends Display>(
   initial: T,
   prepare: (face: ResizeFace, action: Action) => (distance: number) => T,
@@ -36,11 +36,17 @@ export function createFaceResize<T extends Display>(
     confirm: (distance: number) => void
   },
   snapMove: boolean | { alignment: number } = false,
+  numeric?: {
+    initial: number
+    evaluate: (value: number) => T
+    commit: (value: number) => boolean
+  },
 ) {
   const store = createStore<
-    T & { face?: ResizeFace; action?: Action | 'endpoint' | 'curve'; endpoint?: Endpoint }
+    T & { face?: ResizeFace; action?: Action | 'endpoint' | 'curve' | 'number'; endpoint?: Endpoint; numericText?: string }
   >(/** 初始不占用手势 */ () => initial)
   let active:
+    | { action: 'number'; release: () => void }
     | { face: ResizeFace; action: Action; release: () => void; evaluate: (distance: number) => T }
     | {
         action: 'curve'
@@ -69,6 +75,26 @@ export function createFaceResize<T extends Display>(
     active = { face, action, release, evaluate: prepare(face, action) }
     store.setState({ ...initial, face, action }, true)
     return true
+  }
+
+  /** 从原始尺寸开始输入，和拖动互斥，取消时共用 end 清理整组预览 */
+  function startNumber() {
+    if (active || !numeric) return
+    active = { action: 'number', release: end }
+    store.setState({ ...initial, action: 'number', numericText: String(numeric.initial) }, true)
+  }
+
+  /** text 保留输入原文，confirm 只在确认时复核并提交，非法输入保留在原位供修改 */
+  function updateNumber(text: string, confirm = false) {
+    if (active?.action !== 'number' || !numeric) return
+    const value = parsePlacementNumber(text)
+    const next = value === undefined ? { ...initial, reason: '请输入有效数值' } : numeric.evaluate(value)
+    if (confirm && value !== undefined && !next.reason) {
+      if (value === numeric.initial || numeric.commit(value)) return end()
+      store.setState({ ...initial, action: 'number', numericText: text, reason: '构件或楼层已变化，请重新选择' }, true)
+      return
+    }
+    store.setState({ ...next, action: 'number', numericText: text }, true)
   }
 
   /** release 归还中点手柄的指针捕获，预览和确认共用按下时的投影基准 */
@@ -126,7 +152,7 @@ export function createFaceResize<T extends Display>(
 
   /** measure 使用冻结的视口投影，free 指定是否临时关闭吸附 */
   function move(measure: () => number | null, free = false) {
-    if (!active || active.action === 'endpoint') return
+    if (!active || active.action === 'endpoint' || active.action === 'number') return
     const { evaluate, action } = active
     if (snapMove && action === 'move') lastMove = { measure, free }
     schedule(
@@ -150,7 +176,7 @@ export function createFaceResize<T extends Display>(
         latest = undefined
         const handle = active.action === 'endpoint'
           ? { endpoint: active.endpoint }
-          : active.action === 'curve' ? {} : { face: active.face }
+          : 'face' in active ? { face: active.face } : {}
         store.setState({ ...next, ...handle, action: active.action }, true)
       },
     )
@@ -167,13 +193,15 @@ export function createFaceResize<T extends Display>(
     frame = undefined
     latest = undefined
     store.setState(initial, true)
-    if (distance === null || gesture.action === 'endpoint') return
+    if (distance === null || gesture.action === 'endpoint' || gesture.action === 'number') return
     if (gesture.action === 'curve') gesture.confirm(distance)
     else confirm(gesture.face, gesture.action === 'move' ? moveDistance(distance, free) : distance, gesture.action)
   }
 
   return {
     start,
+    startNumber,
+    updateNumber,
     startCurve,
     /** settings 跟随摆放档位，静止切换时从上一原始落点重算 */
     setSnapping(settings: PlacementSnapping) {
