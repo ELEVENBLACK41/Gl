@@ -2300,6 +2300,89 @@ test('S3-2b 贴面圆盘只穿过宿主本身，前墙遮挡时让出拾取', as
   await expect(handles.last()).toBeVisible()
 })
 
+/** page 选中两个矩形共用的 CD，核对两侧收口、对墙、取消和单步历史 */
+test('S3-A10-4 共墙双侧调厚，七个 ID 保持不变', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    AB: { start: [-2, -3], end: [2, -3] },
+    AC: { start: [-2, -3], end: [-2, 0] },
+    BD: { start: [2, -3], end: [2, 0] },
+    CD: { start: [-2, 0], end: [2, 0] },
+    CE: { start: [-2, 0], end: [-2, 3] },
+    DF: { start: [2, 0], end: [2, 3] },
+    EF: { start: [-2, 3], end: [2, 3] },
+  })
+  const scene = page.getByLabel('3D 视图')
+  /** 以正式 ID 读取所有墙带，避免受预览绘制顺序影响 */
+  function outlines() {
+    return plan.locator('[data-plan-node-id] path').evaluateAll(
+      /** paths 只含当前楼层墙体 */ (paths) => Object.fromEntries(paths.map(
+        /** path 的父组持有墙 ID */ (path) => [path.parentElement!.getAttribute('data-plan-node-id')!, path.getAttribute('d')],
+      )),
+    )
+  }
+  await plan.locator('[data-plan-node-id="CD"]').click()
+  const original = await outlines()
+  for (const view of [plan, scene]) {
+    const grip = view.locator(view === plan ? '[data-resize-face="A"]' : '[data-resize-face="B"]')
+    await expect(grip).toBeVisible()
+    const box = (await grip.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x, y + (view === plan ? 6 : -6), { steps: 3 })
+    await expect(page.getByRole('status').filter({ hasText: '墙厚预览' })).toContainText('松手确认')
+    await expect(scene.getByText(/^仅更新接缝/)).toHaveCount(4)
+    const preview = await outlines()
+    expect(Object.keys(preview).sort()).toEqual(['AB', 'AC', 'BD', 'CD', 'CE', 'DF', 'EF'])
+    for (const id of ['AC', 'BD', 'CD', 'CE', 'DF']) expect(preview[id]).not.toBe(original[id])
+    for (const id of ['AB', 'EF']) expect(preview[id]).toBe(original[id])
+    if (view === plan) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    if (view === scene) {
+      await expect.poll(outlines).toEqual(preview)
+      await page.getByRole('button', { name: '撤销', exact: true }).click()
+    }
+    await expect.poll(outlines).toEqual(original)
+  }
+})
+
+/** page 先画外凸 0.5 m 的双矩形，短墙加厚后再选 GH 检查回齐保护 */
+test('S3-A10-4 短墙可以独立调厚，异厚时保留短墙并说明原因', async ({ page }) => {
+  await page.goto('/editor')
+  await page.getByRole('button', { name: 'Split' }).click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  for (const [x, y] of [[177, 343], [319, 450], [159, 450], [319, 557]] as const)
+    await plan.click({ position: { x, y } })
+  await page.keyboard.press('Escape')
+  await plan.click({ position: { x: 168, y: 450 } })
+  const panel = page.locator('[data-inspector-node-id]')
+  await expect(panel.locator('dd').nth(1)).toHaveText('0.50 m')
+  const id = (await panel.getAttribute('data-inspector-node-id'))!
+  const path = plan.locator(`[data-plan-node-id="${id}"] path`)
+  const original = (await path.getAttribute('d'))!
+  const a = (await plan.locator('[data-resize-face="A"]').boundingBox())!
+  const b = (await plan.locator('[data-resize-face="B"]').boundingBox())!
+  const x = a.x + a.width / 2
+  const y = a.y + a.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x, y + Math.sign(a.y - b.y) * 4, { steps: 2 })
+  await expect(page.getByRole('status').filter({ hasText: '墙厚预览' })).toContainText('松手确认')
+  await page.mouse.up()
+  await expect(path).not.toHaveAttribute('d', original)
+  await plan.click({ position: { x: 159, y: 505 } })
+  await expect(panel).toContainText(id)
+  await expect(panel).toContainText('厚度不同')
+  await expect(plan.locator('[data-move-face]')).toHaveCount(0)
+  await expect(plan.locator('[data-plan-node-id]')).toHaveCount(8)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(path).toHaveAttribute('d', original)
+})
+
 for (const shape of ['T', 'X'] as const) {
   /** page 用正式分段从两侧调厚左段，右段只在 T 接背面有异厚过渡 */
   test(`S3-A10-3 ${shape} 分支调厚只改目标段，取消与撤销恢复接缝`, async ({ page }) => {

@@ -318,7 +318,9 @@ export function prepareWallSegmentMove(
   for (const side of [shared, ...group.neighbors, ...group.fixed]) {
     const geometry = getWallGeometry(side)
     if (!geometry) return
-    if (side.thickness !== wall.thickness)
+    /* 调厚后反向拖回可能残留浮点尾差，收段只容许数值舍入，不使用几何接触容差 */
+    const rounding = 4 * Number.EPSILON * Math.max(side.thickness, wall.thickness)
+    if (Math.abs(side.thickness - wall.thickness) > rounding)
       return { status: 'invalid' as const, blockedId: side.id, reason: `墙段 ${side.id} 与主墙厚度不同，不能自动收段` }
     if (side === short) continue
     const [x, z] = geometry.normal

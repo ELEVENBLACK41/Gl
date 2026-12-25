@@ -404,6 +404,68 @@ test('A10-3 矩形对角线独立调厚，不能把转角锁定当作调厚限�
   expect(edit.validate('A', [0, 5]).status).toBe('invalid')
 })
 
+/** offset 指定下方矩形左墙的横坐标，正值内收，负值外凸 */
+function doubleRectangle(offset: number) {
+  const base = scene([Math.max(0, offset), 0], [4, 0])
+  /** start 与 end 为同层等高直墙的正式端点 */
+  function edge(start: FloorPlanPoint, end: FloorPlanPoint) {
+    return createWallNode({ start, end, parentId: base.level, height: base.wall.height })
+  }
+  const top = edge([0, -3], [4, -3])
+  const upper = edge([0, 0], [0, -3])
+  const lower = edge([offset, 3], [offset, 0])
+  const short = offset ? [edge([0, 0], [offset, 0])] : []
+  const sides = [edge([4, -3], [4, 0]), top, upper, lower, edge([4, 0], [4, 3]), edge([4, 3], [offset, 3]), ...short]
+  expect(base.store.addNodes(sides).success).toBe(true)
+  return { ...base, top, upper, lower, short, sides }
+}
+
+test('A10-4 外墙调厚按起终点排列邻墙', /** 先建终点侧的 BD，起点邻墙仍为 AC */ () => {
+  const { store, registry, top, upper } = doubleRectangle(0)
+  const edit = createWallThicknessValidator(top.id, store.getState(), registry)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  expect(edit.neighbors?.[0]?.id).toBe(upper.id)
+})
+
+test('A10-4 双矩形整边共墙两侧各减 0.05 m，原墙轴与对边固定', /** CD 外拉 0.05 m 后两侧净深均为 2.75 m */ () => {
+  const { prepare, wall, upper, lower, top } = doubleRectangle(0)
+  const result = prepare()('A', [0, 0.05])
+  if (result.status !== 'clear' || !result.footprints) throw new Error(result.status)
+  expect(result.candidate).toEqual({ ...wall, thickness: expect.closeTo(0.3) })
+  expect(result.footprints.has(top.id)).toBe(false)
+  for (const side of [upper, lower]) {
+    const selection = getWallSelection(side, result.footprints.get(side.id))!
+    expect(selection.faces.map(/** face 按内外侧读数排序 */ (face) => face.length).sort()).toEqual([
+      expect.closeTo(2.75, 10), expect.closeTo(3.1, 10),
+    ])
+  }
+})
+
+test('A10-4 齐平与内外错台逐边验收，短墙受阻后可回拖', /** 对照双矩形基准的七面或八面墙 */ () => {
+  for (const offset of [0, -0.5, 0.5]) {
+    const { store, registry, wall, sides, short } = doubleRectangle(offset)
+    const walls = [wall, ...sides]
+    for (const node of walls) {
+      const before = store.getState()
+      const edit = createWallThicknessValidator(node.id, before, registry)
+      if (edit.status !== 'ready') throw new Error(edit.reason)
+      const [x, z] = getWallGeometry(node)!.normal
+      if (node === short[0]) expect(edit.validate('A', [4 * x, 4 * z]).status).toBe('invalid')
+      const result = edit.validate('B', [-0.05 * x, -0.05 * z])
+      if (result.status !== 'clear' || !result.footprints) throw new Error(result.status)
+      expect(store.updateNode(node.id, { thickness: result.candidate.thickness })).toBe(true)
+      const after = store.getState()
+      const original = getFloorContext(before, registry).footprints
+      const saved = getFloorContext(after, registry).footprints
+      for (const side of walls) {
+        if (side !== node) expect(after.nodes[side.id]).toBe(before.nodes[side.id])
+        expect(result.footprints.get(side.id) ?? original.get(side.id)).toEqual(saved.get(side.id))
+      }
+      expect(store.undo()).toBe(true)
+    }
+  }
+})
+
 test('斜墙反向存储时 A/B 交换，沿同一物理法向外拉结果相同', /** 3-4-5 直墙单位法向为 [-0.8, 0.6] */ () => {
   const forward = scene([0, 0], [3, 4]).prepare()
   const reverse = scene([3, 4], [0, 0]).prepare()

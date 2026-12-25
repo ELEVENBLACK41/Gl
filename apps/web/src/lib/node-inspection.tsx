@@ -349,7 +349,8 @@ function createCornerResize(
   operations: ReturnType<typeof createEditorOperations>,
 ) {
   const wall = initial.selection.wall
-  const neighbors = new Set(corner?.neighbors ?? thickness?.neighbors)
+  const neighbors = new Set(corner?.neighbors)
+  for (const side of thickness?.neighbors ?? []) neighbors.add(side)
   for (const joint of [joints.start, joints.end]) {
     for (const other of joint?.related ?? []) neighbors.add(other)
   }
@@ -479,19 +480,17 @@ function createCornerResize(
     corner?.alignment === undefined ? false : { alignment: corner.alignment },
   )
   const related = new Map<string, MeshPreviewSource>()
-  for (const [index, neighbor] of [...neighbors].entries()) {
+  for (const neighbor of neighbors) {
     const original = { node: neighbor }
     const hidden = { node: neighbor, hidden: true }
     related.set(neighbor.id, {
       subscribe: source.subscribe,
-      /** 每个入口固定按下时的端序，取消或几何无效时恢复正式节点 */
+      /** 推墙和调厚使用不同邻墙集合，按正式 ID 订阅，取消或未参与时恢复原墙 */
       getSnapshot: () => {
         const state = source.getSnapshot()
         if (state.deletionIds?.includes(neighbor.id)) return hidden
-        return (
-          (state.jointPreview ? state.jointPreview.get(neighbor.id) : state.linked?.[index]) ??
-          original
-        )
+        if (state.jointPreview) return state.jointPreview.get(neighbor.id) ?? original
+        return state.linked?.find(/** side 只匹配本次候选 */ (side) => side.node.id === neighbor.id) ?? original
       },
     })
   }
@@ -646,18 +645,17 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     ? undefined
     : { start: joints.start?.moving, end: joints.end?.moving }
   /* T/X 接的多面邻墙共用一个接点，按选中时的原 ID 标明动作，避免每帧扫描文档 */
-  const linkedWalls = thickness?.neighbors ?? (
+  const linkedWalls =
     corner?.status === 'ready'
       ? corner.neighbors
-      : joints.start || joints.end
+      : thickness?.neighbors ?? (joints.start || joints.end
         ? [joints.start?.related[0], joints.end?.related[0]].filter(
             /** side 只列活动端的直接邻墙 */ (side): side is WallNode => !!side,
           )
-        : undefined
-  )
+        : undefined)
   const roles = corner?.status === 'ready' ? corner.roles : undefined
   /* 分支调厚不沿用推墙的伸缩关系，对角线两端的四面邻墙也按正式编号区分 */
-  const thicknessLabels = thickness && (roles || corner?.status !== 'ready')
+  const thicknessLabels = thickness && (roles || corner?.status !== 'ready' || corner.segment || thickness.neighbors.length > 2)
     ? thickness.neighbors.map(/** side 的节点字段保持不变 */ (side) =>
         `仅更新接缝 · ${getWallTitle(levels.snapshot, side.id)}`)
     : undefined
@@ -882,7 +880,8 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           <WallSelectionInfo
             selection={selection}
             relation={relation}
-            linked={linked?.map(/** side 为当前帧的联动墙 */ (side) => side.node) ?? linkedWalls}
+            linked={linked?.map(/** side 为当前帧的联动墙 */ (side) => side.node) ??
+              (action === 'resize' ? thickness?.neighbors : linkedWalls)}
             branchLabels={action === 'endpoint' ? undefined : action === 'resize'
               ? thicknessLabels : branchLabels ?? thicknessLabels}
             preview={selection !== initial.selection}

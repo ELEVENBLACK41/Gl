@@ -1078,6 +1078,87 @@ test('A6 未拆贯通墙仅接缝更新，提交保留原节点引用', /** 即�
   }
 })
 
+test('A10-4 局部共墙和四格逐段调厚，接缝按 ID 预览，对边与同轴余段不改厚', /** 包含左侧分界高低不同的四格 */ () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', /** callback 在下一帧刷新手柄 */ (callback: () => void) => setTimeout(callback, 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  try {
+    for (const divide of [0, 2, 3]) {
+      const { level, registry, store, operations } = session()
+      const rooms = divide
+        ? [[0, 0, 4, divide], [0, divide, 4, 6], [4, 0, 8, 3], [4, 3, 8, 6]]
+        : [[0, 0, 4, 3], [4, 1, 8, 2]]
+      for (const [x, z, u, v] of rooms)
+        expect(operations.commitTwoPointDrawing(rectangleTool, level, [x!, z!], [u!, v!])).toBeNull()
+      const before = store.getState()
+      const levels = getSceneLevels(before, registry, level)
+      const walls = levels.levelNodes.filter(/** node 只取正式墙 */ (node) => node.type === wallDefinition.type)
+      expect(walls).toHaveLength(divide ? (divide === 3 ? 12 : 13) : 9)
+      for (const node of walls) {
+        const drag = inspectNode(node, levels, operations)!.resize!
+        expect(drag.start('A', drag.end, 'resize')).toBe(true)
+        drag.move(/** 法向外拉 5 cm */ () => 0.05)
+        vi.advanceTimersByTime(16)
+        expect(drag.phase()).toBe('dragging')
+        const previews = new Map<string, unknown>()
+        for (const side of walls) {
+          const preview = (node === side ? drag : drag.related?.get(side.id))?.getSnapshot()
+          if (preview) expect(preview.node.id).toBe(side.id)
+          previews.set(side.id, preview?.footprint ?? levels.footprints.get(side.id))
+        }
+        expect(store.getState()).toBe(before)
+        drag.end(0.05)
+        const after = store.getState()
+        const saved = getSceneLevels(after, registry, level)
+        expect(after.nodes[node.id]).toEqual({ ...node, thickness: expect.closeTo(0.3, 12) })
+        for (const side of walls) {
+          if (side.id !== node.id) expect(after.nodes[side.id]).toBe(before.nodes[side.id])
+          expect(saved.footprints.get(side.id)).toEqual(previews.get(side.id))
+        }
+        expect(store.undo()).toBe(true)
+        expect(store.getState()).toBe(before)
+      }
+    }
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+test('A10-4 内外错台调厚后重开，保护短段直到恢复原厚', /** offset 指定 CE 推出或推入半米 */ () => {
+  for (const offset of [-0.5, 0.5]) {
+    const { level, registry, store, operations } = session()
+    for (const z of [-3, 0])
+      expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+    const initial = store.getState()
+    const side = getSceneLevels(initial, registry, level).levelNodes.find(
+      /** node 定位从 E 到 C 的左下段 */ (node) => String(node.start) === '0,3' && String(node.end) === '0,0',
+    )!
+    expect(operations.commitWallCornerMove(initial, side.id, offset)).toBe(true)
+    const stepped = store.getState()
+    const id = Object.keys(stepped.nodes).find(/** 只新增一面短墙 */ (key) => !initial.nodes[key])!
+    const short = wallDefinition.schema.parse(stepped.nodes[id])
+    const delta = 0.05 * Math.sign(short.end[0] - short.start[0])
+    expect(operations.commitWallThickness(stepped, id, 'A', [0, delta])).toBe(true)
+    const edited = store.getState()
+    expect(edited.nodes[id]!.thickness).toBeCloseTo(0.3, 12)
+    expectHistoryRoundTrip(store, [initial, stepped, edited])
+    const restored = openSceneFile(serializeSceneFile(edited), registry)
+    const commands = createEditorOperations(restored, registry, /** 重开保留原工作层 */ () => level)
+    const before = restored.getState()
+    for (const distance of [-offset, -2 * offset])
+      expect(commands.commitWallCornerMove(before, side.id, distance)).toBe(false)
+    expect(restored.getState()).toBe(before)
+    expect(restored.undo()).toBe(false)
+    expect(commands.commitWallThickness(before, id, 'B', [0, delta])).toBe(true)
+    const compatible = restored.getState()
+    expect(commands.commitWallCornerMove(compatible, side.id, -offset)).toBe(true)
+    expect(restored.getState().nodes).toEqual(initial.nodes)
+    expect(restored.undo()).toBe(true)
+    expect(restored.getState()).toBe(compatible)
+  }
+})
+
 test('A7 整边和局部共墙一次提交，重开反推保留各区间 ID 和固定对边', /** 复用矩形工具的拆分与接角，原首段持有扩展字段 */ () => {
   for (const inset of [0, 1]) {
     const { level, registry, store, operations } = session()
