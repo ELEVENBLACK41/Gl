@@ -1,5 +1,5 @@
 /** 从最新正式快照复核编辑意图，确认后只发布一次 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import {
   createWallCurveValidator,
@@ -497,9 +497,13 @@ export function createEditorOperations(
     const result = move.validate(distance)
     if (result.status !== 'clear') return false
     /* 正式 ID 只在松手复核通过后分配，保留领域选择的续接饰面 */
-    const { addition, deletionId, replacements } = result
-    const additions = addition ? [{ ...addition, id: createWallNode(addition).id }] : []
-    return sceneStore.applyNodeChanges(additions, replacements, deletionId ? [deletionId] : []).success
+    const { deletionIds, replacements } = result
+    const additions = result.additions.map(
+      /** 每面连接墙保留其方向与饰面，只替换临时身份 */ (addition) => ({
+        ...addition, id: createWallNode(addition).id,
+      }),
+    )
+    return sceneStore.applyNodeChanges(additions, replacements, deletionIds).success
   }
 
   return {

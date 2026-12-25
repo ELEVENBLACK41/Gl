@@ -1,5 +1,5 @@
 /** 为宿主注册的构件提供属性编辑、量测和双视口标记 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import {
   collectWallSnapTargets,
@@ -295,8 +295,8 @@ function WallCurveEditor({
 
 type WallDisplay = {
   node: SceneSnapshot['nodes'][string]
-  bridge?: { node: WallNode; footprint: FloorPlanPolygon }
-  deletionId?: string
+  bridge?: readonly { node: WallNode; footprint: FloorPlanPolygon }[]
+  deletionIds?: readonly string[]
   jointPreview?: ReadonlyMap<string, ReturnType<MeshPreviewSource['getSnapshot']>>
   linked?: readonly { node: WallNode; footprint?: FloorPlanPolygon; stroke?: string }[]
   footprint?: FloorPlanPolygon
@@ -359,28 +359,31 @@ function createCornerResize(
       /* 收段会改变替换列表，按原 ID 恢复面板与联动订阅顺序 */
       const linked = corner!.segment
         ? corner!.neighbors
-            .filter(/** 待删节点另行隐藏 */ (side) => side.id !== result.deletionId)
+            .filter(/** 待删节点另行隐藏 */ (side) => !result.deletionIds.includes(side.id))
             .map(
               /** 按原墙身份匹配本帧轮廓 */ (side) =>
                 affected.find(/** item 是当前接角候选 */ (item) => item.id === side.id)!,
             )
         : affected
-      const bridge = result.addition
-        ? { node: result.addition, footprint: result.footprints.get(result.addition.id)! }
-        : undefined
+      const bridge = result.additions.map(
+        /** 两侧视口按临时 ID 取同一轮的连接墙轮廓 */ (node) => ({
+          node, footprint: result.footprints.get(node.id)!,
+        }),
+      )
       const footprint = result.footprints.get(node.id)
       const selection = getWallSelection(node, footprint, corner!.segment ? undefined : ids)
       if (!selection) return { ...initial, reason: '无法计算接角尺寸' }
       const conflict = result.status === 'conflict' ? result : undefined
+      const blockedBridge = bridge.some(/** 任一端受阻都取消整组提交 */ (item) => item.node.id === conflict?.wallId)
       const reason = conflict
-        ? `${conflict.wallId === node.id ? '主墙' : conflict.wallId === bridge?.node.id ? '连接墙' : '邻墙'}受阻 · ${conflict.reason}，请回拖`
+        ? `${conflict.wallId === node.id ? '主墙' : blockedBridge ? '连接墙' : '邻墙'}受阻 · ${conflict.reason}，请回拖`
         : undefined
       return {
         node,
         selection,
         footprint,
         bridge,
-        deletionId: result.deletionId,
+        deletionIds: result.deletionIds,
         distance,
         reason,
         conflictId: conflict?.nodeId,
@@ -476,7 +479,7 @@ function createCornerResize(
       /** 每个入口固定按下时的端序，取消或几何无效时恢复正式节点 */
       getSnapshot: () => {
         const state = source.getSnapshot()
-        if (state.deletionId === neighbor.id) return hidden
+        if (state.deletionIds?.includes(neighbor.id)) return hidden
         return (
           (state.jointPreview ? state.jointPreview.get(neighbor.id) : state.linked?.[index]) ??
           original
@@ -575,13 +578,18 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         : undefined
   const roles = corner?.status === 'ready' ? corner.roles : undefined
   const segment = corner?.status === 'ready' && corner.segment
+  const moveLabel = segment && corner.middle
+    ? corner.alignment ? '中段推移' : '中段推移并补两端'
+    : segment && !corner.alignment ? '单段推移并补墙' : '墙体平移'
   const segmentIssue =
     corner?.status === 'invalid' && 'blockedId' in corner ? corner.reason : undefined
   const branchLabels =
-    segment && corner.cutEnd
-      ? corner.neighbors.length === 1
-        ? ['切点邻段固定']
-        : ['墙角邻墙伸缩', '切点邻段固定']
+    segment && corner.middle
+      ? ['起点邻段固定', '终点邻段固定', '起点连接墙', '终点连接墙']
+      : segment && corner.cutEnd
+      ? corner.neighbors.length === (corner.alignment ? 2 : 1)
+        ? ['切点邻段固定', '连接墙伸缩']
+        : ['墙角邻墙伸缩', '切点邻段固定', '连接墙伸缩']
       : segment
         ? ['底边伸缩', '共墙联动', '邻段固定', '连接墙伸缩']
         : roles &&
@@ -804,7 +812,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         conflictId,
         action,
         snapLabel,
-        deletionId,
+        deletionIds,
         bridge,
         distance = 0,
       }) => (
@@ -819,7 +827,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               : reason && selection === initial.selection
                 ? reason
                 : action === 'move'
-                  ? `${deletionId ? (bridge ? '跨点换墙' : '回齐收墙') : segment && !corner.alignment ? '单段推移并补墙' : '墙体平移'} ${Math.abs(distance).toFixed(3)} m · ${reason ?? '松手确认'}`
+                  ? `${deletionIds?.length ? (bridge?.length ? '跨点换墙' : '回齐收墙') : moveLabel} ${Math.abs(distance).toFixed(3)} m · ${reason ?? '松手确认'}`
                   : `墙厚预览 ${selection.wall.thickness.toFixed(3)} m · ${reason ?? '松手确认'}`}
         </span>
       ),
@@ -836,15 +844,16 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           bridge,
         }) => (
           <>
-            {bridge && (
+            {bridge?.map(/** node 和 footprint 按原端序配对 */ ({ node, footprint }) => (
               <polygon
-                data-wall-bridge={bridge.node.id}
-                points={bridge.footprint.outer.join(' ')}
+                key={node.id}
+                data-wall-bridge={node.id}
+                points={footprint.outer.join(' ')}
                 fill={reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)'}
                 fillOpacity={0.55}
                 pointerEvents="none"
               />
-            )}
+            ))}
             {/* 墙带斜线、端点和长度标注 */}
             <WallPlanSelection
               selection={selection}
@@ -905,7 +914,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         }) => (
           <>
             {/* 临时连接墙不参与三维拾取 */}
-            {bridge && <WallRenderer node={bridge.node} footprint={bridge.footprint} preview />}
+            {bridge?.map(/** node 的临时 ID 在本次拖动中保持稳定 */ ({ node, footprint }) => (
+              /** 连接墙共用正式渲染器的接角几何 */
+              <WallRenderer key={node.id} node={node} footprint={footprint} preview />
+            ))}
             {/* 端点网格沿用楼层局部坐标 */}
             {grid && (
               <PlacementGrid

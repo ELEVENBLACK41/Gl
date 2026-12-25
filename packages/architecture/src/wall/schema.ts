@@ -1,5 +1,5 @@
 /** 定义直墙与独立弧墙共用的节点字段及单墙尺寸约束 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { BaseNodeSchema } from '@gl/core/schema'
 import { z } from 'zod'
@@ -17,6 +17,11 @@ export const WallNodeSchema = BaseNodeSchema.extend({
   end: z.tuple([z.number(), z.number()]),
   thickness: z.number().positive(),
   height: z.number().positive(),
+  /** 记录分段推移时的来源及同批补墙数，仅用于识别候选，收段仍要复核真实接点 */
+  cutBridge: z.object({
+    sourceId: z.string().min(1),
+    count: z.union([z.literal(1), z.literal(2)]),
+  }).strict().optional(),
   /* 有向弦右侧为正，缺省或零表示直墙，单位为米 */
   curveOffset: z.number().optional(),
 }).refine(

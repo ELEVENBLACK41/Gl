@@ -1,5 +1,5 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { createWallCurveValidator, createWallNode, type WallNode, wallDefinition } from '@gl/architecture'
 import {
@@ -1349,7 +1349,7 @@ test('A9-6a 双矩形任一边单切后，其余六面墙仍可推移', /** 横�
   }
 })
 
-test('A9-6a、A9-6b 底边等分后推未切墙及首尾段，切点与历史身份不变', /** 从截图对应双矩形切割并重开，逐墙独立验收 */ () => {
+test('A9-6a、A9-6b、A9-6c 底边等分后逐墙推移，切点与历史身份不变', /** 从截图对应双矩形切割并重开，逐墙独立验收 */ () => {
   for (const count of [1, 10]) {
     const { store, registry, level, operations } = session()
     expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, -3], [5.5, 0])).toBeNull()
@@ -1390,8 +1390,34 @@ test('A9-6a、A9-6b 底边等分后推未切墙及首尾段，切点与历史身
         reopened.undo()
       }
     }
-    for (const part of pieces.slice(1, -1))
-      expect(commands.commitWallCornerMove(before, part.id, 0.25)).toBe(false)
+    /* A9-6c 每个中段从同一份重开快照双向推，只有主墙写回，两个原切点保持不变 */
+    for (const part of pieces.slice(1, -1)) {
+      for (const d of [-0.5, 0.5]) {
+        const notify = vi.fn()
+        const stop = reopened.subscribe(notify)
+        expect(commands.commitWallCornerMove(before, part.id, d)).toBe(true)
+        stop()
+        expect(notify).toHaveBeenCalledTimes(1)
+        const after = reopened.getState()
+        const added = Object.values(after.nodes).filter(/** 只查新增连接墙 */ (node) => !before.nodes[node.id])
+        expect(added).toHaveLength(2)
+        const start = [part.start[0], 2 - d]
+        const end = [part.end[0], 2 - d]
+        expect(after.nodes[part.id]).toEqual({ ...part, start, end })
+        expect(added).toEqual(expect.arrayContaining([
+          expect.objectContaining({ start: part.start, end: start }),
+          expect.objectContaining({ start: end, end: part.end }),
+        ]))
+        for (const node of Object.values(before.nodes))
+          if (node.id !== part.id) expect(after.nodes[node.id]).toBe(node)
+        expect(openSceneFile(serializeSceneFile(after), registry).getState().nodes).toEqual(after.nodes)
+        expect(reopened.undo()).toBe(true)
+        expect(reopened.getState()).toBe(before)
+        expect(reopened.redo()).toBe(true)
+        expect(reopened.getState()).toBe(after)
+        reopened.undo()
+      }
+    }
     for (const part of [pieces[0]!, pieces.at(-1)!]) {
       const first = part === pieces[0]
       const cut = first ? part.end : part.start
@@ -1428,6 +1454,53 @@ test('A9-6a、A9-6b 底边等分后推未切墙及首尾段，切点与历史身
     )!
     expect(commands.commitWallCornerMove(before, left.id, 5.5 / (count + 1))).toBe(false)
     expect(reopened.getState()).toBe(before)
+  }
+})
+
+test('A9-6d 首尾与中段重开后同侧伸缩、回齐、跨点和反向恢复', /** 两个方向都从切成三段的矩形独立生成错台 */ () => {
+  const { store, registry, level, operations } = session()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [6, 3])).toBeNull()
+  const initial = store.getState()
+  const wall = Object.values(initial.nodes).find(/** 第一面墙沿 X 正向 */ (node) => node.type === wallDefinition.type)!
+  const split = operations.prepareSplit(initial, wall.id)!
+  expect(split.commit({ ...split.node, cuts: [2, 4] })).toBeNull()
+  const flat = store.getState()
+  for (const part of Object.values(flat.nodes).filter(/** 三个原段 */ (node) => node === flat.nodes[wall.id] || !initial.nodes[node.id])) {
+    for (const d of [-0.5, 0.5]) {
+      expect(operations.commitWallCornerMove(flat, part.id, d)).toBe(true)
+      const restored = openSceneFile(serializeSceneFile(store.getState()), registry)
+      const commands = createEditorOperations(restored, registry, /** 原工作层 */ () => level)
+      const before = restored.getState()
+      const old = Object.keys(before.nodes).filter(/** 只取补墙 */ (id) => !flat.nodes[id])
+      for (const target of [d / 2, 0, -d]) {
+        const publish = vi.fn()
+        const stop = restored.subscribe(publish)
+        expect(commands.commitWallCornerMove(before, part.id, target - d)).toBe(true)
+        stop()
+        expect(publish).toHaveBeenCalledTimes(1)
+        const after = restored.getState()
+        if (!target) expect(after.nodes).toEqual(flat.nodes)
+        else {
+          expect(Object.keys(after.nodes)).toHaveLength(Object.keys(before.nodes).length)
+          for (const id of old) expect(!!after.nodes[id]).toBe(target === d / 2)
+          expect(wallDefinition.schema.parse(after.nodes[part.id]).start[1]).toBe(target)
+          expect(commands.commitWallCornerMove(after, part.id, -target)).toBe(true)
+          expect(restored.getState().nodes).toEqual(flat.nodes)
+          restored.undo()
+        }
+        expect(restored.undo()).toBe(true)
+        expect(restored.getState()).toBe(before)
+        expect(restored.redo()).toBe(true)
+        expect(restored.getState()).toBe(after)
+        restored.undo()
+      }
+      expect(restored.updateNode(old.at(-1)!, { finish: 'oak' })).toBe(true)
+      const protectedState = restored.getState()
+      for (const distance of [-d, -2 * d])
+        expect(commands.commitWallCornerMove(protectedState, part.id, distance)).toBe(false)
+      expect(restored.getState()).toBe(protectedState)
+      store.undo()
+    }
   }
 })
 

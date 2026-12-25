@@ -1,5 +1,5 @@
 /** 识别整边共墙两侧的多边形及已分段的矩形闭环，按原墙身份规划整组推移 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -244,6 +244,22 @@ function referencesSegment(value: unknown, id: string): boolean {
   return Object.values(value).some(/** item 可能是嵌套列表或关联字段 */ (item) => referencesSegment(item, id))
 }
 
+/** 仅在准备删除 short 时核对其与 source 的独立属性和 snapshot 中的外部引用 */
+export function segmentRemovalIssue(short: WallNode, source: WallNode, snapshot: SceneSnapshot) {
+  if (
+    Object.keys(short).some(/** 未识别的扩展字段不能静默丢弃 */ (key) =>
+      !(key === 'cutBridge' && short.cutBridge?.sourceId === source.id) &&
+      !['id', 'type', 'parentId', 'start', 'end', 'height', 'thickness', 'curveOffset', 'finish'].includes(key),
+    ) ||
+    JSON.stringify('finish' in short ? short.finish : undefined) !==
+      JSON.stringify('finish' in source ? source.finish : undefined)
+  ) return `连接墙 ${short.id} 有独立属性或饰面，不能自动收段`
+  if (Object.values(snapshot.nodes).some(
+    /** 自有身份不计为外部引用 */ (node) => node.id !== short.id && referencesSegment(node, short.id),
+  )) return `连接墙 ${short.id} 仍被引用，不能自动收段`
+  return null
+}
+
 /** wall 是正式外墙段，snapshot、nodesByLevel 和 footprints 共用原墙网，step 提供外凸时隔着短墙的共墙 */
 export function prepareWallSegmentMove(
   wall: WallNode,
@@ -312,16 +328,8 @@ export function prepareWallSegmentMove(
   const width = (opposite[0] - joint[0]) * nx + (opposite[1] - joint[1]) * nz
   const neighbors = [base, shared, aligned]
   if (short) neighbors.push(short)
-  /* 只吸收与共墙同饰面的普通连接段，未识别的独立属性不随几何合并丢弃 */
-  const protectedShort = short && (
-    Object.keys(short).some(/** key 必须是已知的墙字段 */ (key) =>
-      !['id', 'type', 'parentId', 'start', 'end', 'height', 'thickness', 'curveOffset', 'finish'].includes(key),
-    ) ||
-    JSON.stringify('finish' in short ? short.finish : undefined) !==
-      JSON.stringify('finish' in shared ? shared.finish : undefined)
-  )
   /* 只在本次首次尝试收段时查找其他节点的引用，不在后续指针帧重复扫描 */
-  let referenced: boolean | undefined
+  let removalIssue: string | null | undefined
   const fixed = [...group.neighbors, ...group.fixed].filter(
     /** side 为未参与本次接角变化的三面墙 */ (side) => side !== wall && !neighbors.includes(side),
   )
@@ -334,14 +342,9 @@ export function prepareWallSegmentMove(
     const flush = Math.abs(offset) <= wallJunctionTolerance
     const reuse = short && !flush && offset * alignment < 0
     const deletionId = short && !reuse ? short.id : undefined
-    if (deletionId && protectedShort)
-      return { status: 'invalid' as const, reason: `连接墙 ${deletionId} 有独立属性或饰面，不能自动收段` }
-    if (deletionId) {
-      referenced ??= Object.values(snapshot.nodes).some(
-        /** node 的自有 ID 不算外部引用 */ (node) => node.id !== deletionId && referencesSegment(node, deletionId),
-      )
-      if (referenced)
-        return { status: 'invalid' as const, reason: `连接墙 ${deletionId} 仍被引用，不能自动收段` }
+    if (short && deletionId) {
+      if (removalIssue === undefined) removalIssue = segmentRemovalIssue(short, shared, snapshot)
+      if (removalIssue) return { status: 'invalid' as const, reason: removalIssue }
     }
     const inward = !flush && offset * width > 0
     if (Math.abs(width) - distance * Math.sign(width) <= wall.thickness + wallJunctionTolerance)

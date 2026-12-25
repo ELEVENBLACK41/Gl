@@ -1,5 +1,5 @@
 /** 核对等高直墙直角与斜接推墙的端点联动、真实接角与整组占用 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import {
   getAxisAlignedBounds,
@@ -74,6 +74,45 @@ function closedWalls(points: WallNode['start'][]): WallNode[] {
     },
   )
 }
+
+test('A9-6c 中段两端按原方向补墙，任一端受阻都不放行', /** 交替推移同一草稿，核对两端身份、碰撞与固定邻段 */ () => {
+  const a: WallNode = { ...main, id: 'left', start: [-1, 0], end: [0, 0] }
+  const b: WallNode = { ...main, id: 'right', start: [5, 0], end: [4, 0] }
+  for (const reverse of [false, true]) {
+    const selected = reverse ? { ...main, start: main.end, end: main.start } : main
+    const move = prepare(b, selected, a)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    expect(move.validate(0).status).toBe('unchanged')
+    expect(move.validate(0.1).status).toBe('invalid')
+    let ids: string[] | undefined
+    for (const d of [0.5, -0.5, 0.25]) {
+      const result = move.validate(reverse ? -d : d)
+      if (result.status !== 'clear') throw new Error(result.reason)
+      const moved = result.replacements[0]
+      expect(result.replacements).toHaveLength(1)
+      expect(result.additions).toHaveLength(2)
+      expect(result.additions[0]).toMatchObject({ start: selected.start, end: moved.start, finish: main.finish })
+      expect(result.additions[1]).toMatchObject({ start: moved.end, end: selected.end, finish: main.finish })
+      const current = result.additions.map(/** 按原墙端序比较临时 ID */ (part) => part.id)
+      ids ??= current
+      expect(current).toEqual(ids)
+      expect(new Set(current).size).toBe(2)
+      expect(result.footprints.get(main.id)?.joinedWallIds).toEqual(new Set(ids))
+    }
+    for (const x of [0, 4]) {
+      const block = obstacle(x, 0.25)
+      const check = prepare(a, selected, b, block)
+      if (check.status !== 'ready') throw new Error(check.reason)
+      const conflict = check.validate(reverse ? -0.5 : 0.5)
+      if (conflict.status !== 'conflict') throw new Error('连接墙穿过障碍')
+      expect(conflict.nodeId).toBe(block.id)
+      expect(conflict.wallId).toBe(ids![x === selected.start[0] ? 0 : 1])
+      expect(check.validate(reverse ? 0.5 : -0.5).status).toBe('clear')
+    }
+  }
+  for (const parentId of ['main', 'left', 'right'])
+    expect(prepare(a, main, b, { type: 'fixture', parentId, id: 'door' }).status).toBe('invalid')
+})
 
 test('A9-6b 首尾段沿原邻墙求交，自由端平移，旧切点只换轮廓', /** 正反存储都保持原方向和饰面，重复预览不分配身份 */ () => {
   const rest: WallNode = { ...main, id: 'rest', start: [4, 0], end: [6, 0] }
@@ -237,6 +276,44 @@ const recessed: WallNode['start'][] = [
   [2, 6],
   [0, 6],
 ]
+
+test('A9-6d 任一端受保护或跨点撞物时不能局部收段', /** 反转原墙和旧连接墙端序，切点仍按真实位置匹配 */ () => {
+  const a: WallNode = { ...main, id: 'left', start: [-1, 0], end: [0, 0] }
+  const b: WallNode = { ...main, id: 'right', start: [4, 0], end: [6, 0] }
+  const move = prepare({ ...main, start: main.end, end: main.start }, a, b)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  const result = move.validate(0.5)
+  if (result.status !== 'clear') throw new Error(result.reason)
+  const selected = result.replacements[0]
+  const old = result.additions.map(/** 旧连接按正式 ID 重开 */ (part, i) => ({
+    ...part, id: 'link' + i, start: part.end, end: part.start,
+  }))
+  const restored = prepare(selected, a, b, ...old)
+  if (restored.status !== 'ready') throw new Error(restored.reason)
+  expect(restored.validate(-0.49).status).toBe('invalid')
+  expect(restored.validate(-0.51).status).toBe('invalid')
+  expect(restored.validate(-0.5)).toMatchObject({ status: 'clear', deletionIds: ['link0', 'link1'] })
+  for (const part of old) {
+    const x = part.start[0]
+    const blocked = prepare(selected, a, b, ...old, obstacle(x, 0.25))
+    if (blocked.status !== 'ready') throw new Error(blocked.reason)
+    expect(blocked.validate(-1).status).toBe('conflict')
+    expect(blocked.validate(-0.5).status).toBe('clear')
+    const referenced = prepare(selected, a, b, ...old, { type: 'test', id: 'ref', parentId: 'floor', links: [part.id] })
+    if (referenced.status !== 'ready') throw new Error(referenced.reason)
+    expect(referenced.validate(-1)).toMatchObject({ status: 'invalid', reason: expect.stringContaining(part.id) })
+    expect(prepare(selected, a, b, ...old, { id: 'door', type: 'fixture', parentId: part.id }).status).toBe('invalid')
+    expect(prepare(selected, a, b, part).status).toBe('invalid')
+    const branch = { ...main, id: 'extra', start: [x, -0.25], end: [x + 1, -0.25] }
+    expect(prepare(selected, a, b, ...old, branch).status).toBe('invalid')
+  }
+})
+
+test('A9-6d 手画凹口不能当作分段补墙删除', /** 形状相同也必须保留没有补墙来源的原墙 */ () => {
+  const move = prepare(...closedWalls([...recessed.slice(4), ...recessed.slice(0, 4)]))
+  if (move.status !== 'ready') throw new Error(move.reason)
+  for (const d of [-4, -4.5]) expect(move.validate(d).status).toBe('invalid')
+})
 
 test('A8-2 L 形、U 形和斜凹角逐边双向推拉，保留两臂远端', /** 反向环序下邻墙伸缩方向也应正确 */ () => {
   const rings: WallNode['start'][][] = [

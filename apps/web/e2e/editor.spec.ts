@@ -1,5 +1,5 @@
 /** 验证双视口共用草稿与历史、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
@@ -320,9 +320,12 @@ test('S3-A9-6 旧主题下切线从错误状态恢复为有效色', async ({ pag
   await expect.poll(outlines).toEqual(preview)
   await page.getByRole('button', { name: '撤销', exact: true }).click()
   await expect.poll(outlines).toEqual(before)
-  /* A9-6b 左右端段分别从平面和三维操作，中段仍不开放单端补墙 */
+  /* A9-6b、A9-6c 首尾段补一面，中段分别在两端补墙 */
   const bridge = plan.locator('[data-wall-bridge]')
-  for (const [view, x, dy, cancel] of [[plan, 150, 18, true], [plan, 150, 18, false], [scene, 327, -15, false]] as const) {
+  for (const [view, x, dy, cancel, added] of [
+    [plan, 150, 18, true, 1], [plan, 150, 18, false, 1], [scene, 327, -15, false, 1],
+    [plan, 238, 18, true, 2], [plan, 238, 18, false, 2], [scene, 238, -15, false, 2],
+  ] as const) {
     await page.keyboard.press('Escape')
     await plan.click({ position: { x, y: 521 } })
     const handle = view.locator(`[data-move-face="${dy > 0 ? 'B' : 'A'}"]`)
@@ -330,26 +333,52 @@ test('S3-A9-6 旧主题下切线从错误状态恢复为有效色', async ({ pag
     const bounds = (await handle.boundingBox())!
     await page.mouse.down()
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2 + dy, { steps: 4 })
-    await expect(bridge).toHaveCount(1)
+    await expect(bridge).toHaveCount(added)
     await expect(paths).toHaveCount(17)
     const draft = await outlines()
-    expect(Object.keys(before).filter(/** 仅主墙、伸缩墙和切点邻段的轮廓改变 */ (id) =>
+    expect(Object.keys(before).filter(/** 仅主墙及其两侧直接邻墙的轮廓改变 */ (id) =>
       before[id] !== draft[id],
     )).toHaveLength(3)
     if (cancel) await page.keyboard.press('Escape')
     await page.mouse.up()
     await expect(bridge).toHaveCount(0)
     if (!cancel) {
-      await expect(paths).toHaveCount(18)
+      await expect(paths).toHaveCount(17 + added)
       expect(await outlines()).toMatchObject(draft)
+      /* A9-6d 从已外凸的首段和中段反复跨点，旧墙在预览隐藏，撤销直接回到外凸 */
+      if (view === plan) {
+        const stepped = await outlines()
+        for (const mode of ['cancel', 'flush', 'cross'] as const) {
+          const grip = plan.locator('[data-move-face="A"]')
+          await grip.hover()
+          const box = (await grip.boundingBox())!
+          await page.mouse.down()
+          for (const offset of mode === 'flush' ? [18] : [18, 36, 0, 36]) {
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - offset, { steps: 3 })
+            await expect(paths).toHaveCount(offset ? 17 : 17 + added)
+            await expect(bridge).toHaveCount(offset === 36 ? added : 0)
+            if (offset === 0) await expect.poll(outlines).toEqual(stepped)
+          }
+          if (mode === 'cancel') await page.keyboard.press('Escape')
+          await page.mouse.up()
+          await expect(bridge).toHaveCount(0)
+          if (mode !== 'cancel') {
+            if (mode === 'flush') await expect.poll(outlines).toEqual(before)
+            else {
+              await expect(paths).toHaveCount(17 + added)
+              const after = await outlines()
+              expect(Object.keys(stepped).filter(/** 旧连接墙不再保留 */ (id) => !(id in after))).toHaveLength(added)
+            }
+            await page.getByRole('button', { name: '撤销', exact: true }).click()
+          }
+          await expect.poll(outlines).toEqual(stepped)
+        }
+      }
       await page.getByRole('button', { name: '撤销', exact: true }).click()
     }
     await expect.poll(outlines).toEqual(before)
   }
   await page.keyboard.press('Escape')
-  await plan.click({ position: { x: 238, y: 521 } })
-  await expect(plan.locator('[data-wall-selection]')).toHaveCount(1)
-  await expect(plan.locator('[data-move-face]')).toHaveCount(0)
   await page.getByRole('button', { name: '撤销', exact: true }).click()
   await expect(paths).toHaveCount(7)
 })
