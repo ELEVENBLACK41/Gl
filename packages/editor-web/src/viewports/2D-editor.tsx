@@ -57,8 +57,7 @@ function getPlanActionPosition(
   const id = CSS.escape(nodeId)
   const frame = viewport.getBoundingClientRect()
   if (!anchor) {
-    const node = content.querySelector(`[data-plan-action-group="${id}"]`) ??
-      content.querySelector(`[data-plan-node-id="${id}"]`)
+    const node = content.querySelector(`[data-plan-node-id="${id}"]`)
     if (!node) return
     const bounds = node.getBoundingClientRect()
     return [bounds.left + bounds.width / 2 - frame.left, bounds.top - frame.top - 12]

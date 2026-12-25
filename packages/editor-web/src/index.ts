@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 /** 提供编辑器面板、工具和交互能力的公开入口 */
 
 export { EditorSidebar } from './panels/editor-sidebar'
@@ -20,7 +20,7 @@ export type { DrawingCandidate } from './tools/drawing/use-node-drawing'
 export { PlanNodePlacementPreview } from './tools/placement/2D-placement-preview'
 export { NodePlacementPreview } from './tools/placement/3D-placement-preview'
 export { createFaceResize, type FaceResize, useFaceResize } from './tools/placement/face-resize'
-export { FaceResizeHandles } from './tools/placement/face-resize-handles'
+export { FaceResizeHandles, PlanFaceActionBounds } from './tools/placement/face-resize-handles'
 export {
   type FloorMoveTarget,
   getFloorMoveTarget,

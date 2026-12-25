@@ -1,5 +1,5 @@
 /** 按相机投影挂载三维视口的可交互浮层和辅助标注 */
-/* 最后修改时间：2026-12-16；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { useFrame, useThree } from '@react-three/fiber'
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react'
@@ -118,7 +118,7 @@ export function ViewportOverlay({
   return null
 }
 
-/* objectRef 是选中构件，nodeId 定位本体以排除手柄，clearance 是网格手柄的最大伸出距离 */
+/** objectRef 是选中对象或整组轮廓，单选传 nodeId 排除手柄，clearance 为手柄伸出距离 */
 export function ObjectOverlay({
   objectRef,
   nodeId,
@@ -126,7 +126,7 @@ export function ObjectOverlay({
   interactive,
   children,
 }: {
-  nodeId: string
+  nodeId?: string
   clearance?: number
   objectRef: RefObject<Object3D | null>
   interactive: boolean
@@ -137,11 +137,11 @@ export function ObjectOverlay({
     () => new Box3(),
   )
 
-  /* target 保存顶部中心上方的世界锚点，普通选中和网格编辑共用同一位置 */
+  /** target 保存顶部中心上方的世界锚点，单选、多选和网格编辑共用同一投影规则 */
   function project(_camera: Camera, target: Vector3) {
     const object = objectRef.current
     if (!object) return false
-    const body = object.getObjectByName(nodeId) ?? object
+    const body = nodeId ? (object.getObjectByName(nodeId) ?? object) : object
     body.updateWorldMatrix(true, false)
     bounds.setFromObject(body)
     if (bounds.isEmpty()) return false

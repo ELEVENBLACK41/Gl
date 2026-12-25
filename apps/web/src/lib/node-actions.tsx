@@ -161,19 +161,23 @@ const wallActions: EditorNodeActionPlugin = {
   actions({ wallMove, wallMerge, node, operations, toolSession }) {
     if (wallMerge) {
       if (!wallMerge.valid) return []
-      const { previewing, setPreviewing } = toolSession.selection
-      return [{
-        id: 'merge',
-        label: '合并墙体',
-        tooltip: previewing ? '返回分段选择' : '预览合并所选墙段',
-        pressed: previewing,
-        icon: (
-          /** 向内箭头标识多段合并 */
-          <FoldHorizontalIcon aria-hidden="true" />
-        ),
-        /** 只切换当前选择的连续墙带预览，正式写入由确认入口负责 */
-        run: () => setPreviewing(!previewing),
-      }]
+      const { selection } = toolSession
+      return [
+        {
+          id: 'merge',
+          label: '合并墙体',
+          icon: (
+            /** 向内箭头标识多段合并 */
+            <FoldHorizontalIcon aria-hidden="true" />
+          ),
+          /** 成功后重新单选保留墙，失败保留整组选择及拒绝原因 */
+          run() {
+            const error = operations.commitWallMerge(wallMerge.snapshot, selection.selectedNodeIds)
+            if (error) selection.setActionError(error)
+            else selection.setSelectedNodeId(node.id)
+          },
+        },
+      ]
     }
     if (!wallMove) return []
     return [

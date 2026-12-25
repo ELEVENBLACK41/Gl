@@ -2,7 +2,7 @@
 /* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { readFile } from 'node:fs/promises'
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 
 /** page 下载已确认的 Block，验证文件失败、取消与替换会话的历史边界 */
 test('H5 导出不含摆放草稿，导入失败或取消保留重做，成功后可继续编辑', async ({ page }) => {
@@ -258,8 +258,8 @@ test('S3-A9-6 墙菜单手动切割与滚轮等分', async ({ page }) => {
   await expect(paths).toHaveCount(1)
 })
 
-/** page 把一面墙切成三段，验证 Ctrl 逐段增减、双视口同步与预览隔离 */
-test('S3-A9-7b 合并墙体双视口共享目标且预览不改原墙', async ({ page }) => {
+/** page 把一面墙切成三段，验证 Ctrl 逐段增减、双视口同步和单步合并 */
+test('S3-A9-7c 多选墙体在三维合并，保持菜单投影、撤销重做与文件重开', async ({ page }) => {
   await page.goto('/editor')
   await page.getByRole('button', { name: 'Split' }).click()
   const plan = page.getByRole('group', { name: '场地平面图' })
@@ -273,13 +273,45 @@ test('S3-A9-7b 合并墙体双视口共享目标且预览不改原墙', async ({
   const walls = plan.locator('[data-plan-node-id^="wall_"]')
   const group = plan.locator('[data-wall-merge]')
   const parts = plan.locator('[data-merge-part]')
-  const label = scene.locator('[data-wall-merge-label]')
+  const single = page.getByRole('group', { name: '构件操作' })
+  const multi = page.getByRole('group', { name: '墙体合并操作' })
+  /** menu 取实际显示的按钮高度与中心，允许操作栏内按钮数量不同 */
+  async function bounds(menu: typeof single) {
+    await expect(menu).toBeVisible()
+    const box = (await menu.boundingBox())!
+    return [box.x + box.width / 2, box.y, box.height]
+  }
+  /** menu 和 baseline 都是同一相机、同一墙带的操作栏投影 */
+  async function sameMenu(menu: typeof single, baseline: number[]) {
+    await expect.poll(/** 等待新一帧菜单投影 */ async () => {
+      const current = await bounds(menu)
+      return Math.max(...current.map(/** value 分别比较锚点、顶部和高度 */ (value, i) =>
+        Math.abs(value - baseline[i]!),
+      ))
+    }).toBeLessThan(1)
+  }
   /** x 指向三等分中的某一段，按住 Ctrl 切换该段的选择状态 */
   async function toggle(x: number) {
     await plan.click({ position: { x, y: 450 }, modifiers: ['Control'] })
   }
   await plan.click({ position: { x: 180, y: 450 } })
   await expect(merge).toHaveCount(0)
+  const planBaseline = await bounds(single)
+  /** delta 按墙心缩放，菜单断言等待新一帧投影 */
+  async function zoom(delta: number) {
+    await plan.hover({ position: { x: 247, y: 450 } })
+    await page.mouse.wheel(0, delta)
+  }
+  await zoom(-520)
+  await expect.poll(/** 放大到平移箭头需要操作栏让位 */ async () => (await single.boundingBox())!.y)
+    .toBeLessThan(planBaseline[1]! - 10)
+  const zoomed = await bounds(single)
+  await zoom(520)
+  await sameMenu(single, planBaseline)
+  await scene.hover({ position: { x: 90, y: 220 } })
+  await expect(scene.getByRole('group', { name: '构件操作' })).toBeVisible()
+  const sceneBaseline = await bounds(single)
+  await plan.hover({ position: { x: 100, y: 350 } })
   await page.getByRole('button', { name: '切割墙体', exact: true }).click()
   await plan.hover({ position: { x: 180, y: 450 } })
   await page.mouse.wheel(0, -60)
@@ -295,29 +327,24 @@ test('S3-A9-7b 合并墙体双视口共享目标且预览不改原墙', async ({
   await expect(page.getByRole('button', { name: '切割墙体' })).toHaveCount(0)
   await expect(plan.locator('[data-move-face]')).toHaveCount(0)
   await expect(group).toHaveAttribute('data-wall-merge', keep)
-  await expect(label).toHaveText('已选 2 段 · 4.00 m')
-  /* 三维左键加选右段，平面菜单随后随活动视口返回 */
+  await expect(scene.locator('[data-wall-merge-label]')).toHaveCount(0)
+  /* 三维加选右段，验证菜单跟随整组锚点，且不再挂载段数和总长浮标 */
   await scene.click({ position: { x: 325, y: 405 }, modifiers: ['Control'] })
   await expect(parts).toHaveCount(3)
-  await expect(label).toHaveText('已选 3 段 · 6.00 m')
+  await expect(scene.getByText(/已选.*段|合并后.*m/)).toHaveCount(0)
+  await sameMenu(multi, sceneBaseline)
   await plan.hover({ position: { x: 320, y: 450 } })
   await expect(group.locator('text')).toHaveText(['2.00 m', '2.00 m', '2.00 m'])
-  await merge.click()
-  await expect(parts).toHaveCount(1)
-  await expect(label).toHaveText('合并后 6.00 m')
-  await expect(walls).toHaveCount(3)
-  await page.keyboard.press('Escape')
-  await expect(parts).toHaveCount(3)
+  await sameMenu(multi, planBaseline)
+  await zoom(-520)
+  await sameMenu(multi, zoomed)
+  await zoom(520)
+  await sameMenu(multi, planBaseline)
   await toggle(246)
   await expect(parts).toHaveCount(2)
   await expect(merge).toHaveCount(0)
   await toggle(246)
   await expect(merge).toBeEnabled()
-  await scene.hover({ position: { x: 90, y: 220 } })
-  const bar = (await scene.getByRole('group', { name: '墙体合并操作' }).boundingBox())!
-  const badge = (await label.boundingBox())!
-  expect(Math.abs(bar.x + bar.width / 2 - badge.x - badge.width / 2)).toBeLessThan(2)
-  expect(bar.y + bar.height).toBeLessThan(badge.y)
   await toggle(320)
   await toggle(246)
   await expect(merge).toHaveCount(0)
@@ -328,24 +355,60 @@ test('S3-A9-7b 合并墙体双视口共享目标且预览不改原墙', async ({
   await plan.click({ position: { x: 320, y: 510 } })
   await expect(group).toHaveCount(0)
   await expect(merge).toHaveCount(0)
-  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  /* 先选中段，再跨过左右端重组，验证保留 ID 和一次历史 */
+  await plan.click({ position: { x: 246, y: 450 } })
+  await toggle(320)
+  await toggle(180)
+  await expect(group).toHaveAttribute('data-wall-merge', keep)
+  const before = await walls.evaluateAll(/** nodes 按文档顺序记录原段身份 */ (nodes) =>
+    nodes.map(/** node 对应一面正式墙 */ (node) => node.getAttribute('data-plan-node-id')),
+  )
+  await scene.hover({ position: { x: 90, y: 220 } })
+  await scene.getByRole('button', { name: '合并墙体' }).click()
   await expect(walls).toHaveCount(1)
+  await expect(merge).toHaveCount(0)
+  await expect(plan.locator('[data-wall-selection]')).toHaveAttribute('data-wall-selection', keep)
+  await sameMenu(single, sceneBaseline)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(walls).toHaveCount(3)
+  for (const [i, id] of before.entries())
+    await expect(walls.nth(i)).toHaveAttribute('data-plan-node-id', id!)
+  await page.getByRole('button', { name: '重做', exact: true }).click()
+  await expect(walls).toHaveCount(1)
+  await expect(walls).toHaveAttribute('data-plan-node-id', keep)
+  const pending = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 JSON' }).click()
+  const file = await (await pending).path()
+  page.once('dialog', /** dialog 确认重开导出的原文件 */ (dialog) => dialog.accept())
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '导入 JSON' }).click()
+  await (await chooser).setFiles({ name: 'merged.json', mimeType: 'application/json', buffer: await readFile(file) })
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled()
+  if (!(await plan.isVisible())) await page.getByRole('button', { name: 'Split' }).click()
+  await expect(walls).toHaveAttribute('data-plan-node-id', keep)
+  await plan.click({ position: { x: 180, y: 450 } })
+  await page.getByRole('button', { name: '切割墙体', exact: true }).click()
+  await plan.click({ position: { x: 246, y: 450 } })
+  await expect(walls).toHaveCount(2)
 })
 
-/** page 用异厚直角复核多选范围，实际外角超出所选墙的半厚度 */
-test('S3-A9-7b 选择框在合并预览前后覆盖异厚邻墙形成的外角', async ({ page }) => {
+/** 在 page 的正式导出文件中添加 walls 指定的首层直墙，rotation 可旋转楼栋以复核菜单投影 */
+async function openMergeScene(
+  page: Page,
+  walls: Record<string, { start: number[]; end: number[]; height?: number; thickness?: number }>,
+  rotation = 0,
+) {
   await page.goto('/editor')
   const pending = page.waitForEvent('download')
   await page.getByRole('button', { name: '导出 JSON' }).click()
   const data = JSON.parse(await readFile(await (await pending).path(), 'utf8'))
   const parentId = Object.keys(data.nodes).find(
-    /** id 指向当前工作层 */ (id) =>
+    /** id 指向首层 */ (id) =>
       data.nodes[id].type === 'architecture:level' && data.nodes[id].elevation === 0,
-  )
-  const wall = { type: 'architecture:wall', parentId, height: 3, thickness: 0.2 }
-  data.nodes.left = { ...wall, id: 'left', start: [-3, 0], end: [-1, 0] }
-  data.nodes.right = { ...wall, id: 'right', start: [-1, 0], end: [2, 0] }
-  data.nodes.side = { ...wall, id: 'side', start: [-3, 0], end: [-3, 3], thickness: 0.6 }
+  )!
+  data.nodes[data.nodes[parentId].parentId].rotation = rotation
+  for (const [id, wall] of Object.entries(walls))
+    data.nodes[id] = { type: 'architecture:wall', parentId, id, height: 3, thickness: 0.2, ...wall }
   page.once('dialog', /** dialog 确认替换空场景 */ (dialog) => dialog.accept())
   const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: '导入 JSON' }).click()
@@ -354,16 +417,90 @@ test('S3-A9-7b 选择框在合并预览前后覆盖异厚邻墙形成的外角',
   })
   const plan = page.getByRole('group', { name: '场地平面图' })
   if (!(await plan.isVisible())) await page.getByRole('button', { name: 'Split' }).click()
+  return plan
+}
+
+/** page 用异厚直角复核多选范围，实际外角超出所选墙的半厚度 */
+test('S3-A9-7c 平面合并保留异厚邻墙外角，撤销恢复两段', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    left: { start: [-3, 0], end: [-1, 0] },
+    right: { start: [-1, 0], end: [2, 0] },
+    side: { start: [-3, 0], end: [-3, 3], thickness: 0.6 },
+  })
   await plan.locator('[data-plan-node-id="left"]').click()
   await plan.locator('[data-plan-node-id="right"]').click({ modifiers: ['Control'] })
   const frame = plan.locator('[data-plan-action-group]')
   const parts = plan.locator('[data-merge-part]')
-  for (const n of [2, 1]) {
-    await expect(parts).toHaveCount(n)
-    const left = (await parts.first().locator(':scope > path').boundingBox())!
-    expect((await frame.boundingBox())!.x).toBeLessThan(left.x)
-    if (n === 2) await page.getByRole('button', { name: '合并墙体' }).click()
+  await expect(parts).toHaveCount(2)
+  const leftPath = parts.first().locator(':scope > path')
+  const left = (await leftPath.boundingBox())!
+  /** path 使用楼层坐标核对外角，不受单选和多选描边宽度影响 */
+  function outerX(path: typeof leftPath) {
+    return path.evaluate(/** element 为真实墙带路径 */ (element) => (element as SVGPathElement).getBBox().x)
   }
+  const originalX = await outerX(leftPath)
+  expect(originalX).toBeCloseTo(-3.3)
+  expect((await frame.boundingBox())!.x).toBeLessThan(left.x)
+  await page.getByRole('button', { name: '合并墙体' }).click()
+  await expect(frame).toHaveCount(0)
+  await expect(plan.locator('[data-plan-node-id="right"]')).toHaveCount(0)
+  const merged = plan.locator('[data-wall-selection="left"] > path')
+  await expect(merged).toBeVisible()
+  expect(await outerX(merged)).toBeCloseTo(originalX, 6)
+  await page.keyboard.press('Control+z')
+  await expect(plan.locator('[data-plan-node-id="right"]')).toHaveCount(1)
+  await page.keyboard.press('Control+Shift+z')
+  await expect(plan.locator('[data-plan-node-id="right"]')).toHaveCount(0)
+})
+
+/** page 用短竖墙和异高接墙验证多选只给合并后可用的手柄留空 */
+test('S3-A9-7c 平面菜单避开竖墙端点，异高邻墙不预留推墙箭头', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    a: { start: [-3, -1.5], end: [-3, 0] },
+    b: { start: [-3, 0], end: [-3, 1.5] },
+    c: { start: [-2, 0], end: [0, 0] },
+    d: { start: [0, 0], end: [2, 0] },
+    e: { start: [2, 0], end: [2, 3], height: 4 },
+  })
+  /** first、last 是两段正式墙的 ID，比较合并按钮与合并后单选操作栏的顶边 */
+  async function checkHeight(first: string, last: string) {
+    await plan.locator(`[data-plan-node-id="${first}"]`).click()
+    await plan.locator(`[data-plan-node-id="${last}"]`).click({ modifiers: ['Control'] })
+    const menu = page.getByRole('group', { name: '墙体合并操作' })
+    const before = (await menu.boundingBox())!
+    await menu.getByRole('button', { name: '合并墙体' }).click()
+    const after = (await page.getByRole('group', { name: '构件操作' }).boundingBox())!
+    expect.soft(Math.abs(after.y - before.y)).toBeLessThan(1)
+  }
+  await checkHeight('a', 'b')
+  await plan.hover({ position: { x: 247, y: 450 } })
+  await page.mouse.wheel(0, -520)
+  await expect.poll(/** 等待墙带放大 */ async () =>
+    (await plan.locator('[data-plan-node-id="c"]').boundingBox())!.width,
+  ).toBeGreaterThan(180)
+  await checkHeight('c', 'd')
+})
+
+/** page 在旋转楼栋中合并斜墙，操作栏应沿用整墙的包围盒和相机投影 */
+test('S3-A9-7c 旋转楼栋内斜墙的合并菜单和单选菜单保持相同高度', async ({ page }) => {
+  const d = 2.5 / Math.SQRT2
+  const plan = await openMergeScene(page, {
+    first: { start: [-d, -d], end: [0, 0] },
+    last: { start: [d, d], end: [0, 0] },
+  }, Math.PI / 4)
+  await plan.locator('[data-plan-node-id="first"]').click()
+  await plan.locator('[data-plan-node-id="last"]').click({ modifiers: ['Control'] })
+  const scene = page.getByLabel('3D 视图')
+  await scene.hover({ position: { x: 100, y: 200 } })
+  const menu = scene.getByRole('group', { name: '墙体合并操作' })
+  await expect(menu).toBeVisible()
+  const before = (await menu.boundingBox())!
+  await menu.getByRole('button', { name: '合并墙体' }).click()
+  const single = scene.getByRole('group', { name: '构件操作' })
+  await expect(single).toBeVisible()
+  const after = (await single.boundingBox())!
+  expect(Math.abs(after.y - before.y)).toBeLessThan(0.5)
+  expect(Math.abs(after.height - before.height)).toBeLessThan(0.5)
 })
 
 /** page 模拟旧主题缺少切割色，双矩形底边从非法切点恢复到十一等分时两侧应同步恢复 */

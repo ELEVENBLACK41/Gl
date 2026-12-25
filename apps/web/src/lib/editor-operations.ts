@@ -9,6 +9,7 @@ import {
   createWallPolygonChanges,
   createWallPolygonValidator,
   createWallThicknessValidator,
+  planWallMerge,
   prepareWallCornerMove,
   prepareWallJointMove,
   prepareWallSplit,
@@ -362,6 +363,18 @@ export function createEditorOperations(
     }
   }
 
+  /** snapshot 锁定多选时的文档，ids 首项为保留墙，确认时整组重算并只发布一次 */
+  function commitWallMerge(snapshot: SceneSnapshot, ids: readonly string[]) {
+    const current = sceneStore.getState()
+    const [keepId, ...removeIds] = ids
+    if (!keepId || current !== snapshot || current.nodes[keepId]?.parentId !== getActiveLevelId())
+      return '墙体或工作楼层已变化，请重新选择'
+    const plan = planWallMerge(keepId, removeIds, current, registry)
+    if (plan.status === 'invalid') return plan.reason
+    const result = sceneStore.applyNodeChanges([], plan.replacements, plan.deletionIds)
+    return result.success ? null : '合并后的墙体未通过文档校验'
+  }
+
   /** snapshot 和 wallId 锁定菜单目标，取点复用中点手柄的弓高与占用判定 */
   function prepareWallCurve(snapshot: SceneSnapshot, wallId: string) {
     const validator = createWallCurveValidator(wallId, snapshot, registry)
@@ -512,6 +525,7 @@ export function createEditorOperations(
     commitWallJointMove,
     prepareWallCurve,
     prepareSplit,
+    commitWallMerge,
     commitWallMove,
     commitWallCurve,
     commitWallEndpoint,

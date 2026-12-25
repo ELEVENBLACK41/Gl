@@ -1320,6 +1320,78 @@ test('A9-6 反向墙单切与多刀等分复用首段 ID，一次确认只发布
   }
 })
 
+test('A9-7c 乱序合并保留首选墙，重开后仍能切割、合并和推移', /** 走实际菜单命令与正式文件入口 */ () => {
+  const { store, level, operations, registry } = session()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [6, 3])).toBeNull()
+  const wall = Object.values(store.getState().nodes).find(
+    /** 选择矩形上方整条横墙 */ (node) =>
+      node.type === wallDefinition.type &&
+      (node as WallNode).start[1] === 0 && (node as WallNode).end[1] === 0,
+  ) as WallNode
+  expect(store.updateNode(wall.id, { finish: { material: 'oak' } })).toBe(true)
+  const original = store.getState()
+  const split = operations.prepareSplit(original, wall.id)!
+  expect(split.commit({ ...split.node, cuts: [1, 2, 4, 5] })).toBeNull()
+  const divided = store.getState()
+  const ids = Object.keys(divided.nodes).filter(/** 四个新增段按有向距离排列 */ (id) => !original.nodes[id])
+  const keep = ids[1]!
+  const order = [keep, ids[3]!, wall.id, ids[0]!, ids[2]!]
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  expect(operations.commitWallMerge(divided, order)).toBeNull()
+  const merged = store.getState()
+  expect(merged.nodes[keep]).toEqual({ ...original.nodes[wall.id], id: keep })
+  for (const id of order.slice(1)) expect(merged.nodes[id]).toBeUndefined()
+  for (const [id, node] of Object.entries(original.nodes))
+    if (id !== wall.id) expect(merged.nodes[id]).toBe(node)
+  expect(operations.commitWallMerge(divided, order)).not.toBeNull()
+  expect(publish).toHaveBeenCalledTimes(1)
+  stop()
+  expectHistoryRoundTrip(store, [original, divided, merged])
+
+  const reopened = openSceneFile(serializeSceneFile(store.getState()), registry)
+  const commands = createEditorOperations(reopened, registry, /** 继续编辑原工作层 */ () => level)
+  const loaded = reopened.getState()
+  expect(loaded).toEqual(merged)
+  expect(reopened.getHistoryState().canUndo).toBe(false)
+  const again = commands.prepareSplit(loaded, keep)!
+  expect(again.commit({ ...again.node, cuts: [3] })).toBeNull()
+  const two = reopened.getState()
+  const other = Object.keys(two.nodes).find(/** 定位新切出的墙段 */ (id) => !loaded.nodes[id])!
+  expect(commands.commitWallMerge(two, [keep, other])).toBeNull()
+  const restored = reopened.getState()
+  expect(restored).toEqual(loaded)
+  expect(commands.commitWallCornerMove(restored, keep, 0.5)).toBe(true)
+  expectHistoryRoundTrip(reopened, [loaded, two, restored, reopened.getState()])
+})
+
+test('A9-7c 过期快照、切层和受保护墙段拒绝整组提交', /** 无效操作不改变文档、历史或重做分支 */ () => {
+  const { store, operations, level, upper, selection } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [6, 0], height: 3 })
+  expect(store.addNode(wall).success).toBe(true)
+  const split = operations.prepareSplit(store.getState(), wall.id)!
+  expect(split.commit({ ...split.node, cuts: [2, 4] })).toBeNull()
+  const before = store.getState()
+  const ids = Object.keys(before.nodes).filter(/** 取同一次拆分的正式墙 ID */ (id) =>
+    before.nodes[id]?.type === wall.type,
+  )
+  expect(store.updateNode(ids[2]!, { label: '保留' })).toBe(true)
+  const protectedScene = store.getState()
+  const history = store.getHistoryState()
+  expect(operations.commitWallMerge(before, ids)).not.toBeNull()
+  expect(operations.commitWallMerge(protectedScene, ids)).toContain('独立属性')
+  expect(store.getState()).toBe(protectedScene)
+  expect(store.getHistoryState()).toEqual(history)
+  expect(store.undo()).toBe(true)
+  selection.level = upper
+  expect(operations.commitWallMerge(before, ids)).not.toBeNull()
+  selection.level = level
+  expect(operations.commitWallMerge(before, [ids[0]!, ids[2]!])).not.toBeNull()
+  expect(store.getState()).toBe(before)
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(protectedScene)
+})
+
 test('A9-6a 双矩形任一边单切后，其余六面墙仍可推移', /** 横墙、竖墙和共墙使用同一组原始 ID */ () => {
   const { store, level, operations, registry } = session()
   for (const z of [-3, 0])

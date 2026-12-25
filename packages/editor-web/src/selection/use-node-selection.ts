@@ -10,11 +10,11 @@ export function useNodeSelection(enabled: boolean) {
   const [hover, setHover] = useState<{ nodeId: string; view: SelectionView } | null>(null)
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([])
   const selectedNodeId = selectedNodeIds[0] ?? null
-  const [previewing, setPreviewing] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   /** id 是当前命中，additive 表示切换成员，首个仍被选中的 ID 始终为主选择 */
   function setSelectedNodeId(id: string | null, additive = false) {
-    setPreviewing(false)
+    setActionError(null)
     setSelectedNodeIds(
       /** ids 按点击顺序保留，重复加选同一项时取消该项 */
       (ids) => {
@@ -46,8 +46,8 @@ export function useNodeSelection(enabled: boolean) {
           /** 平移监听可能后注册，等同一按键分发结束后再决定是否清选 */
           () => {
             if (controller.signal.aborted || event.defaultPrevented) return
-            if (previewing) setPreviewing(false)
-            else setSelectedNodeIds([])
+            setActionError(null)
+            setSelectedNodeIds([])
           },
           0,
         )
@@ -56,7 +56,7 @@ export function useNodeSelection(enabled: boolean) {
       /** 选中对象或工具变化时让待处理的按键失效 */
       return () => controller.abort()
     },
-    [enabled, selectedNodeIds, previewing],
+    [enabled, selectedNodeIds],
   )
 
   useEffect(
@@ -87,8 +87,8 @@ export function useNodeSelection(enabled: boolean) {
     hoveredNodeId: enabled ? (hover?.nodeId ?? null) : null,
     selectedNodeId,
     selectedNodeIds,
-    previewing,
-    setPreviewing,
+    actionError,
+    setActionError,
     setHoveredNodeId,
     clearHoveredNodeId,
     setSelectedNodeId,

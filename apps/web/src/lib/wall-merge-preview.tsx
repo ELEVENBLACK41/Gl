@@ -1,19 +1,27 @@
-/** 由有序墙选择生成共享的分段标注、虚线范围与合并预览，保留正式墙拾取 */
+/** 按正式墙带显示多选范围和分段标注，为合并菜单提供资格与整组锚点 */
 /* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
-import { planWallMerge, type WallNode, wallDefinition } from '@gl/architecture'
+import {
+  planWallMerge,
+  prepareWallCornerMove,
+  prepareWallJointMove,
+  type WallNode,
+  wallDefinition,
+} from '@gl/architecture'
 import { getWallSelection } from '@gl/architecture/render'
 import type { FloorPlanPolygon } from '@gl/core'
-import { PlacementVolumeFeedback, PlanOverlay, type PlanReference } from '@gl/viewer-web'
-import { type ReactNode, useId } from 'react'
+import { PlanFaceActionBounds } from '@gl/editor-web'
+import { ObjectOverlay, PlacementVolumeFeedback } from '@gl/viewer-web'
+import { type ReactNode, useId, useRef } from 'react'
+import type { Group } from 'three'
 import type { getSceneLevels } from './scene-levels'
 
-/** wall 和 footprint 来自同一正式墙或合并候选，双视口沿用真实收口 */
+/** wall 和 footprint 来自同一正式墙，双视口沿用真实收口 */
 function display(wall: WallNode, footprint?: FloorPlanPolygon) {
   const polygon = footprint ?? wallDefinition.floorplan(wall)[0]
   if (!polygon) return
   const selection = getWallSelection(wall, polygon)
-  const volume = wallDefinition.getFloorPlacementVolume(wall, polygon)
+  const volume = wallDefinition.getFloorPlacementVolume(wall, footprint)
   if (!selection || !volume) return
   return { ...selection, volume, outer: polygon.outer }
 }
@@ -135,6 +143,59 @@ function WallGroupPlan({
   )
 }
 
+/** parts 是所选真实墙带，color 取自主题，actions 复用单选操作栏的世界锚点和相机缩放 */
+function WallGroupScene({
+  parts,
+  color,
+  actions,
+}: {
+  parts: Part[]
+  color: string
+  actions: ReactNode
+}) {
+  const root = useRef<Group>(null)
+  return (
+    <group ref={root}>
+      {parts.map(
+        /** 只用参与选择的墙带计算整组范围，轮廓不参与拾取 */ (part) => (
+          /** 多选墙体的三维轮廓 */
+          <PlacementVolumeFeedback key={part.wall.id} volume={part.volume} color={color} />
+        ),
+      )}
+      {actions && (
+        /* 与普通构件共用三维菜单投影 */
+        <ObjectOverlay objectRef={root} interactive>
+          {actions}
+        </ObjectOverlay>
+      )}
+    </group>
+  )
+}
+
+/** levels 提供正式场景，plan 提供合并后仍存在的接缝，菜单只避让单选时可用的手柄 */
+function mergeHandleBounds(
+  levels: ReturnType<typeof getSceneLevels>,
+  plan: Extract<ReturnType<typeof planWallMerge>, { status: 'clear' }>,
+) {
+  const wall = plan.replacements[0]!
+  if (plan.relation.independent)
+    return { endpoints: [wall.start, wall.end], moveOnly: false, hideFaces: false }
+  if (!plan.footprint) return
+
+  /* 在候选墙网上复用推墙和公共角资格，选择变化时计算一次，缩放与旋转不再重建 */
+  const { snapshot, registry } = levels
+  const nodes = { ...snapshot.nodes, [wall.id]: wall }
+  for (const id of plan.deletionIds) delete nodes[id]
+  const candidate = { ...snapshot, nodes }
+  const hideFaces = prepareWallCornerMove(wall.id, candidate, registry).status !== 'ready'
+  const endpoints = []
+  for (const key of ['start', 'end'] as const) {
+    if (plan.relation[`${key}Connected`] && prepareWallJointMove(wall.id, key, candidate, registry))
+      endpoints.push(wall[key])
+  }
+  return { endpoints, moveOnly: true, hideFaces }
+}
+
 /** levels 提供当前楼层的正式快照，ids 按选择顺序指定保留墙和全部待并入段 */
 export function prepareWallMergePreview(
   levels: ReturnType<typeof getSceneLevels>,
@@ -152,81 +213,45 @@ export function prepareWallMergePreview(
     parts.push(part)
   }
   const plan = planWallMerge(sourceId, ids.slice(1), snapshot, registry)
+  /* 独立墙以有向长方体计算包围盒，接角墙使用最终墙带，避免楼栋旋转后分段包围盒放大 */
   const merged =
     plan.status === 'clear' ? display(plan.replacements[0]!, plan.footprint) : undefined
-  const total = parts.reduce(
-    /** sum 累加所选正式段的中心线长度 */ (sum, part) => sum + part.length,
-    0,
-  )
-  const summary = `已选 ${parts.length} 段 · ${total.toFixed(2)} m`
-  const label = merged && `合并后 ${merged.length.toFixed(2)} m`
+  const handles = plan.status === 'clear' ? mergeHandleBounds(levels, plan) : undefined
   return {
+    snapshot,
     valid: !!merged,
-    /** previewing 为真时保留完整选择，只切换合并显示 */
-    feedback(previewing: boolean) {
-      if (plan.status === 'invalid') return `已选 ${parts.length} 段 · ${plan.reason}`
-      return previewing ? `预览 · ${label} · Esc 返回多选` : `${summary} · Ctrl 点击增减墙段`
-    },
-    /** heading 和 pixelsPerMeter 来自当前平面取景，previewing 指定显示单条合并轮廓 */
-    plan(heading: number, pixelsPerMeter: number, previewing: boolean) {
-      return (
-        /** 选中墙带、分段尺寸和选择框 */
-        <WallGroupPlan
-          sourceId={sourceId}
-          parts={previewing && merged ? [merged] : parts}
-          heading={heading}
-          pixelsPerMeter={pixelsPerMeter}
-        />
-      )
-    },
-    /** reference 定位墙顶，colors 来自主题，previewing 与平面共用候选，actions 只由活动侧挂载 */
-    scene(
-      reference: PlanReference,
-      colors: { alignmentLineColor: string },
-      previewing: boolean,
-      actions: ReactNode,
-    ) {
-      const visible = previewing && merged ? [merged] : parts
-      const anchor = merged ?? parts[0]!
+    feedback: plan.status === 'invalid' ? plan.reason : null,
+    planActionAnchor: merged?.center,
+    /** heading 与 pixelsPerMeter 保持尺寸正向及屏幕间距 */
+    plan(heading: number, pixelsPerMeter: number) {
       return (
         <>
-          {visible.map(
-            /** part 的轮廓不参与正式拾取 */ (part) => (
-              /** 使用已校验的墙带显示多选和连续墙预览 */
-              <PlacementVolumeFeedback
-                key={part.wall.id}
-                volume={part.volume}
-                color={colors.alignmentLineColor}
-              />
-            ),
+          {/* 保持原有分段轮廓和标注 */}
+          <WallGroupPlan
+            sourceId={sourceId}
+            parts={parts}
+            heading={heading}
+            pixelsPerMeter={pixelsPerMeter}
+          />
+          {merged && handles && (
+            /* 按候选墙的实际方向预留单选操作栏的手柄净空 */
+            <PlanFaceActionBounds
+              nodeId={sourceId}
+              center={merged.center}
+              angle={merged.angle}
+              size={merged.wall.thickness}
+              pixelsPerMeter={pixelsPerMeter}
+              {...handles}
+            />
           )}
-          {/* 多选操作栏跟随整组中心，预留墙顶读数的高度 */}
-          {actions && (
-            <PlanOverlay
-              point={anchor.center}
-              reference={reference}
-              lift={anchor.wall.height}
-              interactive
-              screenPosition={
-                /** project 将整组墙顶中心转换为屏幕像素 */ (project) => {
-                  const [x, y] = project(anchor.center, anchor.wall.height)
-                  return [x, y - 68]
-                }
-              }
-            >
-              {actions}
-            </PlanOverlay>
-          )}
-          {/* 读数与墙顶共用楼层变换 */}
-          <PlanOverlay point={anchor.center} reference={reference} lift={anchor.wall.height}>
-            <span
-              data-wall-merge-label={sourceId}
-              className="block -translate-y-7 whitespace-nowrap rounded bg-background px-1.5 py-0.5 font-mono text-xs text-foreground shadow-sm"
-            >
-              {previewing ? label : summary}
-            </span>
-          </PlanOverlay>
         </>
+      )
+    },
+    /** color 为多选轮廓色，actions 为当前视口持有的唯一操作栏 */
+    scene(color: string, actions: ReactNode) {
+      return (
+        /** 三维只显示墙带和操作栏 */
+        <WallGroupScene parts={merged ? [merged] : parts} color={color} actions={actions} />
       )
     },
   }

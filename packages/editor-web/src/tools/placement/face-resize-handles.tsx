@@ -1,5 +1,5 @@
 /** 绘制侧面、端点和中点手柄，坐标按楼层局部法向和按下时的视口换算 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 import { Button } from '@gl/ui-web/components/button'
 import {
@@ -15,6 +15,62 @@ import type { FaceResize, ResizeFace } from './face-resize'
 
 type Pointer = Pick<PointerEvent, 'clientX' | 'clientY'>
 type Measure = (pointer: Pointer) => number | null
+
+/** size 为构件厚度，pixelsPerMeter 控制最小命中尺寸，curve 表示中点手柄也占用法线空间 */
+function planFaceLayout(size: number, pixelsPerMeter: number, curve?: boolean) {
+  /* 两个圆点和菱形共用中点法线，缩小时按屏幕距离平分相邻命中区 */
+  const dotOffset = Math.max(0.1, size / 2, curve ? 6 / pixelsPerMeter : 0)
+  const dotHit = Math.min(curve ? dotOffset / 2 : dotOffset, 0.11)
+  const arrowHit = Math.min(0.17, Math.max(0.15, 10 / pixelsPerMeter))
+  const arrowGap = Math.max(0.28, dotHit + arrowHit)
+  return { dotOffset, dotHit, arrowHit, arrowGap }
+}
+
+/** limit 由墙长决定，pixelsPerMeter 保持端点在缩小时可点选 */
+function planEndpointHit(limit: number, pixelsPerMeter: number) {
+  return Math.min(limit, Math.max(0.065, 10 / pixelsPerMeter))
+}
+
+/** nodeId 匹配菜单，center、angle、size 和 endpoints 来自候选，pixelsPerMeter 换算当前比例，moveOnly 和 hideFaces 控制侧面手柄 */
+export function PlanFaceActionBounds({
+  nodeId, center, angle, size, pixelsPerMeter, moveOnly, hideFaces, endpoints,
+}: {
+  nodeId: string
+  center: PlanPoint
+  angle: number
+  size: number
+  pixelsPerMeter: number
+  moveOnly: boolean
+  hideFaces: boolean
+  endpoints: readonly PlanPoint[]
+}) {
+  const { dotOffset, dotHit, arrowHit, arrowGap } = planFaceLayout(size, pixelsPerMeter, !moveOnly)
+  return (
+    <g fill="none" stroke="none" pointerEvents="none" aria-hidden="true">
+      {!hideFaces && (
+        <g transform={`translate(${center}) rotate(${angle * 180 / Math.PI})`}>
+          {[-1, 1].map(
+            /** sign 对应两侧法线，只提供测量范围，不创建交互手柄 */ (sign) => (
+              <g key={sign}>
+                {!moveOnly && <circle data-plan-action-bounds={nodeId} cy={sign * dotOffset} r={dotHit} />}
+                <circle data-plan-action-bounds={nodeId} cy={sign * (dotOffset + arrowGap)} r={arrowHit} />
+              </g>
+            ),
+          )}
+        </g>
+      )}
+      {endpoints.map(
+        /** 端点沿楼层坐标定位，独立墙按四分之一弦长给中点留出空间 */ ([x, z]) => {
+          const limit = Math.hypot(x - center[0], z - center[1]) / (moveOnly ? 1 : 2)
+          return (
+            <circle key={`${x},${z}`} data-plan-action-bounds={nodeId} cx={x} cy={z}
+              r={planEndpointHit(limit, pixelsPerMeter)} />
+          )
+        },
+      )}
+    </g>
+  )
+}
 
 /** source 为共用手势，endpoints 提供两端，curve 启用弯曲手柄，center、angle 确定局部轴，size 是实时厚度，height 指定三维锚点高度，reference 定位三维工作面，plan 提供平面取景，colors 提供三维手柄颜色 */
 export function FaceResizeHandles({
@@ -242,9 +298,9 @@ export function FaceResizeHandles({
     }
     if (plan) {
       const { heading, pixelsPerMeter, distanceFrom } = plan
-      const radius = Math.min(
+      const radius = planEndpointHit(
         curve ? quarter : Math.hypot(point[0] - center[0], point[1] - center[1]),
-        Math.max(0.065, 10 / pixelsPerMeter),
+        pixelsPerMeter,
       )
       return (
         <circle
@@ -326,11 +382,7 @@ export function FaceResizeHandles({
     if (plan) {
       const { heading, pixelsPerMeter } = plan
       /* 视觉大小和间距用米，透明命中区在缩小时扩至相邻手柄的分界 */
-      /* 两个圆点和菱形共用中点法线，缩小时按屏幕距离平分相邻命中区 */
-      const dotOffset = Math.max(0.1, Math.abs(offset), curve ? 6 / pixelsPerMeter : 0)
-      const dotHit = Math.min(curve ? dotOffset / 2 : dotOffset, 0.11)
-      const arrowHit = Math.min(0.17, Math.max(0.15, 10 / pixelsPerMeter))
-      const arrowGap = Math.max(0.28, dotHit + arrowHit)
+      const { dotOffset, dotHit, arrowHit, arrowGap } = planFaceLayout(size, pixelsPerMeter, curve)
       /** event 冻结屏幕起点，action 选定圆点或箭头，投影始终沿 A 面法向 */
       function beginPlan(event: ReactPointerEvent<SVGCircleElement>, action: 'resize' | 'move') {
         begin(event, face, projectNormal(event, heading, pixelsPerMeter), action)

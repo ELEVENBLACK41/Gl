@@ -220,10 +220,10 @@ function EditableSite({
   const [time, setTime] = useState<string>(daylightPreview.times[1])
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
   const { capturedNode, cancel, meshMode, mesh, hoverComponent, selectComponent } = toolSession
-  const { selectedNodeIds, previewing } = selection
+  const { selectedNodeIds, actionError } = selection
   const multiple = selectedNodeIds.length > 1
   const wallMerge = useMemo(
-    /** 选择或文档变化时才校验整组，普通悬停、取景和预览切换复用结果 */
+    /** 选择或文档变化时才校验整组，普通悬停和取景复用结果 */
     () => multiple ? prepareWallMergePreview(levels, selectedNodeIds) : undefined,
     [levels, multiple, selectedNodeIds],
   )
@@ -469,7 +469,11 @@ function EditableSite({
       <EditorViewports
         history={toolSession.history}
         isEditing={dragging}
-        feedback={wallMerge?.feedback(previewing) ?? (resizing ? inspection?.feedback : meshMenu ? null : toolSession.feedback)}
+        feedback={
+          wallMerge
+            ? (actionError ?? wallMerge.feedback)
+            : resizing ? inspection?.feedback : meshMenu ? null : toolSession.feedback
+        }
         feedbackInInspector={editingCurve}
         snapping={
           mesh
@@ -503,7 +507,7 @@ function EditableSite({
                   actions && selectedNode
                     ? {
                         nodeId: selectedNode.id,
-                        anchor: inspection?.planActionAnchor,
+                        anchor: wallMerge?.planActionAnchor ?? inspection?.planActionAnchor,
                         content: actions,
                       }
                     : undefined
@@ -534,7 +538,7 @@ function EditableSite({
                         distanceFrom,
                       })}
                       {/* 多选轮廓、分段标注与三维预览共用有序选择 */}
-                      {wallMerge?.plan(heading, pixelsPerMeter, previewing)}
+                      {wallMerge?.plan(heading, pixelsPerMeter)}
                       {/* 从同一草稿读取平面候选以及吸附测量 */}
                       <PlanNodePlacementPreview
                         source={placement.preview}
@@ -596,7 +600,7 @@ function EditableSite({
                 }}
                 selectionDecoration={
                   palette &&
-                  (wallMerge?.scene(reference, palette, previewing, actions) ?? inspection?.scene?.(palette, reference))
+                  (wallMerge?.scene(palette.alignmentLineColor, actions) ?? inspection?.scene?.(palette, reference))
                 }
                 placement={placement}
                 cursor={drawingCursor}

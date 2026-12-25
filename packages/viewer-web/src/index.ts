@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
 
 /** 导出 Web 视口、输入与场景绘制能力 */
 export { useViewer2D, Viewer2D } from './canvas/2D-viewer'
@@ -15,6 +15,7 @@ export {
   worldToPlan,
 } from './canvas/plan-reference'
 export { type PlanNavigation, type PlanNavigationPose } from './canvas/use-orbit-navigation'
+export { ObjectOverlay } from './canvas/viewport-overlay'
 export { usePlanPointerDrag } from './interaction/use-plan-pointer-drag'
 export { usePointerDrag } from './interaction/use-pointer-drag'
 export { AlignmentGuides2D } from './renderers/2D-alignment-guides'
