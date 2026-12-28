@@ -525,3 +525,68 @@ test('B3-2 单弧变双弧后原墙同步更新，接缝延伸部分参与摆放
   expect(store.updateNode(second!.id, { height: 2 })).toBe(false)
   expect(store.getState()).toBe(after)
 })
+
+test('B8-1 外凸段换向后保留短墙的远端 T 接和两臂邻居', /** 反向存储改变远端分界点的数组位置，弓高随墙向反转 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const [a, b, c, d, g, h, f] = [
+    [0, -3],
+    [4, -3],
+    [0, 0],
+    [4, 0],
+    [-0.5, 0],
+    [-0.5, 3],
+    [4, 3],
+  ] as const
+  const edges = [
+    [a, b],
+    [a, c],
+    [b, d],
+    [c, d],
+    [d, f],
+    [g, c],
+    [g, h],
+    [h, f],
+  ] as const
+  for (const reverse of [false, true]) {
+    const walls = edges.map(
+      /** 反转所有墙的起终点，同时保持各墙的物理位置 */
+      ([from, to]) =>
+        createWallNode({
+          parentId: box.parentId,
+          height: 3,
+          start: reverse ? to : from,
+          end: reverse ? from : to,
+        }),
+    )
+    const short = walls[5]!
+    const target = walls[6]!
+    const store = createSceneStore(snapshot, registry)
+    expect(store.addNodes(reverse ? [...walls].reverse() : walls).success).toBe(true)
+    const before = store.getState()
+    const original = wallDefinition.buildFloorPlans(walls)
+    const edit = createWallCurveValidator(target.id, before, registry)
+    if (edit.status !== 'ready') throw new Error(edit.reason)
+    expect(edit.validate(1.5).status).toBe('invalid')
+    for (const offset of [0.2, -0.2]) {
+      const curveOffset = reverse ? -offset : offset
+      const preview = edit.validate(curveOffset)
+      if (preview.status !== 'clear') throw new Error(preview.status)
+      const plan = preview.footprints!.get(short.id)!
+      const prior = original.get(short.id)!
+      expect(plan.outer.filter(/** x 排除靠近 G 的两个变化点 */ ([x]) => x > -0.25)).toEqual(
+        prior.outer.filter(/** x 只保留 C 及其两侧接缝 */ ([x]) => x > -0.25),
+      )
+      expect(plan.outer).toHaveLength(5)
+      expect(plan.sideEdges).toEqual(prior.sideEdges)
+      for (const wall of [short, target, walls[7]!])
+        expect(preview.footprints!.get(wall.id)?.joinedWallIds).toEqual(
+          original.get(wall.id)?.joinedWallIds,
+        )
+      expect(store.updateNode(target.id, { curveOffset })).toBe(true)
+      const actual = getFloorContext(store.getState(), registry).footprints
+      for (const [id, footprint] of preview.footprints!) expect(actual.get(id)).toEqual(footprint)
+      expect(store.undo()).toBe(true)
+      expect(store.getState()).toBe(before)
+    }
+  }
+})

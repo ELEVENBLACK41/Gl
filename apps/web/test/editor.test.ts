@@ -760,6 +760,156 @@ test('A9-4 齐平处只推下段，确认时只分配一个 ID，八墙一次发
   }
 })
 
+test('B8-1 外凸 GH 单独改弯、重开、拉直再跨点内收', /** 从双矩形的齐平七墙开始，接缝预览须与正式墙网逐墙一致 */ () => {
+  const { level, registry, store, operations } = session()
+  for (const z of [-3, 0])
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+  const initial = store.getState()
+  const walls = getSceneLevels(initial, registry, level).levelNodes.filter(
+    /** 只取当前楼层的正式墙 */ (node) => node.type === wallDefinition.type,
+  ) as WallNode[]
+  const gh = walls.find(/** 原 CE 从下往上存储 */ (wall) =>
+    wall.start[0] === 0 && wall.start[1] === 3 && wall.end[0] === 0)!
+  expect(operations.commitWallCornerMove(initial, gh.id, -0.5)).toBe(true)
+  const before = store.getState()
+  const original = getFloorContext(before, registry).footprints
+  const gc = Object.keys(before.nodes).find(/** 外推只增加一条连接墙 */ (id) => !initial.nodes[id])!
+  const edit = operations.prepareWallCurve(before, gh.id)
+  if (!edit) throw new Error('外凸段两端均为双墙角，应可独立改弯')
+  expect(edit.shape.neighbors).toHaveLength(2)
+  expect(edit.shape.neighbors).toContain(before.nodes[gc])
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  const preview = edit.shape.numeric.evaluate(0.2)
+  expect(preview.result.status).toBe('clear')
+  expect(publish).not.toHaveBeenCalled()
+  expect(edit.commit(preview.candidate)).toBeNull()
+  stop()
+  expect(publish).toHaveBeenCalledTimes(1)
+  const bent = store.getState()
+  expect(bent.nodes[gh.id]).toEqual({ ...before.nodes[gh.id], curveOffset: 0.2 })
+  expect(Object.keys(bent.nodes)).toEqual(Object.keys(before.nodes))
+  const plans = getFloorContext(bent, registry).footprints
+  expect(plans.get(gh.id)?.arcBand?.ends).toBeDefined()
+  for (const [id, plan] of original) {
+    if (id === gh.id) continue
+    expect(bent.nodes[id]).toBe(before.nodes[id])
+    const side = preview.related?.find(/** 只有 GC 和 HF 重算近端 */ (item) => item.node.id === id)
+    expect(plans.get(id)).toEqual(side?.footprint ?? plan)
+  }
+  expect(operations.commitWallCornerMove(bent, gh.id, 1)).toBe(false)
+  expectHistoryRoundTrip(store, [before, bent])
+  const restored = openSceneFile(serializeSceneFile(bent), registry)
+  const commands = createEditorOperations(restored, registry, /** 仍在原工作层 */ () => level)
+  const reopened = restored.getState()
+  expect(getFloorContext(reopened, registry).footprints).toEqual(plans)
+  const straight = commands.prepareWallCurve(reopened, gh.id)!
+  const draft = straight.shape.numeric.evaluate(0)
+  expect(draft.result.status).toBe('clear')
+  for (const side of draft.related!) expect(side.footprint).toEqual(original.get(side.node.id))
+  expect(straight.commit(draft.candidate)).toBeNull()
+  const flat = restored.getState()
+  expect(getFloorContext(flat, registry).footprints).toEqual(original)
+  expect(commands.commitWallCornerMove(flat, gh.id, 1)).toBe(true)
+  const inset = restored.getState()
+  expect(inset.nodes[gh.id]).toMatchObject({ start: [0.5, 3], end: [0.5, 0] })
+  expect(inset.nodes[gc]).toBeUndefined()
+  expect(Object.keys(inset.nodes)).toHaveLength(Object.keys(before.nodes).length)
+  expectHistoryRoundTrip(restored, [reopened, flat, inset])
+  expect(commands.prepareWallCurve(inset, gh.id)).toBeDefined()
+})
+
+test('B8-1 齐平与内收段共用 T 接，弯曲、反向、拉直保留三面邻墙身份', /** 以两次 Rectangle 建立正式分段，选中 CE 或内收后的 GH */ () => {
+  for (const inset of [0, 0.5]) {
+    const { level, registry, store, operations } = session()
+    for (const z of [-3, 0])
+      expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+    const initial = store.getState()
+    const wall = getSceneLevels(initial, registry, level).levelNodes.find(
+      /** 原 CE 从左下角指向共墙 */ (node) => node.type === wallDefinition.type &&
+        String(node.start) === '0,3' && String(node.end) === '0,0',
+    )!
+    if (inset) expect(operations.commitWallCornerMove(initial, wall.id, inset)).toBe(true)
+    const before = store.getState()
+    const steps = [before]
+    for (const curveOffset of [0.2, -0.2, 0]) {
+      const current = store.getState()
+      const edit = operations.prepareWallCurve(current, wall.id)
+      if (!edit) throw new Error('一端为 T 点的外墙段应可改弯')
+      const draft = edit.shape.numeric.evaluate(curveOffset)
+      expect(draft.result.status).toBe('clear')
+      expect(draft.related).toHaveLength(3)
+      expect(store.getState()).toBe(current)
+      const publish = vi.fn()
+      const stop = store.subscribe(publish)
+      expect(edit.commit(draft.candidate)).toBeNull()
+      stop()
+      expect(publish).toHaveBeenCalledTimes(1)
+      const after = store.getState()
+      expect(after.nodes[wall.id]).toEqual({ ...before.nodes[wall.id], curveOffset })
+      expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes))
+      for (const id of Object.keys(before.nodes))
+        if (id !== wall.id) expect(after.nodes[id]).toBe(before.nodes[id])
+      const plans = getFloorContext(after, registry).footprints
+      for (const side of draft.related!) expect(side.footprint).toEqual(plans.get(side.node.id))
+      const restored = openSceneFile(serializeSceneFile(after), registry)
+      expect(restored.getState()).toEqual(after)
+      if (curveOffset) {
+        const commands = createEditorOperations(restored, registry, /** 在原楼层单独复验端点资格 */ () => level)
+        expect(commands.commitWallJointMove(restored.getState(), wall.id, 'end', [inset + 0.1, 0])).toBe(false)
+        expect(commands.commitWallJointMove(restored.getState(), wall.id, 'start', [inset + 0.1, 3.1])).toBe(true)
+      }
+      steps.push(after)
+    }
+    expect(getFloorContext(store.getState(), registry).footprints).toEqual(getFloorContext(before, registry).footprints)
+    expectHistoryRoundTrip(store, steps)
+  }
+})
+
+test('B8-1 下方局部弧墙不锁住上方 AB 的对称调厚', /** 对照截图的外凸状态，以及齐平和内收时的正式 T 点 */ () => {
+  for (const offset of [-0.5, 0, 0.5]) {
+    const { level, registry, store, operations } = session()
+    for (const z of [-3, 0])
+      expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+    const initial = store.getState()
+    const walls = getSceneLevels(initial, registry, level).levelNodes.filter(
+      /** 只取当前楼层的墙 */ (node) => node.type === wallDefinition.type,
+    ) as WallNode[]
+    const top = walls.find(/** 上方水平外墙 */ (node) => node.start[1] === -3 && node.end[1] === -3)!
+    const lower = walls.find(/** 下方左侧段 */ (node) => String(node.start) === '0,3' && String(node.end) === '0,0')!
+    if (offset) expect(operations.commitWallCornerMove(initial, lower.id, offset)).toBe(true)
+    if (offset > 0) {
+      const bridge = Object.keys(store.getState().nodes).find(/** 只加厚内收新增的 CG */ (id) => !initial.nodes[id])!
+      expect(operations.commitWallThickness(store.getState(), bridge, 0.3)).toBe(true)
+    }
+    expect(operations.commitWallCurve(store.getState(), lower.id, 0.4)).toBe(true)
+    if (offset >= 0)
+      expect(operations.commitWallJointMove(store.getState(), lower.id, 'start', [offset + 0.1, 3.1])).toBe(true)
+    const bent = store.getState()
+    const levels = getSceneLevels(bent, registry, level)
+    const edit = inspectNode(bent.nodes[top.id]!, levels, operations)!.resize!
+    edit.startNumber()
+    edit.updateNumber('0.30')
+    expect(edit.getSnapshot().node.thickness).toBe(0.3)
+    edit.updateNumber('0.30', true)
+    const after = store.getState()
+    expect(after.nodes[top.id]).toEqual({ ...top, thickness: 0.3 })
+    for (const id of Object.keys(bent.nodes)) if (id !== top.id) expect(after.nodes[id]).toBe(bent.nodes[id])
+    expect(getFloorContext(after, registry).footprints.get(lower.id)).toEqual(levels.footprints.get(lower.id))
+    expectHistoryRoundTrip(store, [bent, after])
+  }
+})
+
+test('B8-1 原短臂没有形成完整 T 接时不开放弯曲', /** 内收 0.15 m 不足以容纳 0.20 m 厚的连接墙接缝 */ () => {
+  const { level, store, operations } = session()
+  const points = [[0, -3], [4, -3], [0, 0], [4, 0], [0.15, 0], [0.15, 3], [4, 3]] as const
+  const walls = [[0, 1], [0, 2], [1, 3], [2, 4], [4, 3], [4, 5], [5, 6], [3, 6]].map(
+    /** i、j 为两端索引 */ ([i, j]) => createWallNode({ parentId: level, height: 3, start: points[i!]!, end: points[j!]! }),
+  )
+  expect(store.addNodes(walls).success).toBe(true)
+  expect(operations.prepareWallCurve(store.getState(), walls[5]!.id)).toBeUndefined()
+})
+
 test('A9-5 从两侧错台重开后回齐或跨点，仅最终落点进入历史', /** 用 A9-4 生成短墙，重开后不依赖上次手势 */ () => {
   for (const offset of [-0.5, 0.5]) {
     const { level, registry, store, operations } = session()
@@ -1644,7 +1794,11 @@ test('B2 双端接角预览、提交和重开共用两侧接缝，空弦留空',
         const inspector = inspectNode(after.nodes[wall.id]!, levels, operations)!
         expect(inspector.wallMove?.splitDisabledReason).toBeTruthy()
         expect(!!inspector.wallMove?.curveDisabledReason).toBe(wall.id === back.id)
-        expect(!!inspector.resize).toBe(wall.id !== back.id)
+        expect(inspector.resize).toBeDefined()
+        if (wall.id === back.id) {
+          expect(inspector.resize!.startEndpoint('start', inspector.resize!.end)).toBe(false)
+          expect(inspector.resize!.startEndpoint('end', inspector.resize!.end)).toBe(false)
+        }
       }
       const draw = createWallPolygonValidator(Object.values(after.nodes), level, {
         registry, height: 3, footprints: levels.footprints,
@@ -1855,6 +2009,89 @@ test('B5 斜接重开后再次改弯不能穿回直邻墙', /** 公共角收口�
   expect(preview.result).toMatchObject({ status: 'conflict', nodeId: b.id })
   expect(commands.commitWallCurve(before, a.id, -2.5)).toBe(false)
   expect(restored.getState()).toBe(before)
+})
+
+test('B6 斜接闭环依次调厚弧墙、直邻墙和相邻弧，整组预览与重开一致', /** 每次确认只替换选中墙，固定对边不参与写入 */ () => {
+  const { level, store, registry, operations } = session()
+  const a = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3, curveOffset: 0.5 })
+  const b = createWallNode({ ...a, start: [4, 3], end: a.end, curveOffset: -0.25 })
+  const c = createWallNode({ ...a, start: b.start, end: [0, 3], curveOffset: 0.15 })
+  const d = createWallNode({ ...a, start: c.end, end: a.start, curveOffset: 0 })
+  expect(store.addNodes([c, a, d, b]).success).toBe(true)
+  expect(operations.commitWallJointMove(store.getState(), a.id, 'end', [4.5, 0.5])).toBe(true)
+  const steps = [store.getState()]
+  for (const [target, value] of [[a, 0.3], [d, 0.237], [b, 0.15], [c, 0.25]] as const) {
+    const before = store.getState()
+    const levels = getSceneLevels(before, registry, level)
+    const edit = inspectNode(before.nodes[target.id]!, levels, operations)!.resize!
+    const publish = vi.fn()
+    const stop = store.subscribe(publish)
+    edit.startNumber()
+    edit.updateNumber('10', true)
+    expect(edit.phase()).toBe('invalid')
+    edit.cancel()
+    expect(edit.getSnapshot().node).toBe(before.nodes[target.id])
+    edit.startNumber()
+    edit.updateNumber(String(value))
+    const preview = edit.getSnapshot()
+    const neighbors = [...edit.related!.values()].map(/** side 的快照只读，不改变正式节点 */ (side) => side.getSnapshot())
+    expect(publish).not.toHaveBeenCalled()
+    edit.updateNumber(String(value), true)
+    stop()
+    expect(publish).toHaveBeenCalledTimes(1)
+    const after = store.getState()
+    const plans = getFloorContext(after, registry).footprints
+    expect(after.nodes[target.id]).toEqual({ ...before.nodes[target.id], thickness: value })
+    expect(preview).toMatchObject({ footprint: plans.get(target.id) })
+    for (const side of neighbors) {
+      expect(after.nodes[side.node.id]).toBe(before.nodes[side.node.id])
+      expect(side.footprint ?? levels.footprints.get(side.node.id)).toEqual(plans.get(side.node.id))
+    }
+    expect(operations.commitWallThickness(before, target.id, 0.4)).toBe(false)
+    expect(openSceneFile(serializeSceneFile(after), registry).getState()).toEqual(after)
+    steps.push(after)
+  }
+  expectHistoryRoundTrip(store, steps)
+})
+
+test('B7 弧墙推移两端等距，邻墙固定远端，重开后可再次改弯', /** 单弧矩形、多弧矩形均核对一次发布和对墙身份 */ () => {
+  for (const neighborOffset of [0, -0.2]) {
+    const { store, registry, level, operations } = session()
+    const a = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3, curveOffset: 0.5 })
+    const b = createWallNode({ ...a, start: [4, 3], end: a.end, curveOffset: neighborOffset, thickness: 0.3 })
+    const c = createWallNode({ ...a, start: b.start, end: [0, 3], curveOffset: 0 })
+    const d = createWallNode({ ...a, start: a.start, end: c.end, curveOffset: 0 })
+    expect(store.addNodes([b, c, a, d]).success).toBe(true)
+    const before = store.getState()
+    const levels = getSceneLevels(before, registry, level)
+    const drag = inspectNode(before.nodes[a.id]!, levels, operations)!.resize!
+    const publish = vi.fn()
+    const stop = store.subscribe(publish)
+    expect(drag.start('A', drag.end, 'move')).toBe(true)
+    drag.cancel()
+    expect(operations.commitWallCornerMove(before, a.id, 3)).toBe(false)
+    expect(publish).not.toHaveBeenCalled()
+    expect(drag.start('A', drag.end, 'move')).toBe(true)
+    drag.end(0.5)
+    stop()
+    expect(publish).toHaveBeenCalledTimes(1)
+    const after = store.getState()
+    expect(after.nodes[a.id]).toEqual({ ...a, start: [0, 0.5], end: [4, 0.5] })
+    expect(after.nodes[b.id]).toEqual({ ...b, end: [4, 0.5] })
+    expect(after.nodes[d.id]).toEqual({ ...d, start: [0, 0.5] })
+    expect(after.nodes[c.id]).toBe(before.nodes[c.id])
+    expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes))
+    const back = getFloorContext(after, registry).footprints.get(c.id)
+    if (neighborOffset) expect(back).not.toEqual(levels.footprints.get(c.id))
+    else expect(back).toEqual(levels.footprints.get(c.id))
+    expect(operations.commitWallCornerMove(before, a.id, -0.5)).toBe(false)
+    expectHistoryRoundTrip(store, [before, after])
+    const reopened = openSceneFile(serializeSceneFile(after), registry)
+    const commands = createEditorOperations(reopened, registry, /** 保留原楼层 */ () => level)
+    expect(commands.commitWallCurve(reopened.getState(), a.id, -0.25)).toBe(true)
+    expect(commands.commitWallCornerMove(reopened.getState(), a.id, -0.5)).toBe(true)
+    expect(reopened.getState().nodes).toEqual({ ...before.nodes, [a.id]: { ...a, curveOffset: -0.25 } })
+  }
 })
 
 test('B2 接角墙组的挂载限制在加载和增量提交中一致', /** 墙引用不变时新增子节点也要重新检查 */ () => {

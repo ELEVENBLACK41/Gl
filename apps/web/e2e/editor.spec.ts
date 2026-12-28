@@ -1702,7 +1702,7 @@ test('S3-B5 双视口拖动弧墙公共端只移动两面墙的同一端', async
   await page.mouse.click(middle.x, middle.y)
   await expect(panel).toBeVisible()
   await expect(plan.locator('[data-edit-endpoint="start"]')).toHaveCount(0)
-  await expect(page.locator('[data-move-face], [data-resize-face]')).toHaveCount(0)
+  await expect(plan.locator('[data-move-face]')).toHaveCount(2)
   const undo = page.getByRole('button', { name: '撤销', exact: true })
   for (const view of [plan, scene]) {
     const grip = view.locator('[data-edit-endpoint="end"]')
@@ -1733,6 +1733,135 @@ test('S3-B5 双视口拖动弧墙公共端只移动两面墙的同一端', async
   expect(AB.end).not.toEqual([0, 2])
   expect(AB).toMatchObject({ start: [-4, 2], curveOffset: -0.3 })
   expect(BC).toMatchObject({ end: [0, -2], curveOffset: -0.2 })
+})
+
+/** page 从双弧角的弧中点调厚，检查邻弧随动、取消、精确值和单步历史 */
+test('S3-B6 连接弧墙双视口对称调厚，弓高与远端不动', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    AB: { start: [-4, 2], end: [0, 2], curveOffset: -0.5 },
+    BC: { start: [0, 2], end: [0, -2], curveOffset: -0.2 },
+  })
+  const scene = page.getByLabel('3D 视图')
+  const panel = scene.locator('[data-inspector-node-id="AB"]')
+  const wall = plan.locator('[data-plan-node-id="AB"] path')
+  const neighbor = plan.locator('[data-plan-node-id="BC"] path')
+  const field = panel.getByRole('button', { name: /^厚度/ })
+  const input = panel.getByRole('textbox', { name: '厚度 (m)' })
+  /** 取实际路径核对每一次预览与提交 */
+  async function outlines() {
+    return [await wall.getAttribute('d'), await neighbor.getAttribute('d')]
+  }
+  const center = await wall.evaluate(/** element 把弧中点投影到当前平面视口 */ (element) => {
+    const { x, y } = new DOMPoint(-2, 2.5).matrixTransform((element as SVGPathElement).getScreenCTM()!)
+    return { x, y }
+  })
+  await page.mouse.click(center.x, center.y)
+  await expect(field).toHaveText('0.20 m')
+  await expect(plan.locator('[data-resize-face]')).toHaveCount(2)
+  const original = await outlines()
+  await field.click()
+  await input.fill('8.5')
+  await input.press('Enter')
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await input.fill('0.30')
+  await expect(wall).not.toHaveAttribute('d', original[0]!)
+  await expect(neighbor).not.toHaveAttribute('d', original[1]!)
+  const preview = await outlines()
+  await input.press('Enter')
+  await expect(field).toHaveText('0.30 m')
+  await expect.poll(outlines).toEqual(preview)
+  await expect(panel.getByRole('button', { name: /^弓高/ })).toContainText('-0.5 m')
+  for (const view of [plan, scene]) {
+    const dot = view.locator('[data-resize-face="A"]')
+    await expect(dot).toBeVisible()
+    await dot.hover()
+    const rect = (await dot.boundingBox())!
+    const x = rect.x + rect.width / 2
+    const y = rect.y + rect.height / 2
+    if (view === plan) {
+      expect(Math.abs(x - center.x)).toBeLessThan(1)
+      expect(y).toBeGreaterThan(center.y)
+    }
+    await page.mouse.down()
+    await page.mouse.move(x, y + 4, { steps: 3 })
+    await expect(page.getByRole('status').filter({ hasText: '墙厚预览' })).toContainText('松手确认')
+    await expect(neighbor).not.toHaveAttribute('d', preview[1]!)
+    const drag = await outlines()
+    if (view === plan) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect.poll(outlines).toEqual(view === plan ? preview : drag)
+  }
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  await undo.click()
+  await expect.poll(outlines).toEqual(preview)
+  await undo.click()
+  await expect.poll(outlines).toEqual(original)
+  await page.getByRole('button', { name: '重做', exact: true }).click()
+  await expect.poll(outlines).toEqual(preview)
+  const pending = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 JSON' }).click()
+  const { AB, BC } = JSON.parse(await readFile(await (await pending).path(), 'utf8')).nodes
+  expect(AB).toMatchObject({ start: [-4, 2], end: [0, 2], curveOffset: -0.5, thickness: 0.3 })
+  expect(BC).toMatchObject({ start: [0, 2], end: [0, -2], curveOffset: -0.2, thickness: 0.2 })
+})
+
+/** page 在同一弧墙上从平面和三维推移，邻弧远端与对墙共用实时接缝 */
+test('S3-B7 弧中点箭头推移，整组预览、取消和单步历史一致', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    AB: { start: [-4, 2], end: [0, 2], curveOffset: -0.5 },
+    BC: { start: [0, 2], end: [0, -2], curveOffset: -0.2 },
+    CD: { start: [0, -2], end: [-4, -2] },
+    DA: { start: [-4, -2], end: [-4, 2] },
+  })
+  const scene = page.getByLabel('3D 视图')
+  const panel = scene.locator('[data-inspector-node-id="AB"]')
+  const wall = plan.locator('[data-plan-node-id="AB"] path')
+  const center = await wall.evaluate(/** path 提供弧中点投影 */ (path) => {
+    const { x, y } = new DOMPoint(-2, 2.5).matrixTransform((path as SVGPathElement).getScreenCTM()!)
+    return { x, y }
+  })
+  await page.mouse.click(center.x, center.y)
+  await expect(panel).toBeVisible()
+  await expect(panel.getByText('起点邻墙长', { exact: true })).toHaveCount(1)
+  await expect(panel.getByText('终点邻墙弦长', { exact: true })).toHaveCount(1)
+  await expect(panel.getByText('终点邻墙长', { exact: true })).toHaveCount(0)
+  /** 同一墙序下比较全部轮廓，包括只刷新接缝的固定对边 */
+  function outlines() {
+    return plan.locator('[data-plan-node-id] path').evaluateAll(
+      /** paths 对应原始四条边 */ (paths) => paths.map(/** path 为本帧墙带 */ (path) => path.getAttribute('d')),
+    )
+  }
+  const steps = [await outlines()]
+  /** view 指定抓取视口，dy 是屏幕纵向总位移，cancel 为真时撤销本次预览 */
+  async function push(view: typeof plan, dy: number, cancel = false) {
+    const grip = view.locator('[data-move-face="A"]')
+    await expect(grip).toBeVisible()
+    await grip.hover()
+    const rect = (await grip.boundingBox())!
+    const x = rect.x + rect.width / 2
+    const y = rect.y + rect.height / 2
+    await page.mouse.down()
+    await page.mouse.move(x, y + dy, { steps: 4 })
+    await expect(page.getByRole('status').filter({ hasText: '墙体平移' })).toContainText('松手确认')
+    await expect.poll(outlines).not.toEqual(steps.at(-1))
+    const preview = await outlines()
+    for (const [i, path] of preview.entries()) expect(path).not.toBe(steps.at(-1)![i])
+    if (cancel) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    if (!cancel) steps.push(preview)
+    await expect.poll(outlines).toEqual(steps.at(-1))
+    await expect(panel.getByRole('button', { name: /^弓高/ })).toContainText('-0.5 m')
+  }
+  await push(plan, 15, true)
+  await push(plan, 18)
+  await push(scene, -9)
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  await undo.click()
+  await expect.poll(outlines).toEqual(steps[1])
+  await undo.click()
+  await expect.poll(outlines).toEqual(steps[0])
+  await page.getByRole('button', { name: '重做', exact: true }).click()
+  await expect.poll(outlines).toEqual(steps[1])
 })
 
 /** page 在 L 接上从平面菜单取点验证越界限位，撤销后改用三维菜单 */
@@ -2098,6 +2227,116 @@ test('S3-A9-4 单段推移双向补墙，取消与历史不残留草稿', async 
       await page.getByRole('button', { name: '撤销', exact: true }).click()
     }
     await expect(paths).toHaveCount(7)
+  }
+})
+
+/** page 从外凸错台选择 GH，通过菜单取消、属性栏改弯和拉直复核远端 T 点与跨点推移 */
+test('S3-B8-1 外凸段只联动两个近端，拉直后可以越过共墙端点', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    AB: { start: [-2, -3], end: [2, -3] },
+    AC: { start: [-2, -3], end: [-2, 0] },
+    BD: { start: [2, -3], end: [2, 0] },
+    CD: { start: [-2, 0], end: [2, 0] },
+    GC: { start: [-2, 0], end: [-2.5, 0] },
+    GH: { start: [-2.5, 3], end: [-2.5, 0] },
+    HF: { start: [2, 3], end: [-2.5, 3] },
+    DF: { start: [2, 0], end: [2, 3] },
+  })
+  const walls = plan.locator('[data-plan-node-id]')
+  const selected = plan.locator('[data-plan-node-id="GH"]')
+  const panel = page.getByLabel('3D 视图').locator('[data-inspector-node-id="GH"]')
+  const field = panel.getByRole('button', { name: /^弓高/ })
+  const input = panel.getByRole('textbox', { name: '弓高 (m)' })
+  /** 按八个原 ID 对照轮廓，预览与提交均不能带动上方房间 */
+  function outlines() {
+    return walls.evaluateAll(/** nodes 为当前楼层墙带 */ (nodes) => Object.fromEntries(
+      nodes.map(/** node 以正式身份关联路径 */ (node) =>
+        [node.getAttribute('data-plan-node-id')!, node.querySelector('path')!.getAttribute('d')]),
+    ))
+  }
+  await expect(walls).toHaveCount(8)
+  const before = await outlines()
+  await selected.click()
+  await page.getByRole('button', { name: '弧度', exact: true }).click()
+  await plan.hover({ position: { x: 148, y: 504 } })
+  await expect(plan.locator('[data-plan-placement-preview="valid"] path')).toHaveAttribute('d', /A/)
+  await page.keyboard.press('Escape')
+  await expect.poll(outlines).toEqual(before)
+  await field.click()
+  await input.fill('0.2')
+  await input.press('Enter')
+  await expect(selected.locator('path')).toHaveAttribute('d', /A/)
+  const bent = await outlines()
+  expect(Object.keys(before).filter(/** id 只有所选段和两臂的轮廓变化 */ (id) =>
+    before[id] !== bent[id]).sort()).toEqual(['GC', 'GH', 'HF'])
+  await expect(plan.locator('[data-move-face]')).toHaveCount(0)
+  await field.click()
+  await input.fill('0')
+  await input.press('Enter')
+  await expect.poll(outlines).toEqual(before)
+  const arrow = plan.locator('[data-move-face="A"]')
+  await arrow.hover()
+  const rect = (await arrow.boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(rect.x + rect.width / 2 + 36, rect.y + rect.height / 2, { steps: 4 })
+  await page.mouse.up()
+  await expect(plan.locator('[data-plan-node-id="GC"]')).toHaveCount(0)
+  await expect(walls).toHaveCount(8)
+  await expect(panel).toBeVisible()
+  await expect(plan.locator('[data-edit-endpoint="end"]')).toHaveCount(0)
+  await expect(plan.locator('[data-edit-endpoint="start"]')).toHaveCount(1)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect.poll(outlines).toEqual(before)
+})
+
+/** page 在三个错台位置独立改弯左下段，确认上方直墙仍能单独输入墙厚 */
+test('S3-B8-1 下方弧墙不锁上方 AB 调厚，齐平和内收的 T 点可弯可直', async ({ page }) => {
+  for (const x of [-2.5, -2, -1.5]) {
+    const plan = await openMergeScene(page, {
+      AB: { start: [-2, -3], end: [2, -3] },
+      AC: { start: [-2, -3], end: [-2, 0] },
+      BD: { start: [2, -3], end: [2, 0] },
+      CD: { start: [Math.max(-2, x), 0], end: [2, 0] },
+      ...(x === -2 ? {} : { GC: { start: [-2, 0], end: [x, 0] } }),
+      GH: { start: [x, 3], end: [x, 0] },
+      HF: { start: [2, 3], end: [x, 3] },
+      DF: { start: [2, 0], end: [2, 3] },
+    })
+    const top = plan.locator('[data-plan-node-id="AB"] path')
+    const target = plan.locator('[data-plan-node-id="GH"] path')
+    const panel = page.getByLabel('3D 视图').locator('[data-inspector-node-id]')
+    const field = panel.getByRole('button', { name: /^弓高/ })
+    const input = panel.getByRole('textbox', { name: '弓高 (m)' })
+    const original = await target.getAttribute('d')
+    await target.click()
+    await field.click()
+    await input.fill('0.4')
+    await input.press('Enter')
+    await expect(target).toHaveAttribute('d', /A/)
+    if (x >= -2) {
+      await expect(plan.locator('[data-edit-endpoint="end"]')).toHaveCount(0)
+      await expect(plan.locator('[data-edit-endpoint="start"]')).toHaveCount(1)
+    }
+    const bent = await target.getAttribute('d')
+    await top.click()
+    await expect(panel).toHaveAttribute('data-inspector-node-id', 'AB')
+    await expect(plan.locator('[data-resize-face]')).toHaveCount(2)
+    await panel.getByRole('button', { name: /^厚度/ }).click()
+    const thickness = panel.getByRole('textbox', { name: '厚度 (m)' })
+    await thickness.fill('0.30')
+    await thickness.press('Enter')
+    await expect(panel.getByRole('button', { name: /^厚度/ })).toHaveText('0.30 m')
+    await expect(target).toHaveAttribute('d', bent!)
+    const middle = await target.evaluate(/** path 提供弧中点投影，offset 为墙轴横坐标 */ (path, offset) => {
+      const point = new DOMPoint(offset - 0.4, 1.5).matrixTransform((path as SVGPathElement).getScreenCTM()!)
+      return { x: point.x, y: point.y }
+    }, x)
+    await page.mouse.click(middle.x, middle.y)
+    await field.click()
+    await input.fill('0')
+    await input.press('Enter')
+    await expect(target).toHaveAttribute('d', original!)
+    await expect(plan.locator('[data-plan-node-id]')).toHaveCount(x === -2 ? 7 : 8)
   }
 })
 

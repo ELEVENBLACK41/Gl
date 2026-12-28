@@ -1,4 +1,4 @@
-/** 核对直墙推移与直弧、弧弧公共角拖动的端点联动、真实接角与整组占用 */
+/** 核对直墙和弧墙推移与直弧、弧弧公共角拖动的端点联动、真实接角与整组占用 */
 /* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -528,7 +528,7 @@ test('拒绝近似共点、异高和歧义分支', /** 同层不同连接关系�
   ]) {
     expect(prepare(main, { ...side, ...patch }).status).toBe('invalid')
   }
-  expect(prepare({ ...main, curveOffset: -0.5 }, side).status).toBe('invalid')
+  expect(prepare({ ...main, curveOffset: -0.5 }, { ...side, end: [5, 3] }).status).toBe('invalid')
   for (const parentId of [main.id, side.id]) {
     expect(prepare(main, side, { id: 'opening', type: 'fixture', parentId }).status).toBe('invalid')
   }
@@ -568,6 +568,72 @@ function jointMove(endpoint: 'start' | 'end', ...walls: SceneSnapshot['nodes'][s
     registry,
   )
 }
+
+test('B7 连接弧墙沿弦法向等距推移，反向存储和邻弧不改变身份', /** 单端 L 接、矩形与多弧闭环共用原两端 */ () => {
+  for (const offset of [0.5, -0.5]) {
+    const arc = { ...main, curveOffset: offset }
+    const left: WallNode = { ...side, id: 'left', start: [0, 3], end: main.start }
+    const back: WallNode = { ...main, id: 'back', start: side.end, end: left.start }
+    for (const walls of [[side], [left, back, side], [left, back, { ...side, curveOffset: 0.2 }]]) {
+      const edit = prepare(...walls, arc)
+      if (edit.status !== 'ready') throw new Error(edit.reason)
+      expect(edit.validate(0).status).toBe('unchanged')
+      for (const distance of [-0.5, 0.5]) {
+        const result = edit.validate(distance)
+        if (result.status !== 'clear') throw new Error(result.status)
+        expect(result.additions).toEqual([])
+        expect(result.deletionIds).toEqual([])
+        expect(result.replacements).toHaveLength(walls.length === 1 ? 2 : 3)
+        const [moved, ...arms] = result.replacements
+        expect(moved).toEqual({ ...arc, start: [0, distance], end: [4, distance] })
+        for (const arm of arms) {
+          if (arm.id === left.id) expect(arm).toEqual({ ...left, end: moved.start })
+          else expect(arm).toEqual({ ...walls.at(-1), start: moved.end })
+        }
+        const band = result.footprints.get(main.id)!.arcBand!
+        expect(band.midpoint).toEqual([2, distance - offset])
+        expect(band.radius).toBe(4.25)
+        expect(result.footprints).toEqual(buildJoinedWallPlans(walls.length === 1
+          ? result.replacements : [back, ...result.replacements]))
+      }
+      expect(edit.validate(3).status).toBe('invalid')
+    }
+  }
+})
+
+test('B7 推弧墙按弧身和邻墙检查障碍，空弦留空，原接角不可丢失', /** 同一手势从受阻位置退回合法落点 */ () => {
+  const arc = { ...main, curveOffset: 0.5 }
+  const block = obstacle(2, -1)
+  const edit = prepare(arc, side, block)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  expect(edit.validate(-0.5)).toMatchObject({ status: 'conflict', nodeId: block.id, wallId: arc.id })
+  expect(edit.validate(-1).status).toBe('clear')
+  const other = obstacle(4, -0.25)
+  const stretch = prepare(arc, side, other)
+  if (stretch.status !== 'ready') throw new Error(stretch.reason)
+  expect(stretch.validate(-0.5)).toMatchObject({ status: 'conflict', nodeId: other.id, wallId: side.id })
+  expect(prepare(arc, { ...side, end: [5, 3] }).status).toBe('invalid')
+  expect(prepare(arc, side, { ...main, id: 'branch', start: side.start, end: [5, 0] }).status).toBe('invalid')
+})
+
+test('B7 旋转并反向存储后，弧墙两端沿同一法向移动', /** 主弦单位方向为 (-0.6,-0.8)，侧墙远端固定 */ () => {
+  const arc = { ...main, start: [3, 4], end: [0, 0], curveOffset: -0.5 }
+  const arm = { ...side, start: arc.start, end: [0.6, 5.8] }
+  const edit = prepare(arc, arm)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  const result = edit.validate(0.5)
+  if (result.status !== 'clear') throw new Error(result.status)
+  const [moved, linked] = result.replacements
+  expect(moved).toEqual({ ...arc, start: [3.4, 3.7], end: [0.4, expect.closeTo(-0.3, 12)] })
+  expect(linked).toEqual({ ...arm, start: moved.start })
+})
+
+test('B7 弧形邻臂不能被压到半圆以下的弦长，回拖可继续', /** 半米弓高要求新弦至少一米 */ () => {
+  const edit = prepare({ ...main, curveOffset: 0.5 }, { ...side, curveOffset: 0.5 })
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  expect(edit.validate(2.1).status).toBe('invalid')
+  expect(edit.validate(0.5).status).toBe('clear')
+})
 
 test('B5 直弧与弧弧角保留有符号弓高和远端，斜接后可继续拖动', /** 交换选中墙类型与邻墙方向 */ () => {
   for (const [offset, next] of [[0, 0.25], [0.5, 0], [-0.3, 0.25]] as const) {

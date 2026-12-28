@@ -2,8 +2,8 @@
 /* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
-  checkFloorPlacement,
   CONTACT_TOLERANCE,
+  checkFloorPlacement,
   type FloorAlignmentMode,
   type FloorPlacementResult,
   type FloorPlanPoint,
@@ -131,14 +131,19 @@ export function prepareWallCornerCurve(
   const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
   /* 已有弧墙按整组接角再编辑，直墙只在直接邻弧时放开多弧，不能隔着两臂借用弧形对墙 */
   const original: WallFootprint | undefined = footprints.get(wall.id)
-  const adjacentArc = !wall.curveOffset && [...(original?.joinedWallIds ?? [])].some(
-    /** id 必须对应真实弧带，不能沿空弦扩展编辑范围 */ (id) => footprints.get(id)?.arcBand,
-  )
+  const adjacentArc =
+    !wall.curveOffset &&
+    [...(original?.joinedWallIds ?? [])].some(
+      /** id 必须对应真实弧带，不能沿空弦扩展编辑范围 */ (id) => footprints.get(id)?.arcBand,
+    )
   const corner = getWallCurveCorner(
-    wall, nodesByLevel, footprints, wall.curveOffset || adjacentArc ? 'network' : 'single',
+    wall,
+    nodesByLevel,
+    footprints,
+    wall.curveOffset || adjacentArc ? 'network' : 'single',
   )
   if (corner.status !== 'ready') return corner
-  const { links, opposite, main } = corner
+  const { links, opposite, step, tee, main } = corner
 
   /** curveOffset 为有符号弓高，每次都从原弦计算，不吸附或截断精确输入 */
   function plan(curveOffset: number) {
@@ -150,7 +155,17 @@ export function prepareWallCornerCurve(
   }
 
   const center = original?.arcBand?.midpoint ?? main.center
-  return { status: 'ready' as const, wall, links, opposite, plan, center, length: main.length }
+  return {
+    status: 'ready' as const,
+    wall,
+    links,
+    opposite,
+    step,
+    tee,
+    plan,
+    center,
+    length: main.length,
+  }
 }
 
 /** edit 固定原墙与受影响邻墙，snapshot 和 registry 提供本轮障碍，接缝按同一批候选重算 */
@@ -162,7 +177,21 @@ function prepareConnectedCurve(
   const { wall, links, opposite } = edit
   const { footprints: original, nodesByLevel } = getFloorContext(snapshot, registry)
   const neighbors = links.map(/** 只替换显示轮廓，端点和 ID 不变 */ ({ neighbor }) => neighbor)
-  const ids = new Set([wall.id, ...neighbors.map(/** 邻墙与主墙同时排除旧轮廓 */ (node) => node.id)])
+  const ids = new Set([
+    wall.id,
+    ...neighbors.map(/** 邻墙与主墙同时排除旧轮廓 */ (node) => node.id),
+  ])
+  /* T 点的两臂互为邻墙，只补齐未参与编辑的远端节点 */
+  const fixed =
+    edit.tee?.fixed ??
+    (edit.step
+      ? links.flatMap(
+          /** farIds 只包含原接缝 */ ({ farIds }) =>
+            farIds.map(/** id 来自当前快照 */ (id) => snapshot.nodes[id]!),
+        )
+      : opposite
+        ? [opposite]
+        : [])
   let obstacles: ReturnType<typeof getFloorPlacementObstacles> | undefined
 
   /** curveOffset 使用精确弓高，所有墙体按新接缝验证通过后才可交给宿主 */
@@ -180,7 +209,9 @@ function prepareConnectedCurve(
       const relation = getWallIndependence(candidate, nodesByLevel, original)
       if (relation.connectedWallIds.some(/** id 必须为原邻墙 */ (id) => !ids.has(id)))
         return { status: 'invalid', reason: '拉直后会形成新接点' }
-      footprints = buildJoinedWallPlans(opposite ? [...changed, opposite] : changed)
+      footprints = buildJoinedWallPlans([...changed, ...fixed])
+      /* 局部重建不一定包含固定墙的另一端，不向预览返回截断的远端轮廓 */
+      for (const side of fixed) footprints.set(side.id, original.get(side.id)!)
     } else {
       footprints = new Map([[wall.id, draft.footprint]])
       if (opposite) footprints.set(opposite.id, original.get(opposite.id)!)
@@ -196,20 +227,32 @@ function prepareConnectedCurve(
     obstacles ??= getFloorPlacementObstacles(snapshot, registry, wall.parentId, ids)
     for (const node of changed) {
       const outline = footprints.get(node.id)!
-      const bounds = node === candidate
-        ? mainBounds
-        : getAxisAlignedBounds(wallDefinition.getFloorPlacementVolume(node, outline)!)
+      const bounds =
+        node === candidate
+          ? mainBounds
+          : getAxisAlignedBounds(wallDefinition.getFloorPlacementVolume(node, outline)!)
       /* 拖角形成斜接后，弧身可能再次穿过直邻墙，两面墙中任意一面带弧都要复查 */
-      if (node !== candidate && (plan.arcBand || outline.arcBand) && overlapsFloorVolumes(
-        { ...mainBounds, y: [0, 1] }, { ...bounds, y: [0, 1] },
-      )) return { ...preview, status: 'conflict', nodeId: node.id, approximate: false }
+      if (
+        node !== candidate &&
+        (plan.arcBand || outline.arcBand) &&
+        overlapsFloorVolumes({ ...mainBounds, y: [0, 1] }, { ...bounds, y: [0, 1] })
+      )
+        return { ...preview, status: 'conflict', nodeId: node.id, approximate: false }
       for (const { nodeId, bounds: other, approximate } of obstacles) {
         const peer = snapshot.nodes[nodeId]
-        const hit = peer?.type === wall.type
-          ? (node === candidate && !!curveOffset &&
-              hasUnjoinedCurveContact(candidate, draft.footprint, bounds, peer as WallNode, other)) ||
-            overlapsFloorVolumes({ ...bounds, y: [0, 1] }, { ...other, y: [0, 1] })
-          : overlapsFloorVolumes(bounds, other)
+        const hit =
+          peer?.type === wall.type
+            ? (node === candidate &&
+                !!curveOffset &&
+                hasUnjoinedCurveContact(
+                  candidate,
+                  draft.footprint,
+                  bounds,
+                  peer as WallNode,
+                  other,
+                )) ||
+              overlapsFloorVolumes({ ...bounds, y: [0, 1] }, { ...other, y: [0, 1] })
+            : overlapsFloorVolumes(bounds, other)
         if (hit) return { ...preview, status: 'conflict', nodeId, approximate: !!approximate }
       }
     }
@@ -225,7 +268,10 @@ export function createWallCurveValidator(
   registry: NodeRegistry,
 ) {
   const independent = prepareWallEdit(wallId, snapshot, registry, true)
-  const edit = independent.status === 'ready' ? independent : prepareWallCornerCurve(wallId, snapshot, registry)
+  const edit =
+    independent.status === 'ready'
+      ? independent
+      : prepareWallCornerCurve(wallId, snapshot, registry)
   if (edit.status !== 'ready') return edit
   const { wall, length } = edit
   const connected = 'links' in edit ? prepareConnectedCurve(edit, snapshot, registry) : undefined
@@ -255,7 +301,10 @@ export function createWallCurveValidator(
   function validate(curveOffset: number): WallEditResult {
     if (curveOffset === original) return { status: 'unchanged' }
     if (independent.status !== 'ready') return connected!.check(curveOffset)
-    return independent.checkJunction(independent.check({ ...wall, curveOffset }), curveOffset ? '弯曲' : '拉直')
+    return independent.checkJunction(
+      independent.check({ ...wall, curveOffset }),
+      curveOffset ? '弯曲' : '拉直',
+    )
   }
   /* 只在本次菜单取点期间复用可行边界，重新进入工具会从正式墙重新计算 */
   let safe = original
@@ -263,7 +312,8 @@ export function createWallCurveValidator(
   let blockedDirection = 0
   let lastRequest = original
   const floor = getFloorContext(snapshot, registry).nodesByLevel.get(wall.parentId)
-  const hasObstacles = (floor?.length ?? 0) > 1 + (connected?.neighbors.length ?? 0) ||
+  const hasObstacles =
+    (floor?.length ?? 0) > 1 + (connected?.neighbors.length ?? 0) ||
     connected?.neighbors.some(/** 弧形邻墙也可能在取点途中相穿 */ (side) => side.curveOffset)
 
   /** offset 已按指针吸附。大跨度移动按墙厚分步检查，再从首次受阻位置逼近边界 */
@@ -302,8 +352,13 @@ export function createWallCurveValidator(
     return preview
   }
   return {
-    status: 'ready' as const, center: edit.center, neighbors: connected?.neighbors,
-    offsetAtDistance, offsetAtPoint, constrainOffset, validate,
+    status: 'ready' as const,
+    center: edit.center,
+    neighbors: connected?.neighbors,
+    offsetAtDistance,
+    offsetAtPoint,
+    constrainOffset,
+    validate,
   }
 }
 
@@ -378,7 +433,11 @@ export function createWallEndpointValidator(
   ): WallEditResult | ReturnType<typeof connect> {
     if (point[0] === original[0] && point[1] === original[1]) return { status: 'unchanged' }
     const candidate = { ...wall, [endpoint]: [point[0], point[1]] }
-    if (!wall.curveOffset && join && getWallIndependence(candidate, nodesByLevel, footprints)[`${endpoint}Connected`])
+    if (
+      !wall.curveOffset &&
+      join &&
+      getWallIndependence(candidate, nodesByLevel, footprints)[`${endpoint}Connected`]
+    )
       return connect(candidate)
     return checkJunction(check(candidate), '拖动端点')
   }

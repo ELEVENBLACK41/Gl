@@ -1,5 +1,5 @@
-/** 固定墙轴对称调厚，开口、闭环、分支与共墙按正式墙段复核接角和占用 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/** 固定直墙轴线或弧墙中心弧对称调厚，按正式墙段复核接角和占用 */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -12,11 +12,12 @@ import {
   overlapsFloorVolumes,
   type SceneSnapshot,
 } from '@gl/core'
-import { wallDefinition } from './definition.js'
+import { hasUnjoinedCurveContact, wallDefinition } from './definition.js'
 import { getWallGeometry } from './geometry.js'
 import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
 import type { WallNode } from './schema.js'
 import { getWallBranch, hasBranchJoin, hasBranchOutline } from './wall-branch-move.js'
+import { getWallCurveFootprint } from './wall-curve.js'
 import { prepareWallEdit, type WallEditResult } from './wall-edit.js'
 import {
   getWallCorner,
@@ -71,7 +72,12 @@ function thicknessGroup(wall: WallNode, context: ReturnType<typeof getFloorConte
   const { nodesByLevel, footprints } = context
   const original: WallFootprint | undefined = footprints.get(wall.id)
   if (!original?.joinedWallIds) return
-  const corner = getWallCorner(wall, nodesByLevel, footprints)
+  const corner = getWallCorner(
+    wall,
+    nodesByLevel,
+    footprints,
+    original.curveWallId ? 'network' : 'straight',
+  )
   if (!corner) {
     if (original.joinedWallIds.size === 4) {
       const neighbors = diagonalNeighbors(wall, original.joinedWallIds, context)
@@ -101,7 +107,7 @@ function thicknessGroup(wall: WallNode, context: ReturnType<typeof getFloorConte
     if (
       plan?.continuations ||
       (closed && plan?.joinedWallIds?.size !== 2) ||
-      !hasFullFaces(node, plan)
+      (!plan?.arcBand && !hasFullFaces(node, plan))
     )
       return
   }
@@ -122,6 +128,7 @@ function sharedThicknessGroup(
   /* 只在准备时沿接缝走访，调厚只影响主墙与直接相接的墙，不能套用推墙的整轴联动 */
   const component = new Set([wall.id])
   const joints = new Map<string, FloorPlanPoint[]>()
+  const arcEnds = new Set<string>()
   const neighbors: WallNode[] = []
   const fixed: WallNode[] = []
   const ends: WallNode[] = []
@@ -129,17 +136,19 @@ function sharedThicknessGroup(
     const node = snapshot.nodes[id] as WallNode
     const plan: WallFootprint | undefined = footprints.get(id)
     const links = plan?.joinedWallIds
+    /* 固定远边只提供接角与占用，不能因下方外墙带弧而禁用上方直墙调厚 */
+    const affected = id === wall.id || direct.has(id)
     if (
       !links ||
       plan.continuations ||
       node.height !== wall.height ||
-      node.curveOffset ||
+      (affected && node.curveOffset) ||
       nodesByLevel.get(id)?.length ||
-      !hasFullFaces(node, plan, true)
+      (!plan.arcBand && !hasFullFaces(node, plan, true))
     )
       return
     for (const other of links) component.add(other)
-    if (id === wall.id || direct.has(id)) {
+    if (affected) {
       /* 墙身临时交点、异高接墙不能被当成独立的共墙区间 */
       const relation = getWallIndependence(node, nodesByLevel, footprints)
       if (
@@ -160,6 +169,7 @@ function sharedThicknessGroup(
     const normal = getWallGeometry(node)!.normal
     for (const point of [node.start, node.end]) {
       const key = String(point)
+      if (plan.arcBand) arcEnds.add(key)
       const axes = joints.get(key) ?? []
       axes.push(normal)
       joints.set(key, axes)
@@ -167,9 +177,14 @@ function sharedThicknessGroup(
   }
   /* 闭环没有自由端，三臂、四臂只能属于两条轴。共线容差与接角器一致 */
   let branched = false
-  for (const axes of joints.values()) {
+  for (const [key, axes] of joints) {
     if (axes.length === 2) continue
     if (axes.length < 3 || axes.length > 4) return
+    /* 固定弧段拖角后弦向会改变，三墙接缝由真实弧端校验，不能再按两条直轴判定 */
+    if (axes.length === 3 && arcEnds.has(key)) {
+      branched = true
+      continue
+    }
     const [x, z] = axes[0]!
     const cross = axes.filter(/** 排除与首臂平行的墙 */ ([a, b]) => Math.abs(x * b - z * a) > 1e-10)
     if (cross.length > 2 || axes.length - cross.length > 2) return
@@ -177,7 +192,27 @@ function sharedThicknessGroup(
     if (cross.some(/** 其余墙须平行于第二轴 */ ([u, v]) => Math.abs(a * v - b * u) > 1e-10)) return
     branched = true
   }
-  if (branched) return { neighbors, fixed, ends, branch: false }
+  /* 若邻墙远端接在弧上，重建时必须带齐原闭环，否则会丢失 T 接分界 */
+  if (branched)
+    return {
+      neighbors,
+      fixed,
+      ends: ends.some(/** side 需要完整的弧墙组 */ (side) => side.curveOffset) ? fixed : ends,
+      branch: false,
+    }
+}
+
+/** a、b 为两墙或障碍的占用范围。先排除远处构件，保留接点容差内的贴合检查 */
+function separatedInPlan(
+  a: ReturnType<typeof getAxisAlignedBounds>,
+  b: ReturnType<typeof getAxisAlignedBounds>,
+) {
+  return (
+    a.x[1] + wallJunctionTolerance < b.x[0] ||
+    b.x[1] + wallJunctionTolerance < a.x[0] ||
+    a.z[1] + wallJunctionTolerance < b.z[0] ||
+    b.z[1] + wallJunctionTolerance < a.z[0]
+  )
 }
 
 /** wallId 指向主墙，snapshot 与 registry 提供该次手势共用的楼层占用 */
@@ -201,6 +236,8 @@ function prepareConnectedThickness(
     }
   }
   const { neighbors, fixed, branch } = prepared
+  const originalPlan: WallFootprint | undefined = context.footprints.get(wallId)
+  const curveWallId = originalPlan?.curveWallId
   const group = [wall, ...neighbors]
   const ids = new Set(group.map(/** 排除整组旧墙带，避免新旧接缝互撞 */ (node) => node.id))
   /* 固定链只取与两臂远端相接的墙参与收口，其余边沿用正式轮廓检查净空 */
@@ -220,6 +257,9 @@ function prepareConnectedThickness(
       /* 临时贯通墙的两臂在 X 点只共用一个顶点，按臂验环并核对每个原 ID */
       if (branch && (!plan || !hasBranchJoin(node, local, plan) || !hasBranchOutline(plan)))
         return { status: 'invalid', reason: '调厚后分支墙段过短或接缝不完整，请回拖' }
+      /* 弧墙组任一角求解失败时仍可能留下平端弧带或局部直墙接缝，不能把它们当作完整候选 */
+      if (curveWallId && plan?.curveWallId !== curveWallId)
+        return { status: 'invalid', reason: '当前厚度无法保留弧墙接角或净空' }
       if (shared) {
         const original: WallFootprint | undefined = context.footprints.get(node.id)
         const ids = original!.joinedWallIds!
@@ -231,44 +271,50 @@ function prepareConnectedThickness(
       }
       if (
         !plan ||
-        (!branch && (!hasFullFaces(node, plan, !!shared) || getSimpleRingWinding(plan.outer) !== 1))
+        (!branch &&
+          !plan.arcBand &&
+          (!hasFullFaces(node, plan, !!shared) || getSimpleRingWinding(plan.outer) !== 1))
       )
         return { status: 'invalid', reason: '墙面净长不足，无法保持完整接角' }
       const volume = wallDefinition.getFloorPlacementVolume(node, plan)!
       const bounds = getAxisAlignedBounds(volume)
+      /* 与弧墙文档校验一致，墙间穿插按平面检查，其他构件仍按实际高度检查 */
+      const planar = curveWallId ? { ...bounds, y: [0, 1] as const } : bounds
       for (const other of occupied) {
+        if (separatedInPlan(bounds, other.bounds)) continue
         if (
           (!plan.joinedWallIds?.has(other.id) && wallOutlinesTouch(plan.outer, other.plan.outer)) ||
-          overlapsFloorVolumes(bounds, other.bounds)
+          overlapsFloorVolumes(planar, other.planar)
         )
           return { status: 'invalid', reason: '调厚后墙体相交或净空不足' }
       }
-      occupied.push({ id: node.id, plan, bounds, volume })
+      occupied.push({ id: node.id, plan, bounds, planar, volume })
     }
     const preview = { candidate, footprints: plans, volume: occupied[0]!.volume }
     obstacles ??= getFloorPlacementObstacles(snapshot, registry, wall.parentId, ids)
     for (const { id, plan, bounds } of occupied) {
+      let nominal: ReturnType<typeof getWallCurveFootprint>
       for (const { nodeId, bounds: other, approximate } of obstacles) {
-        if (fixedIds.has(nodeId)) {
-          /* 先排除远处固定墙，包围盒边界须保留接点容差，避免放过刚好贴合的凹口 */
-          if (
-            bounds.x[1] + wallJunctionTolerance < other.x[0] ||
-            other.x[1] + wallJunctionTolerance < bounds.x[0] ||
-            bounds.z[1] + wallJunctionTolerance < other.z[0] ||
-            other.z[1] + wallJunctionTolerance < bounds.z[0]
-          )
-            continue
-          if (
-            !plan.joinedWallIds?.has(nodeId) &&
-            wallOutlinesTouch(plan.outer, other.footprint!.outer)
-          )
-            return { status: 'invalid', reason: '调厚后非相邻墙面接触，无法保留凹口或通道净空' }
+        if (separatedInPlan(bounds, other)) continue
+        if (
+          fixedIds.has(nodeId) &&
+          !plan.joinedWallIds?.has(nodeId) &&
+          wallOutlinesTouch(plan.outer, other.footprint!.outer)
+        )
+          return { status: 'invalid', reason: '调厚后非相邻墙面接触，无法保留凹口或通道净空' }
+        const peer = snapshot.nodes[nodeId]
+        const arc = (plan.arcBand || other.footprint?.arcBand) && peer?.type === wall.type
+        let contact = false
+        if (arc && id === wall.id && !plan.joinedWallIds?.has(nodeId)) {
+          if (plan.arcBand) {
+            nominal ??= getWallCurveFootprint(candidate)
+            contact = hasUnjoinedCurveContact(candidate, nominal!, bounds, peer as WallNode, other)
+          } else
+            contact = touchesCurveEnd(candidate, getWallCurveFootprint(peer as WallNode)!.outer)
         }
-        const arc = other.footprint?.arcBand && snapshot.nodes[nodeId]?.type === wall.type
         if (
           arc
-            ? (id === wall.id && touchesCurveEnd(candidate, other.footprint!.outer)) ||
-              overlapsFloorVolumes({ ...bounds, y: [0, 1] }, { ...other, y: [0, 1] })
+            ? contact || overlapsFloorVolumes({ ...bounds, y: [0, 1] }, { ...other, y: [0, 1] })
             : overlapsFloorVolumes(bounds, other)
         )
           return { ...preview, status: 'conflict', nodeId, approximate: !!approximate }
@@ -334,8 +380,8 @@ export function createWallThicknessValidator(
   return {
     status: 'ready' as const,
     validate,
-    /** value 为直墙输入框中的原始数值，弧墙保留已有手柄 */
-    validateValue: wall.curveOffset ? undefined : (value: number) => validateThickness(value),
+    /** value 为输入框中的米制目标厚度，与手柄共用接角和占用检查 */
+    validateValue: (value: number) => validateThickness(value),
     neighbors: 'neighbors' in edit ? edit.neighbors : undefined,
   }
 }

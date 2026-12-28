@@ -101,7 +101,11 @@ function formatWallThickness(thickness: number) {
 
 /** source 提供两侧共用的数值会话，thickness 为正式墙厚，编辑时保留未舍入的输入 */
 function WallThicknessField({ source, thickness }: { source: FaceResize; thickness: number }) {
-  const { numericText, reason } = useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot)
+  const { numericText, reason } = useSyncExternalStore(
+    source.subscribe,
+    source.getSnapshot,
+    source.getSnapshot,
+  )
   const input = useRef<HTMLInputElement>(null)
   const editing = numericText !== undefined
   useLayoutEffect(
@@ -136,15 +140,20 @@ function WallThicknessField({ source, thickness }: { source: FaceResize; thickne
         inputMode="decimal"
         className="h-6 min-w-0 border-0 bg-transparent px-0 text-right font-mono text-xs shadow-none focus-visible:ring-0 md:text-xs dark:bg-transparent"
         value={numericText}
-        onChange={/** event 保留不完整的小数原文 */ (event) => source.updateNumber(event.target.value)}
+        onChange={
+          /** event 保留不完整的小数原文 */ (event) => source.updateNumber(event.target.value)
+        }
         onBlur={source.cancel}
-        onKeyDown={/** event 只在输入法完成后处理确认或取消 */ (event) => {
-          if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
-          event.preventDefault()
-          event.stopPropagation()
-          if (event.key === 'Escape') source.cancel()
-          else source.updateNumber(event.currentTarget.value, true)
-        }}
+        onKeyDown={
+          /** event 只在输入法完成后处理确认或取消 */ (event) => {
+            if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape'))
+              return
+            event.preventDefault()
+            event.stopPropagation()
+            if (event.key === 'Escape') source.cancel()
+            else source.updateNumber(event.currentTarget.value, true)
+          }
+        }
       />
       <span>m</span>
     </label>
@@ -221,7 +230,9 @@ function WallSelectionInfo({
               <div key={side.id} className="flex items-center justify-between gap-2">
                 <span>
                   {branchLabels?.[index] ??
-                    `${linked.length === 1 ? '' : index === 0 ? '起点' : '终点'}邻墙${side.curveOffset ? '弦长' : '长'}`}
+                    (linked.length > 2
+                      ? `邻墙 ${index + 1} · ${side.curveOffset ? '弦长' : '长度'}`
+                      : `${linked.length === 1 ? '' : index === 0 ? '起点' : '终点'}邻墙${side.curveOffset ? '弦长' : '长'}`)}
                 </span>
                 <span className="whitespace-nowrap font-mono text-popover-foreground">
                   {measurePlanSegment(side.start, side.end)?.length.toFixed(3)} m
@@ -299,7 +310,13 @@ function WallCurveEditor({
 
   const offset = current.wall.curveOffset ?? 0
   const field = (
-    <div className={linked && !numeric ? "-my-1.5 text-muted-foreground" : "-mx-1.5 -mt-1.5 mb-1.5 text-muted-foreground"}>
+    <div
+      className={
+        linked && !numeric
+          ? '-my-1.5 text-muted-foreground'
+          : '-mx-1.5 -mt-1.5 mb-1.5 text-muted-foreground'
+      }
+    >
       {editing ? (
         <label className="flex h-7 items-center justify-between gap-1 rounded-md bg-accent px-1.5">
           弓高
@@ -407,16 +424,18 @@ function getWallTitle(snapshot: SceneSnapshot, wallId: string) {
 function createCornerResize(
   initial: WallDisplay,
   corner: Extract<ReturnType<typeof prepareWallCornerMove>, { status: 'ready' }> | undefined,
-  thickness: {
-    neighbors: WallNode[]
-    preview: (face: 'A' | 'B', distance: number) => WallDisplay
-    commit: (face: 'A' | 'B', distance: number) => boolean
-    numeric?: {
-      initial: number
-      evaluate: (value: number) => WallDisplay
-      commit: (value: number) => boolean
-    }
-  } | undefined,
+  thickness:
+    | {
+        neighbors: WallNode[]
+        preview: (face: 'A' | 'B', distance: number) => WallDisplay
+        commit: (face: 'A' | 'B', distance: number) => boolean
+        numeric?: {
+          initial: number
+          evaluate: (value: number) => WallDisplay
+          commit: (value: number) => boolean
+        }
+      }
+    | undefined,
   joints: Record<'start' | 'end', ReturnType<typeof prepareWallJointMove>>,
   ids: readonly string[],
   levels: ReturnType<typeof getSceneLevels>,
@@ -448,14 +467,17 @@ function createCornerResize(
         : affected
       const bridge = result.additions.map(
         /** 两侧视口按临时 ID 取同一轮的连接墙轮廓 */ (node) => ({
-          node, footprint: result.footprints.get(node.id)!,
+          node,
+          footprint: result.footprints.get(node.id)!,
         }),
       )
       const footprint = result.footprints.get(node.id)
       const selection = getWallSelection(node, footprint, corner!.segment ? undefined : ids)
       if (!selection) return { ...initial, reason: '无法计算接角尺寸' }
       const conflict = result.status === 'conflict' ? result : undefined
-      const blockedBridge = bridge.some(/** 任一端受阻都取消整组提交 */ (item) => item.node.id === conflict?.wallId)
+      const blockedBridge = bridge.some(
+        /** 任一端受阻都取消整组提交 */ (item) => item.node.id === conflict?.wallId,
+      )
       const reason = conflict
         ? `${conflict.wallId === node.id ? '主墙' : blockedBridge ? '连接墙' : '邻墙'}受阻 · ${conflict.reason}，请回拖`
         : undefined
@@ -565,7 +587,10 @@ function createCornerResize(
         const state = source.getSnapshot()
         if (state.deletionIds?.includes(neighbor.id)) return hidden
         if (state.jointPreview) return state.jointPreview.get(neighbor.id) ?? original
-        return state.linked?.find(/** side 只匹配本次候选 */ (side) => side.node.id === neighbor.id) ?? original
+        return (
+          state.linked?.find(/** side 只匹配本次候选 */ (side) => side.node.id === neighbor.id) ??
+          original
+        )
       },
     })
   }
@@ -585,7 +610,12 @@ function createCornerResize(
 
 /** selection 的贯通墙可能在中点被支墙遮住，两侧手柄共用最长连续墙面区间的轴心 */
 function wallHandleCenter(selection: WallDisplay['selection']): PlanPoint {
-  const { center, sideA, sideB, normal: [nx, nz] } = selection
+  const {
+    center,
+    sideA,
+    sideB,
+    normal: [nx, nz],
+  } = selection
   if (sideA.length < 2 && sideB.length < 2) return center
 
   /** point 为墙面净长的端点，投影到以墙心为原点的有向中心线 */
@@ -631,11 +661,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       return /** distance 沿 A 面法向为正 */ (distance: number) =>
         validator.status === 'ready' ? validator.validate(distance) : validator
     }
-    const checker = validator ?? createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
+    const checker =
+      validator ?? createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
     return /** distance 投影回楼层坐标 */ (distance: number) =>
-      checker.status === 'ready'
-        ? checker.validate(face, thicknessDelta(distance))
-        : checker
+      checker.status === 'ready' ? checker.validate(face, thicknessDelta(distance)) : checker
   }
 
   /** result 是同层校验后的候选，几何无效时保留原墙，能绘制的冲突墙仍显示实际位置 */
@@ -679,29 +708,34 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       if (!plans) return display
       return {
         ...display,
-        linked: sides.map(/** side 通过原 ID 读取同批接角 */ (side) => ({
-          node: side,
-          footprint: plans.get(side.id),
-          stroke: display.reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)',
-        })),
+        linked: sides.map(
+          /** side 通过原 ID 读取同批接角 */ (side) => ({
+            node: side,
+            footprint: plans.get(side.id),
+            stroke: display.reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)',
+          }),
+        ),
       }
     }
     return {
       neighbors,
       commit: commitThickness,
-      numeric: validateValue ? {
-        initial: wall.thickness,
-        /** value 为目标墙厚，直接复用占用与接角校验 */
-        evaluate(value: number) {
-          const result = validateValue(value)
-          const display = showThickness(result)
-          return result.status === 'conflict'
-            ? { ...display, reason: '与同层构件重叠，请调整厚度' }
-            : display
-        },
-        /** value 松手或确认时均由宿主按当前快照复核 */
-        commit: (value: number) => operations.commitWallThickness(levels.snapshot, node.id, value),
-      } : undefined,
+      numeric: validateValue
+        ? {
+            initial: wall.thickness,
+            /** value 为目标墙厚，直接复用占用与接角校验 */
+            evaluate(value: number) {
+              const result = validateValue(value)
+              const display = showThickness(result)
+              return result.status === 'conflict'
+                ? { ...display, reason: '与同层构件重叠，请调整厚度' }
+                : display
+            },
+            /** value 松手或确认时均由宿主按当前快照复核 */
+            commit: (value: number) =>
+              operations.commitWallThickness(levels.snapshot, node.id, value),
+          }
+        : undefined,
       /** face 与 distance 只改变主墙厚度，邻墙按原节点身份订阅同一批轮廓 */
       preview(face: 'A' | 'B', distance: number): WallDisplay {
         return showThickness(validate(face, thicknessDelta(distance)))
@@ -713,9 +747,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     ? createWallCurveValidator(node.id, levels.snapshot, levels.registry)
     : undefined
   const canBend = relation.independent || bend?.status === 'ready'
-  const validator = !relation.curveWallId && !wall.curveOffset && (relation.connected || relation.independent)
-    ? createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
-    : undefined
+  const validator =
+    relation.connected || relation.independent
+      ? createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
+      : undefined
   const settings = validator && prepareThickness(validator)
   const thickness = relation.connected ? settings : undefined
   const anchor = thickness ? wallHandleCenter(selection) : selection.center
@@ -726,9 +761,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     return [center[0] + (anchor[0] - origin[0]), center[1] + (anchor[1] - origin[1])]
   }
 
-  const corner = relation.connected && !relation.curveWallId
-    ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
-    : undefined
+  const corner =
+    relation.connected && (!relation.curveWallId || wall.curveOffset)
+      ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
+      : undefined
   const joints = {
     start: relation.startConnected
       ? prepareWallJointMove(node.id, 'start', levels.snapshot, levels.registry)
@@ -744,41 +780,53 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
   const linkedWalls =
     corner?.status === 'ready'
       ? corner.neighbors
-      : thickness?.neighbors ?? (joints.start || joints.end
-        ? [joints.start?.related[0], joints.end?.related[0]].filter(
-            /** side 只列活动端的直接邻墙 */ (side): side is WallNode => !!side,
-          )
-        : undefined)
+      : (thickness?.neighbors ??
+        (joints.start || joints.end
+          ? [joints.start?.related[0], joints.end?.related[0]].filter(
+              /** side 只列活动端的直接邻墙 */ (side): side is WallNode => !!side,
+            )
+          : undefined))
   const roles = corner?.status === 'ready' ? corner.roles : undefined
   /* 分支调厚不沿用推墙的伸缩关系，对角线两端的四面邻墙也按正式编号区分 */
-  const thicknessLabels = thickness && (roles || corner?.status !== 'ready' || corner.segment || thickness.neighbors.length > 2)
-    ? thickness.neighbors.map(/** side 的节点字段保持不变 */ (side) =>
-        `仅更新接缝 · ${getWallTitle(levels.snapshot, side.id)}`)
-    : undefined
+  const thicknessLabels =
+    thickness &&
+    (roles || corner?.status !== 'ready' || corner.segment || thickness.neighbors.length > 2)
+      ? thickness.neighbors.map(
+          /** side 的节点字段保持不变 */ (side) =>
+            `仅更新接缝 · ${getWallTitle(levels.snapshot, side.id)}`,
+        )
+      : undefined
   const segment = corner?.status === 'ready' && corner.segment
-  const moveLabel = segment && corner.middle
-    ? corner.alignment ? '中段推移' : '中段推移并补两端'
-    : segment && !corner.alignment ? '单段推移并补墙' : '墙体平移'
+  const moveLabel =
+    segment && corner.middle
+      ? corner.alignment
+        ? '中段推移'
+        : '中段推移并补两端'
+      : segment && !corner.alignment
+        ? '单段推移并补墙'
+        : '墙体平移'
   const segmentIssue =
     corner?.status === 'invalid' && 'blockedId' in corner ? corner.reason : undefined
   const branchLabels =
     segment && corner.middle
       ? ['起点邻段固定', '终点邻段固定', '起点连接墙', '终点连接墙']
       : segment && corner.cutEnd
-      ? corner.neighbors.length === (corner.alignment ? 2 : 1)
-        ? ['切点邻段固定', '连接墙伸缩']
-        : ['墙角邻墙伸缩', '切点邻段固定', '连接墙伸缩']
-      : segment
-        ? ['底边伸缩', '共墙联动', '邻段固定', '连接墙伸缩']
-        : roles &&
-          linkedWalls?.map(
-            /** side 对应固定的预览订阅顺序 */ (side) => {
-              const role = roles.get(side.id)
-              const action =
-                role === 'translate' ? '同轴联动' : role === 'fixed' ? '端点固定' : '伸缩'
-              return `${action} · ${getWallTitle(levels.snapshot, side.id)}`
-            },
-          )
+        ? corner.neighbors.length === (corner.alignment ? 2 : 1)
+          ? ['切点邻段固定', '连接墙伸缩']
+          : ['墙角邻墙伸缩', '切点邻段固定', '连接墙伸缩']
+        : segment
+          ? ['底边伸缩', '共墙联动', '邻段固定', '连接墙伸缩']
+          : wall.curveOffset && linkedWalls?.length === 3
+            ? ['起点邻墙伸缩', '终点邻墙伸缩', '对边仅更新接缝']
+            : roles &&
+              linkedWalls?.map(
+                /** side 对应固定的预览订阅顺序 */ (side) => {
+                  const role = roles.get(side.id)
+                  const action =
+                    role === 'translate' ? '同轴联动' : role === 'fixed' ? '端点固定' : '伸缩'
+                  return `${action} · ${getWallTitle(levels.snapshot, side.id)}`
+                },
+              )
   const resize = relation.independent
     ? createFaceResize(
         initial,
@@ -881,10 +929,11 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         )
       : undefined
 
-  const thicknessField = resize && settings?.numeric ? (
-    /** 直墙尺寸栏中的精确墙厚输入 */
-    <WallThicknessField source={resize} thickness={wall.thickness} />
-  ) : undefined
+  const thicknessField =
+    resize && settings?.numeric ? (
+      /** 直墙和弧墙尺寸栏共用的精确墙厚输入 */
+      <WallThicknessField source={resize} thickness={wall.thickness} />
+    ) : undefined
 
   /** render 从同一份候选读取墙体、尺寸及限制 */
   function display(render: (current: WallDisplay) => ReactNode) {
@@ -905,7 +954,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           <WallCurveEditor
             selection={selection}
             relation={relation}
-            linked={linkedWalls ?? (bend?.status === 'ready' ? bend.neighbors : undefined)}
+            linked={bend?.status === 'ready' ? bend.neighbors : linkedWalls}
             thicknessField={thicknessField}
             tools={tools}
             prepare={
@@ -919,16 +968,20 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       snapshot: levels.snapshot,
       selection,
       relation,
-      curveDisabledReason: canBend ? undefined : bend?.status === 'invalid' ? bend.reason : '当前墙体不支持弯曲',
+      curveDisabledReason: canBend
+        ? undefined
+        : bend?.status === 'invalid'
+          ? bend.reason
+          : '当前墙体不支持弯曲',
       splitDisabledReason: relation.curveWallId
         ? '暂不支持切割直弧接角墙组'
         : wall.curveOffset
-        ? '弧墙暂不支持切割'
-        : relation.hasAttachments
-          ? '带挂载的墙暂不支持切割'
-          : selection.length < 0.1
-            ? '墙长不足 10 cm，无法切出两段'
-            : undefined,
+          ? '弧墙暂不支持切割'
+          : relation.hasAttachments
+            ? '带挂载的墙暂不支持切割'
+            : selection.length < 0.1
+              ? '墙长不足 10 cm，无法切出两段'
+              : undefined,
       disabledReason:
         segmentIssue ??
         (relation.independent
@@ -937,11 +990,13 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             ? segment
               ? '拖动墙面箭头只推选中段，自动处理连接墙'
               : '请拖动墙面箭头，邻墙将同步伸缩'
-            : joints.start || joints.end
-              ? '请拖动公共角，当前连接不支持整墙平移'
-              : relation.hasAttachments
-                ? '挂载墙暂不支持移动'
-                : (corner?.reason ?? '连接墙暂不支持独立移动')),
+            : wall.curveOffset && corner?.status === 'invalid'
+              ? corner.reason
+              : joints.start || joints.end
+                ? '请拖动公共角，当前连接不支持整墙平移'
+                : relation.hasAttachments
+                  ? '挂载墙暂不支持移动'
+                  : (corner?.reason ?? '连接墙暂不支持独立移动')),
     },
     title: getWallTitle(levels.snapshot, wall.id),
     content: display(
@@ -970,10 +1025,17 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             selection={selection}
             relation={relation}
             thicknessField={!action || action === 'number' ? thicknessField : undefined}
-            linked={linked?.map(/** side 为当前帧的联动墙 */ (side) => side.node) ??
-              (action === 'resize' || action === 'number' ? thickness?.neighbors : linkedWalls)}
-            branchLabels={action === 'endpoint' ? undefined : action === 'resize' || action === 'number'
-              ? thicknessLabels : branchLabels ?? thicknessLabels}
+            linked={
+              linked?.map(/** side 为当前帧的联动墙 */ (side) => side.node) ??
+              (action === 'resize' || action === 'number' ? thickness?.neighbors : linkedWalls)
+            }
+            branchLabels={
+              action === 'endpoint'
+                ? undefined
+                : action === 'resize' || action === 'number'
+                  ? thicknessLabels
+                  : (branchLabels ?? thicknessLabels)
+            }
             preview={selection !== initial.selection}
             bending={action === 'curve'}
           />
@@ -1021,16 +1083,18 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           bridge,
         }) => (
           <>
-            {bridge?.map(/** node 和 footprint 按原端序配对 */ ({ node, footprint }) => (
-              <polygon
-                key={node.id}
-                data-wall-bridge={node.id}
-                points={footprint.outer.join(' ')}
-                fill={reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)'}
-                fillOpacity={0.55}
-                pointerEvents="none"
-              />
-            ))}
+            {bridge?.map(
+              /** node 和 footprint 按原端序配对 */ ({ node, footprint }) => (
+                <polygon
+                  key={node.id}
+                  data-wall-bridge={node.id}
+                  points={footprint.outer.join(' ')}
+                  fill={reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)'}
+                  fillOpacity={0.55}
+                  pointerEvents="none"
+                />
+              ),
+            )}
             {/* 墙带斜线、端点和长度标注 */}
             <WallPlanSelection
               selection={selection}
@@ -1090,10 +1154,12 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         }) => (
           <>
             {/* 临时连接墙不参与三维拾取 */}
-            {bridge?.map(/** node 的临时 ID 在本次拖动中保持稳定 */ ({ node, footprint }) => (
-              /** 连接墙共用正式渲染器的接角几何 */
-              <WallRenderer key={node.id} node={node} footprint={footprint} preview />
-            ))}
+            {bridge?.map(
+              /** node 的临时 ID 在本次拖动中保持稳定 */ ({ node, footprint }) => (
+                /** 连接墙共用正式渲染器的接角几何 */
+                <WallRenderer key={node.id} node={node} footprint={footprint} preview />
+              ),
+            )}
             {/* 端点网格沿用楼层局部坐标 */}
             {grid && (
               <PlacementGrid

@@ -1,5 +1,5 @@
-/** 验证独立墙与连接直墙调厚、平移和端点编辑，候选与同层占用复核不发布文档 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/** 验证独立墙与直弧墙组调厚、平移和端点编辑，候选与同层占用复核不发布文档 */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import { createSceneStore, type FloorPlanPoint, getFloorContext, NodeRegistry } from '@gl/core'
 import { BaseNodeSchema } from '@gl/core/schema'
@@ -462,6 +462,90 @@ test('A10-4 齐平与内外错台逐边验收，短墙受阻后可回拖', /** �
         expect(result.footprints.get(side.id) ?? original.get(side.id)).toEqual(saved.get(side.id))
       }
       expect(store.undo()).toBe(true)
+    }
+  }
+})
+
+test('B6 直弧与双弧角固定有向弦和弓高，圆点与精确输入共用接缝', /** 四米弦与半米弓高的中心线半径为 4.25 m */ () => {
+  for (const offset of [0, -0.25]) {
+    const { wall, store, registry } = scene()
+    const side = createWallNode({ ...wall, start: wall.end, end: [4, 3], curveOffset: offset })
+    expect(store.addNode(side).success).toBe(true)
+    expect(store.updateNode(wall.id, { curveOffset: 0.5 })).toBe(true)
+    const before = store.getState()
+    const edit = createWallThicknessValidator(wall.id, before, registry)
+    if (edit.status !== 'ready' || !edit.validateValue) throw new Error('连接弧墙应可调厚')
+    const result = edit.validateValue(0.3)
+    if (result.status !== 'clear') throw new Error(result.status)
+    expect(result.candidate).toEqual({ ...wall, thickness: 0.3, curveOffset: 0.5 })
+    const band = result.footprints!.get(wall.id)!.arcBand!
+    expect(band.midpoint).toEqual([2, -0.5])
+    expect(band.radius - band.halfWidth).toBeCloseTo(4.1, 12)
+    expect(band.radius + band.halfWidth).toBeCloseTo(4.4, 12)
+    const delta = (0.3 - wall.thickness) / 2
+    expect(edit.validate('A', [0, delta])).toEqual(result)
+    expect(edit.validate('B', [0, -delta])).toEqual(result)
+    expect(edit.validate('A', [1, 0]).status).toBe('unchanged')
+    expect(edit.validateValue(8.5).status).toBe('invalid')
+    expect(store.getState()).toBe(before)
+    expect(store.updateNode(wall.id, { thickness: 0.3 })).toBe(true)
+    expect(getFloorContext(store.getState(), registry).footprints).toEqual(result.footprints)
+  }
+})
+
+test('B6 双弧加厚后外角撞物应拒绝，空弦不产生占用', /** 障碍落在两弧延伸区，回改后可恢复 */ () => {
+  const { wall, store, registry, level } = scene()
+  const side = createWallNode({ ...wall, start: wall.end, end: [4, 4], curveOffset: 0.5 })
+  const block = createBlockNode({ parentId: level, position: [4.04, 0, -0.13], size: [0.01, 1, 0.01] })
+  const empty = createBlockNode({ parentId: level, position: [2, 0, 0], size: [0.1, 1, 0.1] })
+  expect(store.updateNode(wall.id, { curveOffset: 0.5 })).toBe(true)
+  expect(store.addNodes([side, block, empty]).success).toBe(true)
+  const before = store.getState()
+  const edit = createWallThicknessValidator(wall.id, before, registry)
+  if (edit.status !== 'ready' || !edit.validateValue) throw new Error('缺少弧墙厚度输入')
+  expect(edit.validateValue(0.4)).toMatchObject({ status: 'conflict', nodeId: block.id })
+  expect(edit.validate('B', [0, -0.1])).toMatchObject({ status: 'conflict', nodeId: block.id })
+  expect(edit.validateValue(0.21).status).toBe('clear')
+  expect(store.getState()).toBe(before)
+})
+
+test('B6 相对弧墙调厚不能耗尽净空', /** 两条对弧各向内 0.3 m，间距 0.9 m，另一面墙厚 0.2 m */ () => {
+  const { wall, store, registry } = scene()
+  const left = createWallNode({ ...wall, end: [0, 0.9] })
+  const right = createWallNode({ ...wall, start: wall.end, end: [4, 0.9] })
+  const back = createWallNode({ ...wall, start: right.end, end: left.end, curveOffset: -0.3 })
+  expect(store.updateNode(wall.id, { curveOffset: -0.3 })).toBe(true)
+  expect(store.addNodes([left, right, back]).success).toBe(true)
+  const before = store.getState()
+  const edit = createWallThicknessValidator(wall.id, before, registry)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  expect(edit.validateValue(0.39).status).toBe('clear')
+  expect(edit.validateValue(0.4).status).toBe('invalid')
+  expect(edit.validateValue(0.41).status).toBe('invalid')
+  expect(store.getState()).toBe(before)
+})
+
+test('B6 斜接闭环在采样点之间相切也要拒绝调厚', /** 首墙厚 0.3 m 时外半径 4.4 m，分别贴住对面直墙和弧墙 */ () => {
+  for (const [leftZ, rightZ, offset] of [
+    [0.4125, 1.3125, 0],
+    [1.406027191179725, 1.106027191179725, -0.5],
+  ] as const) {
+    const { wall, store, registry } = scene()
+    const left = createWallNode({ ...wall, end: [0, leftZ] })
+    const right = createWallNode({ ...wall, start: wall.end, end: [4, rightZ] })
+    const back = createWallNode({ ...wall, start: right.end, end: left.end, curveOffset: offset })
+    expect(store.updateNode(wall.id, { curveOffset: -0.5 })).toBe(true)
+    expect(store.addNodes([left, right, back]).success).toBe(true)
+    const before = store.getState()
+    const edit = createWallThicknessValidator(wall.id, before, registry)
+    if (edit.status !== 'ready') throw new Error(edit.reason)
+    expect(edit.validateValue(0.299).status).toBe('clear')
+    /* 对边净空分别为 50 nm 和 5 nm，只有前者超过接点容差 */
+    expect(edit.validateValue(0.2999999).status).toBe('clear')
+    for (const thickness of [0.29999999, 0.3, 0.300001]) {
+      expect(edit.validateValue(thickness).status).toBe('invalid')
+      expect(store.updateNode(wall.id, { thickness })).toBe(false)
+      expect(store.getState()).toBe(before)
     }
   }
 })

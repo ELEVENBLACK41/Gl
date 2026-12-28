@@ -1,5 +1,5 @@
 /** 计算竖直圆弧带的有限射线命中与空间相交，显示折线不参与精度判定 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
   CONTACT_TOLERANCE,
@@ -81,6 +81,7 @@ function radialOffset(x: number, y: number, radius: number) {
 
 /**
  * band 在高度 [0, height] 内拉伸，origin 和单位向量 direction 位于同一局部坐标系
+ * epsilon 指定边界判定容差，默认沿用拾取精度，平面投影可传入接点容差
  * 只返回迎向射线的最近交点距离，顶底、真实端盖与两侧圆柱面共享相同的有限范围
  */
 export function intersectArcBand(
@@ -88,6 +89,7 @@ export function intersectArcBand(
   height: number,
   origin: readonly [number, number, number],
   direction: readonly [number, number, number],
+  epsilon = 1e-9,
 ) {
   const { radius, halfWidth, tangent, sweep } = band
   const [u, v] = localPoint(band, [origin[0], origin[2]])
@@ -97,7 +99,6 @@ export function intersectArcBand(
   const half = Math.abs(sweep) / 2
   const cos = Math.cos(half)
   const sin = Math.sin(half)
-  const epsilon = 1e-9
   const caps = band.ends && bandCaps(band)
   let nearest = Infinity
   /** t 为解析曲面交点的射线参数，越过弧端或墙顶、底时丢弃 */
