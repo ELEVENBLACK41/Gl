@@ -3,7 +3,7 @@
  *  类似于组件 组件是共用得只不过参数是不同得
  *
  */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import { getAxisAlignedBounds, type NodeDefinition, overlapsFloorVolumes } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -26,7 +26,7 @@ import { touchesCurveEnd } from './wall-junctions.js'
 export const wallDefinition = {
   type: WallNodeSchema.shape.type.value, // type: 'architecture:wall' .shape取得内部各个字段得定义，再取type 继续范文value得到字符串architecture:wall
   schema: WallNodeSchema,
-  floorplan: buildWallPlanGeometry, /* 墙体在 2D 平面中的表达方式 */
+  floorplan: buildWallPlanGeometry /* 墙体在 2D 平面中的表达方式 */,
   placementLevel: 'parent',
   /* 菜单移动使用与 Block 共用的结构类网格和对齐线 */
   snapProfile: 'structural',
@@ -63,7 +63,7 @@ export const wallDefinition = {
       context.addIssue({
         code: 'custom',
         path: ['nodes', node.id, 'curveOffset'],
-        message: '仅支持独立弧墙或无挂载的等高 L 接、矩形单弧，墙面不得穿插',
+        message: '仅支持独立弧墙或无挂载的等高直角 L 接、矩形，墙面不得穿插',
       })
   },
 } satisfies NodeDefinition<WallNode>
@@ -93,8 +93,10 @@ function findConnectedCurve(nodes: Readonly<Record<string, Readonly<BaseNode>>>)
     const previous = checkedFloors.get(first)
     if (
       previous?.length === walls.length &&
-      walls.every(/** 子节点可能变化而宿主 wall 不变，挂载所在层不能只按墙引用复用 */ (wall, i) =>
-        previous[i] === wall && !mounted.has(wall.id))
+      walls.every(
+        /** 子节点可能变化而宿主 wall 不变，挂载所在层不能只按墙引用复用 */ (wall, i) =>
+          previous[i] === wall && !mounted.has(wall.id),
+      )
     )
       continue
     const conflict = checkCurveNeighbors(walls, mounted)
@@ -106,6 +108,23 @@ function findConnectedCurve(nodes: Readonly<Record<string, Readonly<BaseNode>>>)
   }
   connectedCurves.set(nodes, null)
   return null
+}
+
+/** wall 的原始弧带 nominal 与未接角墙 other 检查端盖续接，bounds 和 otherBounds 为收口后的实际范围 */
+export function hasUnjoinedCurveContact(
+  wall: WallNode,
+  nominal: NonNullable<ReturnType<typeof getWallCurveFootprint>>,
+  bounds: ReturnType<typeof getAxisAlignedBounds>,
+  other: WallNode,
+  otherBounds: ReturnType<typeof getAxisAlignedBounds>,
+) {
+  const { x, z } = otherBounds
+  if (x[0] > bounds.x[1] || bounds.x[0] > x[1] || z[0] > bounds.z[1] || bounds.z[0] > z[1])
+    return false
+  /* 预览由选中墙发起，双弧沿用文档校验的 ID 顺序 */
+  return other.curveOffset && other.id < wall.id
+    ? touchesCurveEnd(wall, getWallCurveFootprint(other)!.outer)
+    : touchesCurveEnd(other, nominal.outer)
 }
 
 /** walls 在同一楼层，mounted 标识有直属挂载的墙，直墙之间的历史关系保持不变 */
@@ -123,12 +142,14 @@ function checkCurveNeighbors(walls: WallNode[], mounted: ReadonlySet<string>) {
     if (!plan?.arcBand) continue
     const nominal = getWallCurveFootprint(wall)!
     for (const other of ranges) {
-      if (plan.joinedWallIds?.has(other.wall.id)) continue
+      const joined = plan.joinedWallIds?.has(other.wall.id)
+      if (joined && !other.plan?.arcBand) continue
       if (other.plan?.arcBand && other.wall.id <= wall.id) continue
-      const { x, z } = other.bounds
-      if (x[0] > bounds.x[1] || bounds.x[0] > x[1] || z[0] > bounds.z[1] || bounds.z[0] > z[1])
-        continue
-      if (touchesCurveEnd(other.wall, nominal.outer) || overlapsFloorVolumes(bounds, other.bounds))
+      /* 公共弧端允许贴合，离开接缝后两条弧带仍可能再次穿插 */
+      if (
+        (!joined && hasUnjoinedCurveContact(wall, nominal, bounds, other.wall, other.bounds)) ||
+        overlapsFloorVolumes(bounds, other.bounds)
+      )
         return wall.id
     }
   }

@@ -1,5 +1,5 @@
-/** 验证单墙弧线、固定端弯曲候选与直弧接角轮廓 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/** 验证单墙弧线、固定端弯曲候选与直弧、弧弧接角轮廓 */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -10,7 +10,7 @@ import {
 import { expect, test } from 'vitest'
 import { type WallNode, wallDefinition } from '../src/index.js'
 import { getWallGeometry } from '../src/wall/geometry.js'
-import { joinWallCurveEnd } from '../src/wall/joins.js'
+import { joinWallCurveEnd, joinWallCurvePair } from '../src/wall/joins.js'
 import { buildWallRing } from '../src/wall/plan.js'
 import {
   buildWallCurveRing,
@@ -271,9 +271,9 @@ test('B1 旋转后的 L 接保留浅弧和半圆，越界不截断', /** 弦长 
 test('B1 排除非单一等高直角、远端续接和挂载', /** 近邻与墙身落点不能充当公共端 */ () => {
   expect(prepareCorner(main).status).toBe('invalid')
   expect(prepareCorner({ ...main, curveOffset: 0.5 }, side).status).toBe('ready')
+  expect(prepareCorner(main, { ...side, curveOffset: 0.5 }).status).toBe('ready')
   for (const change of [
     { parentId: 'upstairs' },
-    { curveOffset: 0.5 },
     { height: 2 },
     { start: [4, 1e-9] },
     { start: [2, 0] },
@@ -462,5 +462,125 @@ test('B2 接缝不能先切进内圆再穿出', /** 两次穿过内弧的位置�
     const neighbor: WallNode = { ...side, end: [4, direction * 3], thickness: 1 }
     expect(joinedCorner(target, neighbor, -direction * 0.687)).not.toBeNull()
     expect(joinedCorner(target, neighbor, -direction * 0.688)).toBeNull()
+  }
+})
+
+/** offset 为第二面墙弓高，thickness 为其厚度，length 指定从公共端向上的弦长 */
+function adjacentCurve(offset: number, thickness = 0.2, length = 4) {
+  return getWallCurveGeometry({ start: [4, 0], end: [4, length], thickness }, offset)!
+}
+
+test('B3 两侧接缝取偏移圆近交点，异厚和不同弯向均共用顶点', /** 同时验证有限弧带的采样结果 */ () => {
+  for (const offset of [0.5, -0.5]) {
+    for (const next of [0.3, -0.3]) {
+      for (const thickness of [0.2, 0.3]) {
+        const a = getWallCurveGeometry(wall, offset)!
+        const b = adjacentCurve(next, thickness)
+        const joined = joinWallCurvePair(a, 'end', b, 'start')!
+        const swapped = joinWallCurvePair(b, 'start', a, 'end')
+        expect(swapped).toEqual({ first: joined.second, second: joined.first })
+        const first = buildWallCurveRing(a, { end: joined.first })!
+        const second = buildWallCurveRing(b, { start: joined.second })!
+        expect(getSimpleRingWinding(first)).toBe(1)
+        expect(getSimpleRingWinding(second)).toBe(1)
+        expect(first[first.length / 2 - 1]).toBe(second[0])
+        expect(first[first.length / 2]).toBe(second.at(-1))
+        for (const face of [-1, 1]) {
+          const [x, z] = (face < 0 ? joined.first.right : joined.first.left).point
+          expect(Math.hypot(x - 4, z)).toBeLessThan(0.6)
+          for (const curve of [a, b]) {
+            const { center, radius, sign } = curve.arc!
+            expect(Math.hypot(x - center[0], z - center[1])).toBeCloseTo(
+              radius - sign * face * curve.chord.halfThickness,
+              12,
+            )
+          }
+        }
+      }
+    }
+  }
+})
+
+test('B3 墙向独立反转后接缝不变', /** 起起、末末与起末连接均按实际朝向配对 */ () => {
+  const a = getWallCurveGeometry(wall, 0.5)!
+  const b = adjacentCurve(-0.25, 0.3)
+  const original = joinWallCurvePair(a, 'end', b, 'start')!
+  const reversedA = getWallCurveGeometry({ ...wall, start: a.end, end: a.start }, -0.5)!
+  const reversedB = getWallCurveGeometry({ start: b.end, end: b.start, thickness: 0.3 }, 0.25)!
+  for (const [first, end] of [
+    [a, 'end'],
+    [reversedA, 'start'],
+  ] as const) {
+    for (const [second, start] of [
+      [b, 'start'],
+      [reversedB, 'end'],
+    ] as const) {
+      const pair = joinWallCurvePair(first, end, second, start)!
+      const right = end === 'end' ? pair.first.right : pair.first.left
+      const left = start === 'start' ? pair.second.left : pair.second.right
+      expectPoint(right.point, original.first.right.point)
+      expectPoint(left.point, original.second.left.point)
+    }
+  }
+})
+
+test('B3 极浅双弧仍保留两侧厚度和延伸方向', /** 独立核对直角极限 */ () => {
+  const a = getWallCurveGeometry(wall, 1e-18)!
+  const b = adjacentCurve(-1e-19, 0.3)
+  const pair = joinWallCurvePair(a, 'end', b, 'start')!
+  expectPoint(pair.first.right.point, [4.15, -0.1])
+  expectPoint(pair.first.left.point, [3.85, 0.1])
+  for (const join of [pair.first, pair.second]) {
+    expect(join.right.inset).toBeLessThan(0)
+    expect(join.left.inset).toBeGreaterThan(0)
+  }
+})
+
+test('B3 相切、近切、内圈无交点及短墙耗尽时拒绝', /** 等长直角弦在端部各偏转四十五度时相切 */ () => {
+  const tangent = 2 * Math.tan(Math.PI / 8)
+  for (const offset of [tangent, -tangent, tangent + 1e-12, -0.6]) {
+    const a = getWallCurveGeometry(wall, offset)!
+    expect(joinWallCurvePair(a, 'end', adjacentCurve(offset), 'start')).toBeNull()
+  }
+  const a = getWallCurveGeometry(wall, 0.1)!
+  expect(joinWallCurvePair(a, 'end', adjacentCurve(0.001, 0.2, 0.15), 'start')).toBeNull()
+  expect(joinWallCurvePair(a, 'start', adjacentCurve(0.3), 'start')).toBeNull()
+  expect(
+    joinWallCurvePair(getWallCurveGeometry(wall)!, 'end', adjacentCurve(0.3), 'start'),
+  ).toBeNull()
+})
+
+test('B3 局部接缝可解时整墙采样仍须拒绝回折', /** 第一面墙延伸后越过沿弦方向的极值点 */ () => {
+  const a = getWallCurveGeometry(wall, -1.8)!
+  const b = getWallCurveGeometry({ ...wall, end: [0, 4] }, -0.6)!
+  const pair = joinWallCurvePair(a, 'start', b, 'start')!
+  expect(buildWallCurveRing(a)).not.toBeNull()
+  expect(buildWallCurveRing(a, { start: pair.first })).toBeNull()
+})
+
+test('B3 两侧偏移圆仍有交点时也要限制尖角长度', /** 薄墙逐渐靠拢，接缝超出十倍半厚时拒绝 */ () => {
+  const thickness = 0.001
+  for (const offset of [-0.6, -0.75]) {
+    const a = getWallCurveGeometry({ ...wall, thickness }, offset)!
+    const b = adjacentCurve(offset, thickness)
+    const { center, innerRadius } = a.arc!
+    const [x, z] = b.arc!.center
+    expect(Math.hypot(x - center[0], z - center[1])).toBeLessThan(2 * innerRadius)
+    const pair = joinWallCurvePair(a, 'end', b, 'start')
+    if (offset === -0.6) expect(pair).not.toBeNull()
+    else expect(pair).toBeNull()
+  }
+})
+
+test('B3 偏移圆相切与双交点的分界', /** 两中心相距 5.75√2，等厚内圆半径之和须超过中心距 */ () => {
+  const tangentThickness = 8.5 - 5.75 * Math.SQRT2
+  for (const delta of [-0.01, -9e-9, 0, 0.01]) {
+    const thickness = tangentThickness + delta
+    const a = getWallCurveGeometry({ ...wall, thickness }, -0.5)!
+    const pair = joinWallCurvePair(a, 'end', adjacentCurve(-0.5, thickness), 'start')
+    if (delta === -0.01) {
+      const distance = Math.sqrt((4.25 - thickness / 2) ** 2 / 2 - 2.875 ** 2)
+      expectPoint(pair!.first.right.point, [4.875 - distance, -0.875 + distance])
+    } else expect(pair).toBeNull()
   }
 })

@@ -1,5 +1,5 @@
 /** 验证双视口共用草稿与历史、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import { readFile } from 'node:fs/promises'
 import { expect, type Page, test } from '@playwright/test'
@@ -1524,6 +1524,84 @@ test('S3-B2 矩形单边弯曲保留两侧接角和原墙身份', async ({ page 
   await expect(panel).toHaveAttribute('data-inspector-node-id', id!)
   await expect(plan.locator('[data-wall-selection]')).toHaveAttribute('data-wall-selection', id!)
   await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(0)
+})
+
+/** page 在矩形相邻边上分别用菜单和精确输入取点，撤销与文件重开核对整组轮廓 */
+test('S3-B3-3 相邻第二面改弯共享双视口预览与一步历史', async ({ page }) => {
+  await page.goto('/editor')
+  const split = page.getByRole('button', { name: 'Split' })
+  await split.click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  await plan.click({ position: { x: 140, y: 450 } })
+  await plan.click({ position: { x: 355, y: 592 } })
+  await page.keyboard.press('Escape')
+  const paths = plan.locator('[data-plan-node-id] path')
+  const panel = scene.locator('[data-inspector-node-id]')
+  const field = panel.getByRole('button', { name: /^弓高/ })
+  const input = panel.getByRole('textbox', { name: '弓高 (m)' })
+  const preview = plan.locator('[data-plan-placement-preview="valid"] path')
+  /** 读取四条独立墙带，避免只验证选中墙而遗漏邻墙接缝 */
+  function geometry() {
+    return paths.evaluateAll(/** nodes 保留原墙序 */ (nodes) =>
+      nodes.map(/** path 为当前墙轮廓 */ (path) => path.getAttribute('d')))
+  }
+  await plan.click({ position: { x: 220, y: 450 } })
+  await field.click()
+  await input.fill('0.5')
+  await input.press('Enter')
+  await expect(paths.first()).toHaveAttribute('d', /A/)
+  const single = await geometry()
+  await plan.click({ position: { x: 355, y: 520 } })
+  await expect(field).toBeVisible()
+  const id = (await panel.getAttribute('data-inspector-node-id'))!
+  await page.getByRole('button', { name: '弧度', exact: true }).click()
+  await plan.hover({ position: { x: 380, y: 520 } })
+  await expect(preview).toHaveAttribute('d', /A/)
+  await expect(paths.first()).not.toHaveAttribute('d', single[0]!)
+  await page.keyboard.press('Escape')
+  await expect.poll(geometry).toEqual(single)
+  await scene.locator('canvas').first().hover({ position: { x: 80, y: 260 } })
+  await scene.locator('[data-action="curve"]').click()
+  await scene.locator('canvas').first().hover({ position: { x: 245, y: 475 } })
+  await expect(preview).toHaveAttribute('d', /A/)
+  const picked = await preview.getAttribute('d')
+  await scene.locator('canvas').first().click({ position: { x: 245, y: 475 } })
+  await expect(paths.nth(1)).toHaveAttribute('d', picked!)
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  await undo.click()
+  await expect.poll(geometry).toEqual(single)
+  await plan.click({ position: { x: 355, y: 520 } })
+  await expect(panel).toHaveAttribute('data-inspector-node-id', id)
+  await field.click()
+  await input.fill('0.25')
+  await expect(preview).toHaveAttribute('d', /A/)
+  const expected = await preview.getAttribute('d')
+  const first = await paths.first().getAttribute('d')
+  expect(first).not.toBe(single[0])
+  await input.press('Enter')
+  await expect(paths.nth(1)).toHaveAttribute('d', expected!)
+  await expect(paths.first()).toHaveAttribute('d', first!)
+  const double = await geometry()
+  await undo.click()
+  await expect.poll(geometry).toEqual(single)
+  await page.getByRole('button', { name: '重做', exact: true }).click()
+  await expect.poll(geometry).toEqual(double)
+  const pending = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 JSON' }).click()
+  const buffer = await readFile(await (await pending).path())
+  expect(JSON.parse(buffer.toString()).nodes[id].curveOffset).toBe(0.25)
+  await undo.click()
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '导入 JSON' }).click()
+  page.once('dialog', /** dialog 确认替换为本次导出的双弧场景 */ (dialog) => dialog.accept())
+  await (await chooser).setFiles({ name: 'gl-scene.json', mimeType: 'application/json', buffer })
+  await expect(plan).toHaveCount(0)
+  await split.click()
+  await expect.poll(geometry).toEqual(double)
 })
 
 /** page 在 L 接上从平面菜单取点验证越界限位，撤销后改用三维菜单 */

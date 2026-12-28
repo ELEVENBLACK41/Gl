@@ -1,5 +1,5 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import { createWallCurveValidator, createWallNode, createWallPolygonValidator, type WallNode, wallDefinition } from '@gl/architecture'
 import {
@@ -1643,7 +1643,7 @@ test('B2 双端接角预览、提交和重开共用两侧接缝，空弦留空',
       for (const wall of [main, left, right, back]) {
         const inspector = inspectNode(after.nodes[wall.id]!, levels, operations)!
         expect(inspector.wallMove?.splitDisabledReason).toBeTruthy()
-        expect(!!inspector.wallMove?.curveDisabledReason).toBe(wall.id !== main.id)
+        expect(!!inspector.wallMove?.curveDisabledReason).toBe(wall.id === back.id)
         expect(inspector.resize).toBeUndefined()
       }
       const draw = createWallPolygonValidator(Object.values(after.nodes), level, {
@@ -1661,6 +1661,80 @@ test('B2 双端接角预览、提交和重开共用两侧接缝，空弦留空',
     expect(operations.commitWallCurve(before, main.id, offset)).toBe(false)
     expectHistoryRoundTrip(store, [before, after])
   }
+})
+
+test('B3-3 逐面改弯直到四弧闭环，邻墙预览、历史与重开一致', /** 第二面反向存储，第三面同时连接弧墙和直墙 */ () => {
+  const { level, store, registry, operations } = session()
+  const a = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
+  const b = createWallNode({ ...a, start: [4, 3], end: a.end, thickness: 0.3 })
+  /* 第一面弧的 ID 排在第二面之前，预览不能把当前选中墙当作墙组标识 */
+  a.id = 'wall_a'
+  b.id = 'wall_b'
+  const c = createWallNode({ ...a, start: b.start, end: [0, 3] })
+  const d = createWallNode({ ...a, start: c.end, end: a.start })
+  expect(store.addNodes([c, a, d, b]).success).toBe(true)
+  const steps = [store.getState()]
+  for (const [wall, offset] of [[a, 0.5], [b, -0.25], [c, -0.15], [d, 0.2]] as const) {
+    const before = store.getState()
+    const inspector = inspectNode(before.nodes[wall.id]!, getSceneLevels(before, registry, level), operations)!
+    expect(inspector.wallMove?.curveDisabledReason).toBeUndefined()
+    expect(inspector.editor).toBeDefined()
+    const edit = operations.prepareWallCurve(before, wall.id)!
+    const preview = edit.shape.numeric.evaluate(offset)
+    expect(preview.result.status).toBe('clear')
+    expect(store.getState()).toBe(before)
+    const publish = vi.fn()
+    const stop = store.subscribe(publish)
+    expect(edit.commit(preview.candidate)).toBeNull()
+    stop()
+    expect(publish).toHaveBeenCalledTimes(1)
+    const after = store.getState()
+    steps.push(after)
+    expect(after.nodes[wall.id]).toEqual({ ...wall, curveOffset: offset })
+    const plans = getFloorContext(after, registry).footprints
+    expect(preview.related).toHaveLength(2)
+    for (const side of preview.related!) {
+      expect(after.nodes[side.node.id]).toBe(before.nodes[side.node.id])
+      expect(side.footprint).toEqual(plans.get(side.node.id))
+    }
+    expect(openSceneFile(serializeSceneFile(after), registry).getState()).toEqual(after)
+  }
+  expectHistoryRoundTrip(store, steps)
+})
+
+test('B3-3 双弧 L 接拦截二次穿插和接缝撞物', /** 数值输入保持原值，失败时不能新增历史 */ () => {
+  for (const blocked of [true, false]) {
+    const { level, store, registry, operations } = session()
+    const a = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3, curveOffset: blocked ? 0.5 : -1 })
+    const b = createWallNode({ parentId: level, start: a.end, end: [4, 4], height: 3 })
+    const block = createBlockNode({ parentId: level, position: [4.11, 0, -0.05], size: [0.002, 1, 0.002] })
+    expect(store.addNodes(blocked ? [a, b, block] : [a, b]).success).toBe(true)
+    const before = store.getState()
+    const edit = operations.prepareWallCurve(before, b.id)!
+    if (blocked) expect(checkFloorPlacement(block, before, registry, { movingNodeId: block.id }).status).toBe('clear')
+    const offset = blocked ? -0.5 : -1.5
+    const preview = edit.shape.numeric.evaluate(offset)
+    expect(preview.result).toMatchObject({ status: 'conflict', nodeId: blocked ? block.id : a.id })
+    expect(operations.commitWallCurve(before, b.id, offset)).toBe(false)
+    expect(store.getState()).toBe(before)
+  }
+})
+
+test('B3-3 新弧端与外墙平贴时预览和提交一起拒绝', /** 第三面墙沿候选弧末端切向续接，只有端盖接触 */ () => {
+  const { level, store, registry, operations } = session()
+  const a = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3, curveOffset: 0.5 })
+  const b = createWallNode({ parentId: level, start: a.end, end: [4, 4], height: 3 })
+  const start: WallNode['start'] = [4 + 1.5 / 17, 4 + 0.8 / 17]
+  const c = createWallNode({
+    parentId: level, start, end: [start[0] - 8 / 17, start[1] + 15 / 17], height: 3, thickness: 0.04,
+  })
+  expect(store.addNodes([a, b, c]).success).toBe(true)
+  const before = store.getState()
+  expect(checkFloorPlacement(c, before, registry, { movingNodeId: c.id }).status).toBe('clear')
+  const edit = operations.prepareWallCurve(before, b.id)!
+  expect(edit.shape.numeric.evaluate(0.5).result).toMatchObject({ status: 'conflict', nodeId: c.id })
+  expect(operations.commitWallCurve(before, b.id, 0.5)).toBe(false)
+  expect(store.getState()).toBe(before)
 })
 
 test('B2 接角墙组的挂载限制在加载和增量提交中一致', /** 墙引用不变时新增子节点也要重新检查 */ () => {

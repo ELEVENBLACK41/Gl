@@ -1,8 +1,8 @@
-<!-- 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye -->
 
 # S3 扩展 B 连接弧墙编辑实施计划
 
-**状态　B2 直弧接角已完成，下一步 B3 弧弧接角**　[主计划](../S3%20墙体选择、双视口编辑与弧墙实施计划（正在进行）.md#4-分轮交付) · [前置 A10](./S3%20扩展%20A%20连接直墙推墙与联动实施计划（已完成）A9-8暂缓.md#连接直墙调厚) · [联合验收](./S3%20多边形围合墙体联合验收（待实施）.md#连续操作联合验收) · [架构约定](../../文件架构约定.md)
+**状态　B3-3 相邻第二面改弯已完成，下一步 B4 修改弓高与拉直**　[主计划](../S3%20墙体选择、双视口编辑与弧墙实施计划（正在进行）.md#4-分轮交付) · [前置 A10](./S3%20扩展%20A%20连接直墙推墙与联动实施计划（已完成）A9-8暂缓.md#连接直墙调厚) · [联合验收](./S3%20多边形围合墙体联合验收（待实施）.md#连续操作联合验收) · [架构约定](../../文件架构约定.md)
 
 **用户验收主线**　先把矩形一边弯曲并拉直，再用[双矩形基准](./S3%20多边形围合墙体联合验收（待实施）.md#双矩形验收基准)选中局部外墙、共墙和短连接段。对同一墙段连续改弓高、拖公共角、调厚、推移和拉直，逐步核对邻墙接缝、可用手柄、历史与重开结果
 
@@ -87,6 +87,36 @@
 参考 Pascal 的 [取点限制](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/systems/wall/wall-curve.ts#L273-L296) 和 E-005～E-007，[弯曲校验](../../../packages/architecture/src/wall/wall-edit.ts)在本次取点内保留最近的可行预览。越界后向阻塞位置二分，继续向外移动沿用边界，反向移回后恢复更新。存在障碍时沿弓高按墙厚分步检查，单次最多推进 32 步。极长薄墙的大跨度跳点只预览已检查的位置，重复确认同一落点不会额外推进
 
 先复现再修复 0.7 m 深矩形越界弹回、4 m 与 20 m 墙快速跳点漏检、反向取点浮点尾差。Node 22.21.1 下 518 项单测通过，11 项相关 Chrome 用例通过，编辑器 lint、建筑包和 Web 生产构建通过。GPT-6.2 Sol High 独立只读 CR 已复验限位、回移、改弯和拉直
+
+### B3-1 单端弧弧接角几何（2026-12-28）
+
+参考固定版 Pascal 的 [端部切向与边界方向](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/systems/wall/wall-mitering.ts#L232-L284) 和 E-002、E-005～E-007。[joinWallCurvePair](../../../packages/architecture/src/wall/joins.ts) 在公共端局部坐标内联立两个偏移圆，按出射方向配对墙面，取保留方向的近交点。两墙共享接缝坐标，各自计算退让角或延伸角。复用 B2 削角限制、内弧穿出检查和半弧预留规则，未增加节点字段或编辑状态
+
+- [回归用例](../../../packages/architecture/test/wall-curve.test.ts)核对正负弓高组合、异厚、交换顺序、独立换向、极浅弧、短墙和相切。两条 4 m 直角弦的弓高均为 −0.5 m 时，内圆相切墙厚为 8.5 − 5.75√2 m。先复现比临界厚度小 9 × 10⁻⁹ m 时误接，再按偏移半径与圆心距换算接点容差
+- Node 22.21.1 下运行 `pnpm exec vitest run packages/architecture/test/wall-curve.test.ts -t B3` 通过 7 项，全量 Vitest 通过 37 个文件、525 项。建筑包与测试文件类型检查、两个 TypeScript 文件的 Biome 检查通过
+- GPT-6.2 Sol High 独立只读 CR 未发现单端求交阻塞问题。已将审查发现的整墙回折样例纳入测试。两墙从 (0, 0) 分别到 (4, 0)、(0, 4)，厚 0.2 m，弓高 −1.8 m、−0.6 m。接缝可解，但首墙延伸后回折，`buildWallCurveRing` 返回 `null`
+- B3-2 组合各端约束后统一采样，复核整墙轮廓、同层碰撞、正式提交与加载校验。B3-3 再开放相邻第二面改弯，联合验收多弧闭环、双视口、历史和 v2 重开。现阶段界面仍保持 B2 范围
+
+### B3-2 正式墙网与文档校验（2026-12-28）
+
+参考固定版 Pascal 的 [楼层接角计算](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/systems/wall/wall-mitering.ts) 和 E-002、E-003。GL 由建筑包按原墙 ID 派生轮廓，注册定义复用正式提交和加载校验，不改变文件字段
+
+- [接点识别](../../../packages/architecture/src/wall/wall-junctions.ts)按两弧的精确公共端识别连接，弦不参与墙身接入。正式墙网允许等高、无挂载、无分支的直角 L 接和矩形组合多弧，菜单仍沿用单弧编辑条件
+- [整组收口](../../../packages/architecture/src/wall/joins.ts)以组内最小弧墙 ID 标记墙组。每个接点仅求解一次，分别组合两端约束后采样，检查两对相对墙净空、直臂净长和弧带回折。任一端失败都不替换整组轮廓
+- [文档校验](../../../packages/architecture/src/wall/definition.ts)对相接的两弧仅放行公共端接触，仍检查远处二次穿插。Block 摆放按实际接缝和弧带查询。超出采样预算的邻弧由原有校验拒绝，提交失败保留原快照
+- [正式墙网回归](../../../packages/architecture/test/joined-wall-placement.test.ts)覆盖双弧 L 接、相邻与相对双弧、三弧及四弧矩形、节点顺序互换和文档重新校验。增量更新保留未改墙引用，接缝延伸区参与 Block 碰撞，空弦留空。两条 4 m 直角弦均向内弯 1.5 m 时接缝可解，弧身二次穿插导致提交被拒绝
+- Node 22.21.1 下运行 `pnpm exec vitest run packages/architecture/test/joined-wall-placement.test.ts -t B3-2` 通过 4 项，全量 Vitest 通过 37 个文件、529 项，建筑包及测试文件类型检查、改动文件的 Biome lint 通过
+- GPT-6.2 Sol High 独立只读 CR 未发现阻塞问题。另抽查 500 组不同墙向、厚度和弓高的矩形及 72 组可提交的单弧预览，接缝端点一致，单弧预览与正式轮廓一致
+- B3-3 再开放相邻第二面弯曲，验证双视口预览、提交、取消、历史及 v2 文件重开。本轮只验证正式文档和摆放查询
+
+### B3-3 相邻第二面改弯（2026-12-28）
+
+参考固定版 Pascal 的 [弯曲工具](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/wall/curve-tool.tsx#L69-L169) 和 E-005～E-007。GL 复用菜单取点和属性栏共用的编辑会话，两个视口读取同一份预览。确认时只更新所选墙弓高，邻墙沿用原 ID 和节点引用
+
+- [弯曲资格和预览](../../../packages/architecture/src/wall/wall-edit.ts)按正式接缝识别相邻弧墙，允许等高、无分支、无挂载的直角 L 接或矩形从相邻直墙继续改弯。[宿主](../../../apps/web/src/lib/node-inspection.tsx)按领域结果开放「弧度」与弓高输入。只有对墙为弧时仍不能隔边改弯，多弧组中已有弧墙的再编辑留到 B4
+- [接缝](../../../packages/architecture/src/wall/joins.ts)在组内取最小弧墙 ID，避免预览按所选墙标记、正式轮廓却使用另一 ID。原邻墙排除旧轮廓后仍须复查新弧带二次穿插。[端盖接触](../../../packages/architecture/src/wall/definition.ts)与正式校验共用判断，修复第三面墙平贴新弧端时预览放行、确认失败的问题
+- [宿主回归](../../../apps/web/test/editor.test.ts)覆盖反向存储、异厚、四面依次改弯、二次穿插、接缝撞物和端盖续接。每次确认只发布一次，逐步撤销重做后按 v2 文件重开核对原墙及邻墙。独立 GPT-6.2 Sol High 只读 CR 复核通过，另抽查 588 组可编辑矩形，356 个放行候选均通过正式校验，完整轮廓与预览一致
+- Node 22.21.1 下全量 Vitest 通过 37 个文件、532 项。建筑包和 Web 生产构建、类型检查、改动文件的 Biome lint 通过。[Chrome 回归](../../../apps/web/e2e/editor.spec.ts)按 `S3-B3-3|S3-B2|S3-5c 菜单弯曲` 通过 4 项。B3-3 核对平面菜单预览与 Esc 取消、三维取点提交与撤销、属性栏输入 0.25 m、重做和导出重开
 
 ### B8 分支与局部段
 

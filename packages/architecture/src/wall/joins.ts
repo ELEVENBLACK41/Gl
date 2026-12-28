@@ -1,7 +1,7 @@
 /** 从墙中心线派生同层端点和墙身接角轮廓，保持每面墙独立拾取
  *  墙体的斜相交的算法
  */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, type FloorPlanPolygon, getSimpleRingWinding } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -83,7 +83,11 @@ export function joinWallCurveEnd(
 /** curve 提供原弧，link 标识当前端和邻墙端，两个端点独立求交后才统一采样 */
 function resolveCurveEnd(
   curve: WallCurveFootprint['curve'],
-  link: NonNullable<ReturnType<typeof getWallCorner>>['links'][number],
+  link: {
+    neighbor: WallNode
+    endpoint: keyof WallCurveEnds
+    neighborEndpoint: keyof WallCurveEnds
+  },
 ) {
   if (!curve.arc) return null
   const { neighbor, endpoint, neighborEndpoint } = link
@@ -137,14 +141,115 @@ function resolveCurveEnd(
   const left = intersect(1)
   /* 局部交点合法时，回到楼层坐标的极薄直墙仍可能因舍入失去宽度 */
   if (!right || !left || getSimpleRingWinding(straightRing) !== 1) return null
-  /* 接缝从内弧出发须指向圆外，避免在同一采样段内再次切穿内弧。径向量按中心线半径归一 */
+  if (!isOutwardSeam({ right, left }, point, normal, sign, radius)) return null
+  return { right, left, straightRing }
+}
+
+/** seam 从内弧出发须指向圆外，避免再次切穿内弧。point、normal 为原端截面，sign、radius 给出圆心方向和距离 */
+function isOutwardSeam(
+  { left, right }: NonNullable<WallCurveEnds['start']>,
+  point: FloorPlanPoint,
+  normal: FloorPlanPoint,
+  sign: number,
+  radius: number,
+) {
   const inner = sign > 0 ? left.point : right.point
   const outer = sign > 0 ? right.point : left.point
   const radialX = (inner[0] - point[0]) / radius - sign * normal[0]
   const radialZ = (inner[1] - point[1]) / radius - sign * normal[1]
-  if ((outer[0] - inner[0]) * radialX + (outer[1] - inner[1]) * radialZ <= 0) return null
+  return (outer[0] - inner[0]) * radialX + (outer[1] - inner[1]) * radialZ > 0
+}
 
-  return { right, left, straightRing }
+/** curve 为单墙几何，endpoint 指定公共端。保留墙自身左右面，forward 将切向转为从接点向墙内 */
+function curveEndFrame(curve: WallCurveFootprint['curve'], endpoint: keyof WallCurveEnds) {
+  if (!curve.arc) return null
+  const forward = endpoint === 'start' ? 1 : -1
+  const frame = getWallCurveFrame(curve, forward === 1 ? 0 : 1)!
+  const { sign, radius, angle } = curve.arc
+  return {
+    ...frame,
+    forward,
+    radius,
+    sign,
+    angle,
+    curvature: sign / radius,
+    half: curve.chord.halfThickness,
+  }
+}
+
+/**
+ * first、second 为相邻弧墙，firstEnd、secondEnd 指定精确重合的端点
+ * 仅求局部接角，返回两墙可独立采样的端部约束，远端与其他构件的碰撞由墙网判定
+ */
+export function joinWallCurvePair(
+  first: WallCurveFootprint['curve'],
+  firstEnd: keyof WallCurveEnds,
+  second: WallCurveFootprint['curve'],
+  secondEnd: keyof WallCurveEnds,
+) {
+  const a = curveEndFrame(first, firstEnd)
+  const b = curveEndFrame(second, secondEnd)
+  if (!a || !b || a.point[0] !== b.point[0] || a.point[1] !== b.point[1]) return null
+  const [ax, az] = a.normal
+  const [bx, bz] = b.normal
+  const det = ax * bz - az * bx
+  if (Math.abs(det) <= 1e-10) return null
+  const pairing = -a.forward * b.forward
+  const limit = miterLimit * Math.max(a.half, b.half)
+  const vx = (a.curvature * bz - b.curvature * az) / det
+  const vz = (b.curvature * ax - a.curvature * bx) / det
+  const tangentLimit = (2 * wallJunctionTolerance * Math.hypot(vx, vz)) / Math.abs(det)
+
+  /** face 为第一面墙的左右侧。从公共端向外看，左面接另一墙的右面 */
+  const intersect = (face: number) => {
+    /* 公共端作原点，令 q = |p|²/2。偏移圆满足 n·p = face*h + k*(q - h²/2)
+     * 联立得到 p = (x,z) + q*(vx,vz)，避免浅弧的大圆心和大半径相减 */
+    const da = a.half * (face - (a.curvature * a.half) / 2)
+    const db = b.half * (face * pairing - (b.curvature * b.half) / 2)
+    const x = (da * bz - db * az) / det
+    const z = (db * ax - da * bx) / det
+    const linear = 1 - (x * vx + z * vz)
+    const squared = x * x + z * z
+    const discriminant = linear * linear - squared * (vx * vx + vz * vz)
+    /* 判别式等于两偏移圆交点处的径向叉积平方除以原端径向叉积平方
+     * 相切附近按两偏移半径与中心距换算米制容差，只取保留原端朝向的近根 */
+    const radiusScale =
+      (1 - face * a.curvature * a.half) * (1 - face * pairing * b.curvature * b.half)
+    if (linear <= 0 || discriminant <= tangentLimit * radiusScale) return null
+    const q = squared / (linear + Math.sqrt(discriminant))
+    const u = x + q * vx
+    const v = z + q * vz
+    if (Math.hypot(u, v) > limit) return null
+    const point: FloorPlanPoint = [a.point[0] + u, a.point[1] + v]
+
+    /** end 按各自出射方向量取退让角，负角表示沿偏移弧延伸 */
+    function side(end: NonNullable<typeof a>) {
+      const inset = Math.atan2(
+        end.forward * (u * end.tangent[0] + v * end.tangent[1]),
+        end.radius - end.sign * (u * end.normal[0] + v * end.normal[1]),
+      )
+      return { point, inset }
+    }
+
+    return { first: side(a), second: side(b) }
+  }
+
+  const right = intersect(-1)
+  const left = intersect(1)
+  if (!right || !left) return null
+  const firstJoin = { right: right.first, left: left.first }
+  const secondJoin =
+    pairing > 0
+      ? { right: right.second, left: left.second }
+      : { right: left.second, left: right.second }
+  for (const [end, join] of [
+    [a, firstJoin],
+    [b, secondJoin],
+  ] as const) {
+    if (Math.max(join.left.inset, join.right.inset) >= end.angle / 2) return null
+    if (!isOutwardSeam(join, end.point, end.normal, end.sign, end.radius)) return null
+  }
+  return { first: firstJoin, second: secondJoin }
 }
 
 /* left 指相邻墙所在侧，inner 与 outer 对应内外角，bevel 为削角时两墙共用的分界点 */
@@ -409,7 +514,7 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
 
 /* sideEdges 记录原墙纵向边的起点索引，接角分界和削角边按封边处理 */
 export interface WallFootprint extends FloorPlanPolygon {
-  /** 记录本轮由同一条弧收口的墙组，供后续操作核对接型，不写入文档 */
+  /** 多弧墙组使用组内最小弧墙 ID 标识，供后续操作核对接型，不写入文档 */
   readonly curveWallId?: string
   /** 按精确端点记录直通邻墙，墙身临时切点和多臂接点不进入此表 */
   readonly continuations?: ReadonlyMap<string, string>
@@ -455,37 +560,96 @@ export function joinConnectedCurve(
   plans: Map<string, WallFootprint>,
 ) {
   const { links, opposite } = corner
-  const curve = (plans.get(wall.id) as WallCurveFootprint).curve
-  const main = curve.chord
-  const ends: WallCurveEnds = {}
-  const sides = new Map<string, WallFootprint>()
-  if (opposite) {
-    /* 两臂和对墙必须留有净空，内弯时最靠近对墙的位置在弧中点 */
-    const far = links[0]!.fixed
-    const depth =
-      (far[0] - wall.start[0]) * main.normal[0] + (far[1] - wall.start[1]) * main.normal[1]
-    const rise = Math.max(0, -Math.sign(depth) * curve.curveOffset)
-    if (
-      Math.abs(depth) - rise <= (wall.thickness + opposite.thickness) / 2 + wallJunctionTolerance ||
-      main.length <=
-        (links[0]!.neighbor.thickness + links[1]!.neighbor.thickness) / 2 + wallJunctionTolerance
-    )
-      return
+  const members = [wall, ...links.map(/** 两臂按主墙起终点排序 */ (link) => link.neighbor)]
+  if (opposite) members.push(opposite)
+  const arcs = new Map<string, { curve: WallCurveFootprint['curve']; ends: WallCurveEnds }>()
+  const sides = new Map<string, FloorPlanPoint[]>()
+  const neighbors = new Map<string, Set<string>>()
+  /* 预览从当前选中墙发起，仍须与正式墙网使用相同的最小弧墙 ID */
+  let curveWallId = wall.id
+  for (const node of members) {
+    neighbors.set(node.id, new Set())
+    if (node.curveOffset) {
+      if (node.id < curveWallId) curveWallId = node.id
+      /* 文件中的单弧可能因采样预算或渲染精度没有可用轮廓，交给节点校验报错 */
+      const plan = plans.get(node.id)
+      if (!plan?.arcBand) return
+      arcs.set(node.id, { curve: (plan as WallCurveFootprint).curve, ends: {} })
+    }
   }
-  for (const link of links) {
-    const { neighbor, neighborEndpoint, endpoint } = link
-    const join = resolveCurveEnd(curve, link)
-    if (!join) return
-    ends[endpoint] = join
-    const outer = join.straightRing
-    const previous = plans.get(neighbor.id)
-    if (opposite) {
-      if (previous?.outer.length !== 4 || !previous.joinedWallIds?.has(opposite.id)) return
-      /* 邻墙远端继续使用同一轮直角计算的两点，不能被近端弧缝覆盖 */
-      const indices = neighborEndpoint === 'start' ? [1, 2] : [0, 3]
-      for (const i of indices) outer[i] = previous.outer[i]!
+
+  /** node 和 peer 在端点 at、other 相接，每对墙只求交一次，直直角保留原墙网结果 */
+  function connect(
+    node: WallNode,
+    at: keyof WallCurveEnds,
+    peer: WallNode,
+    other: keyof WallCurveEnds,
+  ): boolean {
+    const a = arcs.get(node.id)
+    const b = arcs.get(peer.id)
+    if (!a) {
+      if (b) return connect(peer, other, node, at)
+      if (!plans.get(node.id)?.joinedWallIds?.has(peer.id)) return false
+    } else if (b) {
+      const pair = joinWallCurvePair(a.curve, at, b.curve, other)
+      if (!pair) return false
+      a.ends[at] = pair.first
+      b.ends[other] = pair.second
+    } else {
+      const join = resolveCurveEnd(a.curve, {
+        neighbor: peer,
+        endpoint: at,
+        neighborEndpoint: other,
+      })
+      if (!join) return false
+      a.ends[at] = join
+      /* 直臂可能两端都接弧，逐端覆盖，保留另一端已算出的接缝 */
+      const outer = sides.get(peer.id) ?? [...(plans.get(peer.id)?.outer ?? join.straightRing)]
+      if (outer.length !== 4) return false
+      for (const i of other === 'start' ? [0, 3] : [1, 2]) outer[i] = join.straightRing[i]!
+      sides.set(peer.id, outer)
+    }
+    neighbors.get(node.id)!.add(peer.id)
+    neighbors.get(peer.id)!.add(node.id)
+    return true
+  }
+
+  if (opposite) {
+    /* 两对相对墙分别按弦法向计算内弯占用，外弯不抵消另一侧的内弯 */
+    for (const [a, b] of [
+      [wall, opposite],
+      [members[1]!, members[2]!],
+    ] as const) {
+      const { normal } = getWallGeometry(a)!
+      const depth = (b.start[0] - a.start[0]) * normal[0] + (b.start[1] - a.start[1]) * normal[1]
+      const back = getWallGeometry(b)!.normal
+      const direction = Math.sign(normal[0] * back[0] + normal[1] * back[1])
+      const rise = Math.max(0, -Math.sign(depth) * (a.curveOffset ?? 0))
+      const reverseRise = Math.max(0, Math.sign(depth) * direction * (b.curveOffset ?? 0))
+      if (
+        Math.abs(depth) - rise - reverseRise <=
+        (a.thickness + b.thickness) / 2 + wallJunctionTolerance
+      )
+        return
+    }
+  }
+  for (const { neighbor, endpoint, neighborEndpoint, fixed } of links) {
+    if (!connect(wall, endpoint, neighbor, neighborEndpoint)) return
+    if (!opposite) continue
+    const farEnd = neighborEndpoint === 'start' ? 'end' : 'start'
+    const backEnd =
+      fixed[0] === opposite.start[0] && fixed[1] === opposite.start[1] ? 'start' : 'end'
+    if (!connect(neighbor, farEnd, opposite, backEnd)) return
+  }
+
+  const joined = new Map<string, WallFootprint>()
+  for (const node of members) {
+    const arc = arcs.get(node.id)
+    let plan = arc ? sampleWallCurveFootprint(arc.curve, arc.ends) : plans.get(node.id)
+    const outer = sides.get(node.id)
+    if (outer) {
       if (getSimpleRingWinding(outer) !== 1) return
-      const { normal } = getWallGeometry(neighbor)!
+      const { normal } = getWallGeometry(node)!
       for (const [a, b] of [
         [0, 1],
         [3, 2],
@@ -494,19 +658,12 @@ export function joinConnectedCurve(
         const dz = outer[b]![1] - outer[a]![1]
         if (dx * normal[1] - dz * normal[0] <= wallJunctionTolerance) return
       }
+      plan = { outer, sideEdges: [0, 2] }
     }
-    sides.set(neighbor.id, {
-      outer,
-      curveWallId: wall.id,
-      sideEdges: [0, 2],
-      joinedWallIds: new Set([wall.id, ...(previous?.joinedWallIds ?? [])]),
-    })
+    if (!plan) return
+    joined.set(node.id, { ...plan, curveWallId, joinedWallIds: neighbors.get(node.id)! })
   }
-  const joined = sampleWallCurveFootprint(curve, ends)
-  if (!joined) return
-  plans.set(wall.id, { ...joined, curveWallId: wall.id, joinedWallIds: new Set(sides.keys()) })
-  if (opposite) plans.set(opposite.id, { ...plans.get(opposite.id)!, curveWallId: wall.id })
-  for (const [id, plan] of sides) plans.set(id, plan)
+  for (const [id, plan] of joined) plans.set(id, plan)
 }
 
 /** 从 nodes 按原 ID 派生墙带，仅让直墙进入中心线分段，随后按弧端补接缝 */
@@ -606,8 +763,10 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
       if (group) group.push(node)
       else groups.set(node.parentId, [node])
     }
+    /* 整组一次收口，跳过已经参与接角的弧墙 */
     for (const wall of curves) {
-      const corner = getWallCurveCorner(wall, groups, plans)
+      if (plans.get(wall.id)?.curveWallId) continue
+      const corner = getWallCurveCorner(wall, groups, plans, 'network')
       if (corner.status === 'ready') joinConnectedCurve(wall, corner, plans)
     }
   }

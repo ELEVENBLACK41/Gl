@@ -1,5 +1,5 @@
 /** 为宿主注册的构件提供属性编辑、量测和双视口标记 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
   collectWallSnapTargets,
@@ -709,7 +709,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     }
   }
 
-  const bend = relation.connected && (!relation.curveWallId || relation.curveWallId === wall.id)
+  const bend = relation.connected
     ? createWallCurveValidator(node.id, levels.snapshot, levels.registry)
     : undefined
   const canBend = relation.independent || bend?.status === 'ready'

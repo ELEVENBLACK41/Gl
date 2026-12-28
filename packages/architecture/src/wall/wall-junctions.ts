@@ -1,5 +1,5 @@
 /** 在同层直墙的有限中心线上查找接点，供独立性判定、接角轮廓和绘墙提交共用 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -132,11 +132,10 @@ export function getWallIndependence(
     const other = node as WallNode
     if (!axis) {
       /* 斜接缝的中点不是弧端，连接关系始终按原轴端识别，空弦不参与 */
-      if (!curved || other.curveOffset) continue
-      const line = createAxis(other)
-      if (!line) continue
-      const start = locateWallPoint(line, wall.start).touches
-      const end = locateWallPoint(line, wall.end).touches
+      if (!curved) continue
+      const line = other.curveOffset ? null : createAxis(other)
+      const start = line ? locateWallPoint(line, wall.start).touches : !!singleEnd(other, wall.start)
+      const end = line ? locateWallPoint(line, wall.end).touches : !!singleEnd(other, wall.end)
       if (start || end) connectedWallIds.push(other.id)
       startConnected ||= start
       endConnected ||= end
@@ -182,26 +181,27 @@ export function getWallIndependence(
   }
 }
 
-/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，curve 仅允许主墙按弧端参与 */
+/** point 必须与 source 的一个端点精确重合，不能把近邻或墙身落点焊成公共角 */
+function singleEnd(source: WallNode, point: FloorPlanPoint) {
+  for (const key of ['start', 'end'] as const) {
+    if (source[key][0] === point[0] && source[key][1] === point[1]) return key
+  }
+}
+
+/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，curve 区分直墙、单弧编辑与正式墙网 */
 export function getWallCorner(
   wall: WallNode,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
   footprints: ReadonlyMap<string, FloorPlanPolygon>,
-  curve = false,
+  curve: 'straight' | 'single' | 'network' = 'straight',
 ) {
-  /** source 必须为同层等高直墙，接点和挂载沿用正式墙网查询 */
+  /** source 必须同层等高，接点和挂载沿用正式墙网查询 */
   function connections(source: WallNode) {
-    if ((source.curveOffset && !(curve && source === wall)) || source.height !== wall.height) return
+    if (source.height !== wall.height) return
+    if (source.curveOffset && (curve === 'straight' || (curve === 'single' && source !== wall))) return
     const relation = getWallIndependence(source, nodesByLevel, footprints)
     if (relation.hasAttachments) return
     return relation.connectedWallIds
-  }
-
-  /** point 必须与 source 的一个端点精确重合，不能把近邻或墙身落点焊成公共角 */
-  function singleEnd(source: WallNode, point: FloorPlanPoint) {
-    for (const key of ['start', 'end'] as const) {
-      if (source[key][0] === point[0] && source[key][1] === point[1]) return key
-    }
   }
 
   const ids = connections(wall)
@@ -311,13 +311,14 @@ export function getWallCorner(
   return { links, opposite: undefined }
 }
 
-/** wall 的端点关系由 nodesByLevel 和 footprints 统一提供，编辑和加载共用接型与直角约束 */
+/** wall 的端点关系由 nodesByLevel 和 footprints 提供，curve 允许正式墙网组合多弧，编辑仍限单弧 */
 export function getWallCurveCorner(
   wall: WallNode,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
   footprints: ReadonlyMap<string, FloorPlanPolygon>,
+  curve: 'single' | 'network' = 'single',
 ) {
-  const corner = getWallCorner(wall, nodesByLevel, footprints, true)
+  const corner = getWallCorner(wall, nodesByLevel, footprints, curve)
   /* 双端连接须有唯一对墙，排除开口、其他多边形及远端带分支的共墙 */
   if (!corner || corner.branched || (corner.links.length === 2 && !corner.opposite))
     return { status: 'invalid' as const, reason: '固定端弯曲需要无挂载、无分支的等高 L 接或矩形' }

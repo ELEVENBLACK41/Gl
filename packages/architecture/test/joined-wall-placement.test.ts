@@ -1,5 +1,5 @@
-/** 验证 Box 摆放与正式墙体接角轮廓一致 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/** 验证正式墙网接角、文档校验与 Box 摆放轮廓一致 */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
   checkFloorPlacement,
@@ -20,9 +20,11 @@ import {
 import { expect, test } from 'vitest'
 import {
   buildRectangleWallSegments,
+  createWallCurveValidator,
   createWallNode,
   createWallPolygonChanges,
   createWallPolygonValidator,
+  getWallIndependence,
   wallDefinition,
 } from '../src/index.js'
 
@@ -406,4 +408,120 @@ test('旧版自定义接角仍参与查询，过期轮廓不能覆盖领域计�
   expect(checkFloorPlacement(box, snapshot, registry, undefined, undefined, new Map()).status).toBe(
     'conflict',
   )
+})
+
+/** parentId 为工作层，offsets 按底、右、顶、左沿逆时针指定弓高，取前两面可单独验证 L 接 */
+function curveGroup(parentId: string, offsets: number[]) {
+  const points: [number, number][] = [
+    [0, 0],
+    [4, 0],
+    [4, 4],
+    [0, 4],
+  ]
+  return offsets.map(
+    /** index 选取原矩形边，保留有向弦与对应弓高 */
+    (curveOffset, index) =>
+      createWallNode({
+        parentId,
+        start: points[index]!,
+        end: points[(index + 1) % 4]!,
+        height: 3,
+        curveOffset,
+      }),
+  )
+}
+
+test('B3-2 正式双弧 L 接与多弧矩形按原 ID 一次收口', /** 顺序反转、重新校验后接缝与占用一致 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  for (const offsets of [
+    [0.5, -0.3],
+    [0.5, 0.3, 0, 0],
+    [0.5, 0, 0.3, 0],
+    [0.5, 0.3, 0.2, 0],
+    [0.5, 0.3, 0.2, -0.1],
+  ]) {
+    const walls = curveGroup(box.parentId, offsets)
+    const store = createSceneStore(snapshot, registry)
+    expect(store.addNodes(walls).success).toBe(true)
+    const state = store.getState()
+    const { footprints, nodesByLevel } = getFloorContext(state, registry)
+    const reopened = validateSceneDocument(JSON.parse(JSON.stringify(state)), registry)
+    if (!reopened.success) throw reopened.error
+    const reversed = wallDefinition.buildFloorPlans([...walls].reverse())
+    expect(reversed).toEqual(footprints)
+    expect(getFloorContext(reopened.data, registry).footprints).toEqual(footprints)
+    for (const [i, wall] of walls.entries()) {
+      const plan = reversed.get(wall.id)!
+      expect(getWallIndependence(wall, nodesByLevel, footprints).independent).toBe(false)
+      expect(plan.joinedWallIds?.size).toBe(walls.length === 2 ? 1 : 2)
+      if (wall.curveOffset) expect(plan.arcBand?.ends).toBeDefined()
+      if (i === 1 && walls.length === 2) continue
+      const next = reversed.get(walls[(i + 1) % walls.length]!.id)!
+      expect(plan.outer[plan.outer.length / 2 - 1]).toEqual(next.outer[0])
+      expect(plan.outer[plan.outer.length / 2]).toEqual(next.outer.at(-1))
+    }
+    for (const [z, status] of [
+      [-0.5, 'conflict'],
+      [0, 'clear'],
+    ] as const) {
+      const block = createBlockNode({
+        parentId: box.parentId,
+        position: [2, 0, z],
+        size: [0.02, 1, 0.02],
+      })
+      expect(checkFloorPlacement(block, state, registry).status).toBe(status)
+    }
+  }
+})
+
+test('B3-2 无解、回折、异高、分支和对墙相穿均不写入正式场景', /** 提交与加载拒绝同一组非法节点 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const store = createSceneStore(snapshot, registry)
+  const before = store.getState()
+  const [a, b] = curveGroup(box.parentId, [0.5, 0.3])
+  const branch = createWallNode({ parentId: box.parentId, start: [4, 0], end: [6, 0], height: 3 })
+  for (const walls of [
+    curveGroup(box.parentId, [-0.6, -0.6]),
+    curveGroup(box.parentId, [-1.8, 0.6]),
+    curveGroup(box.parentId, [-1.95, 0, -1.95, 0]),
+    [a!, { ...b!, height: 2 }],
+    [a!, b!, branch],
+    [a!, { ...b!, end: [4, 1000000] as [number, number], curveOffset: 500000 }],
+  ]) {
+    expect(store.addNodes(walls).success, JSON.stringify(walls)).toBe(false)
+    expect(store.getState()).toBe(before)
+    const nodes = { ...before.nodes }
+    for (const wall of walls) nodes[wall.id] = wall
+    expect(validateSceneDocument({ ...before, nodes }, registry).success).toBe(false)
+  }
+})
+
+test('B3-2 共同端接好后仍要排除弧身二次穿插', /** 内弯超过相切位置，远离接缝处再次相交 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const walls = curveGroup(box.parentId, [-1.5, -1.5])
+  const plans = wallDefinition.buildFloorPlans(walls)
+  expect(plans.get(walls[0]!.id)?.joinedWallIds).toContain(walls[1]!.id)
+  expect(createSceneStore(snapshot, registry).addNodes(walls).success).toBe(false)
+})
+
+test('B3-2 单弧变双弧后原墙同步更新，接缝延伸部分参与摆放', /** 直接更新文档，单弧编辑入口仍拒绝多弧 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const store = createSceneStore(snapshot, registry)
+  const [first, second] = curveGroup(box.parentId, [0.5, 0])
+  expect(store.addNodes([first!, second!]).success).toBe(true)
+  const before = store.getState()
+  const original = getFloorContext(before, registry).footprints.get(first!.id)
+  expect(store.updateNode(second!.id, { curveOffset: 0.5 })).toBe(true)
+  const after = store.getState()
+  expect(after.nodes[first!.id]).toBe(before.nodes[first!.id])
+  expect(getFloorContext(after, registry).footprints.get(first!.id)).not.toEqual(original)
+  expect(createWallCurveValidator(first!.id, after, registry).status).toBe('invalid')
+  const block = createBlockNode({
+    parentId: box.parentId,
+    position: [4.06, 0, -0.06],
+    size: [0.002, 1, 0.002],
+  })
+  expect(checkFloorPlacement(block, after, registry).status).toBe('conflict')
+  expect(store.updateNode(second!.id, { height: 2 })).toBe(false)
+  expect(store.getState()).toBe(after)
 })
