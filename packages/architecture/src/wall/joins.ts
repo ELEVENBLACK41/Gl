@@ -623,6 +623,8 @@ export function joinConnectedCurve(
       const { normal } = getWallGeometry(a)!
       const depth = (b.start[0] - a.start[0]) * normal[0] + (b.start[1] - a.start[1]) * normal[1]
       const back = getWallGeometry(b)!.normal
+      /* 拖角后非平行对边没有统一净深，按收口后的实际占用复核 */
+      if (Math.abs(normal[0] * back[1] - normal[1] * back[0]) > 1e-10) continue
       const direction = Math.sign(normal[0] * back[0] + normal[1] * back[1])
       const rise = Math.max(0, -Math.sign(depth) * (a.curveOffset ?? 0))
       const reverseRise = Math.max(0, Math.sign(depth) * direction * (b.curveOffset ?? 0))

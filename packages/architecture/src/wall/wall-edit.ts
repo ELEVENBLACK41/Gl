@@ -129,12 +129,14 @@ export function prepareWallCornerCurve(
 
   const wall = source as WallNode
   const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
-  /* 从正式接角读取直接邻墙，不能凭同组标识把仅有弧形对墙的直墙当成相邻墙 */
+  /* 已有弧墙按整组接角再编辑，直墙只在直接邻弧时放开多弧，不能隔着两臂借用弧形对墙 */
   const original: WallFootprint | undefined = footprints.get(wall.id)
   const adjacentArc = !wall.curveOffset && [...(original?.joinedWallIds ?? [])].some(
     /** id 必须对应真实弧带，不能沿空弦扩展编辑范围 */ (id) => footprints.get(id)?.arcBand,
   )
-  const corner = getWallCurveCorner(wall, nodesByLevel, footprints, adjacentArc ? 'network' : 'single')
+  const corner = getWallCurveCorner(
+    wall, nodesByLevel, footprints, wall.curveOffset || adjacentArc ? 'network' : 'single',
+  )
   if (corner.status !== 'ready') return corner
   const { links, opposite, main } = corner
 
@@ -197,8 +199,8 @@ function prepareConnectedCurve(
       const bounds = node === candidate
         ? mainBounds
         : getAxisAlignedBounds(wallDefinition.getFloorPlacementVolume(node, outline)!)
-      /* 旧邻墙已从障碍列表排除，改弯后仍须按新弧带检查公共端以外的二次穿插 */
-      if (node !== candidate && outline.arcBand && overlapsFloorVolumes(
+      /* 拖角形成斜接后，弧身可能再次穿过直邻墙，两面墙中任意一面带弧都要复查 */
+      if (node !== candidate && (plan.arcBand || outline.arcBand) && overlapsFloorVolumes(
         { ...mainBounds, y: [0, 1] }, { ...bounds, y: [0, 1] },
       )) return { ...preview, status: 'conflict', nodeId: node.id, approximate: false }
       for (const { nodeId, bounds: other, approximate } of obstacles) {

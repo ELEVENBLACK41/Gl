@@ -311,7 +311,7 @@ export function getWallCorner(
   return { links, opposite: undefined }
 }
 
-/** wall 的端点关系由 nodesByLevel 和 footprints 提供，curve 允许正式墙网组合多弧，编辑仍限单弧 */
+/** wall 的端点关系由 nodesByLevel 和 footprints 提供，curve 指定本次接角是否允许邻墙或对墙带弧 */
 export function getWallCurveCorner(
   wall: WallNode,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
@@ -321,7 +321,7 @@ export function getWallCurveCorner(
   const corner = getWallCorner(wall, nodesByLevel, footprints, curve)
   /* 双端连接须有唯一对墙，排除开口、其他多边形及远端带分支的共墙 */
   if (!corner || corner.branched || (corner.links.length === 2 && !corner.opposite))
-    return { status: 'invalid' as const, reason: '固定端弯曲需要无挂载、无分支的等高 L 接或矩形' }
+    return { status: 'invalid' as const, reason: '弧墙接角需要无挂载、无分支的等高双墙角或凸四边形' }
 
   const { links, opposite } = corner
   const main = getWallGeometry(wall)
@@ -332,6 +332,12 @@ export function getWallCurveCorner(
     const side = getWallGeometry(neighbor)
     if (!side) return { status: 'invalid' as const, reason: '邻墙尺寸无效' }
     const [nx, nz] = side.normal
+    /* 拖动公共端后弦线允许斜接，闭环凸性已由 getWallCorner 核对，单角不能共线 */
+    if (curve === 'network') {
+      if (Math.abs(nx * main.normal[1] - nz * main.normal[0]) <= 1e-10)
+        return { status: 'invalid' as const, reason: '公共角不能拉直或翻转' }
+      continue
+    }
     if (
       Math.abs(nx * main.normal[0] + nz * main.normal[1]) > 1e-10 ||
       (back && Math.abs(nx * back.normal[0] + nz * back.normal[1]) > 1e-10)

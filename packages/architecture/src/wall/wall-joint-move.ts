@@ -1,5 +1,5 @@
-/** 规划两面等高直墙的公共角拖动，保留原接点关系并重算远端收口 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/** 规划两面等高墙的公共角拖动，保留原接点关系和弓高并重算远端收口 */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -12,9 +12,10 @@ import {
   overlapsFloorVolumes,
   type SceneSnapshot,
 } from '@gl/core'
-import { wallDefinition } from './definition.js'
+import { hasUnjoinedCurveContact, wallDefinition } from './definition.js'
 import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
 import type { WallNode } from './schema.js'
+import { getWallCurveFootprint } from './wall-curve.js'
 import { getWallIndependence, hasShortPart, wallOutlinesTouch } from './wall-junctions.js'
 import { hasFullFaces } from './wall-move.js'
 
@@ -28,7 +29,6 @@ export function prepareWallJointMove(
   const source = snapshot.nodes[wallId]
   if (source?.type !== wallDefinition.type) return
   const wall = source as WallNode
-  if (wall.curveOffset) return
   const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
   const origin = wall[endpoint]
   /** source 的正式接角提供邻居索引，后续再以有限中心线排除临时分段 */
@@ -48,6 +48,10 @@ export function prepareWallJointMove(
   )
   if (incident.length !== 1) return
   const side = incident[0]!
+  /* 弧墙组只开放直弧和弧弧公共端，其他直墙角不借用弧墙资格 */
+  const curved = !!(wall.curveOffset || side.curveOffset)
+  const originalPlan: WallFootprint | undefined = footprints.get(wall.id)
+  if (!curved && originalPlan?.curveWallId) return
   const peer = matches(side.start) ? 'start' : 'end'
   const a = endpoint === 'start' ? wall.end : wall.start
   const b = peer === 'start' ? side.end : side.start
@@ -56,10 +60,9 @@ export function prepareWallJointMove(
   const moving = new Set([wall.id, side.id])
   const affected = new Set([wall, side, ...adjacent(wall), ...adjacent(side)])
   for (const source of affected) {
-    if (source.curveOffset || source.height !== wall.height || nodesByLevel.get(source.id)?.length)
-      return
+    if (source.height !== wall.height || nodesByLevel.get(source.id)?.length) return
     const plan: WallFootprint | undefined = footprints.get(source.id)
-    if (!hasFullFaces(source, plan, true)) return
+    if (!plan?.arcBand && !hasFullFaces(source, plan, true)) return
     if (moving.has(source.id)) {
       const links = getWallIndependence(source, nodesByLevel, footprints).connectedWallIds
       if (links.some(/** id 不得来自墙身或未解析的接缝 */ (id) => !plan?.joinedWallIds?.has(id)))
@@ -133,7 +136,11 @@ export function prepareWallJointMove(
         continue
       if (nodesByLevel.get(candidate.id)?.length)
         return { status: 'invalid' as const, reason: '不能改变挂载墙的接缝' }
-      if (getSimpleRingWinding(plan.outer) !== 1 || !hasFullFaces(candidate, plan, true))
+      /* 弧墙由同一轮偏移弧采样检查内半径、收口和回折，直墙才检查两条纵边 */
+      if (
+        !plan.arcBand &&
+        (getSimpleRingWinding(plan.outer) !== 1 || !hasFullFaces(candidate, plan, true))
+      )
         return { status: 'invalid' as const, reason: '墙面净长不足，无法保留接角' }
       if (moving.has(candidate.id)) {
         const relation = getWallIndependence(candidate, nodesByLevel, footprints)
@@ -146,18 +153,21 @@ export function prepareWallJointMove(
       }
       const volume = wallDefinition.getFloorPlacementVolume(candidate, plan)!
       const bounds = getAxisAlignedBounds(volume)
+      const planar = curved ? { ...bounds, y: [0, 1] as const } : bounds
       for (const other of candidates) {
         if (
           (!ids.has(other.id) && wallOutlinesTouch(plan.outer, other.plan.outer)) ||
-          overlapsFloorVolumes(bounds, other.bounds)
+          overlapsFloorVolumes(planar, other.planar)
         )
           return { status: 'invalid' as const, reason: '拖角后墙体相交或净空不足' }
       }
-      candidates.push({ id: candidate.id, plan, bounds, ids })
+      candidates.push({ id: candidate.id, candidate, plan, bounds, planar, ids })
       changed.add(candidate.id)
     }
     const preview = { replacements, footprints: plans, changed }
-    for (const { plan, bounds, ids } of candidates) {
+    for (const { candidate, plan, bounds, ids } of candidates) {
+      /* 只有外墙进入候选范围时才取未收口弧带，多个障碍共用同一端盖 */
+      let nominal: ReturnType<typeof getWallCurveFootprint>
       for (const obstacle of cached.obstacles) {
         if (changed.has(obstacle.nodeId)) continue
         const { x, z } = obstacle.bounds
@@ -173,12 +183,23 @@ export function prepareWallJointMove(
           wallOutlinesTouch(plan.outer, band.outer)
         )
           return { status: 'invalid' as const, reason: '拖角不能封死凹口或通道' }
-        const arc = band?.arcBand && other?.type === wall.type
-        if (
-          arc
-            ? overlapsFloorVolumes({ ...bounds, y: [0, 1] }, { ...obstacle.bounds, y: [0, 1] })
-            : overlapsFloorVolumes(bounds, obstacle.bounds)
-        )
+        const arc = (plan.arcBand || band?.arcBand) && other?.type === wall.type
+        let contact = false
+        if (arc && plan.arcBand && !ids.has(other.id)) {
+          nominal ??= getWallCurveFootprint(candidate)
+          contact = hasUnjoinedCurveContact(
+            candidate,
+            nominal!,
+            bounds,
+            other as WallNode,
+            obstacle.bounds,
+          )
+        }
+        const hit = arc
+          ? contact ||
+            overlapsFloorVolumes({ ...bounds, y: [0, 1] }, { ...obstacle.bounds, y: [0, 1] })
+          : overlapsFloorVolumes(bounds, obstacle.bounds)
+        if (hit)
           return {
             ...preview,
             status: 'conflict' as const,

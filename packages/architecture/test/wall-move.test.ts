@@ -1,5 +1,5 @@
-/** 核对等高直墙直角与斜接推墙的端点联动、真实接角与整组占用 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/** 核对直墙推移与直弧、弧弧公共角拖动的端点联动、真实接角与整组占用 */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
   getAxisAlignedBounds,
@@ -568,6 +568,45 @@ function jointMove(endpoint: 'start' | 'end', ...walls: SceneSnapshot['nodes'][s
     registry,
   )
 }
+
+test('B5 直弧与弧弧角保留有符号弓高和远端，斜接后可继续拖动', /** 交换选中墙类型与邻墙方向 */ () => {
+  for (const [offset, next] of [[0, 0.25], [0.5, 0], [-0.3, 0.25]] as const) {
+    const first = { ...main, curveOffset: offset }
+    const second = { ...side, start: side.end, end: side.start, curveOffset: next, thickness: 0.3 }
+    const edit = jointMove('end', second, first)!
+    expect(edit.validate(main.end).status).toBe('unchanged')
+    const result = edit.validate([4.5, 0.5])
+    if (result.status !== 'clear') throw new Error(result.reason)
+    const [a, b] = result.replacements
+    expect(a.end).toBe(b.end)
+    expect(a).toEqual({ ...first, end: [4.5, 0.5] })
+    expect(b).toEqual({ ...second, end: a.end })
+    expect(result.footprints).toEqual(buildJoinedWallPlans([b, a]))
+    for (const node of [a, b]) {
+      if (!node.curveOffset) continue
+      const band = result.footprints.get(node.id)!.arcBand!
+      const chord = Math.hypot(node.end[0] - node.start[0], node.end[1] - node.start[1])
+      const rise = Math.abs(node.curveOffset)
+      expect(band.radius).toBeCloseTo(chord ** 2 / (8 * rise) + rise / 2, 12)
+      expect(band.sweep).toBeCloseTo(4 * Math.atan(2 * node.curveOffset / chord), 12)
+    }
+    expect(jointMove('end', a, b)!.validate(main.end).status).toBe('clear')
+  }
+})
+
+test('B5 弧角拒绝短弦、翻转、新接点和同层碰撞', /** 有效候选与失败候选共用按下时的原墙 */ () => {
+  const a = { ...main, curveOffset: 0.5 }
+  const b = { ...side, curveOffset: 0.25 }
+  const edit = jointMove('end', a, b, obstacle(4.5, 0.5))!
+  expect(edit.validate([0.8, 0]).status).toBe('invalid')
+  expect(edit.validate([0, 4]).status).toBe('invalid')
+  expect(edit.validate([4.5, 0.5]).status).toBe('conflict')
+  expect(edit.validate([4.25, 0]).status).toBe('clear')
+  const third = { ...main, id: 'third', start: [5, 0], end: [6, 0] }
+  expect(jointMove('end', a, b, third)!.validate([5, 0]).status).not.toBe('clear')
+  expect(jointMove('end', a, b, { ...third, start: main.end })).toBeUndefined()
+  expect(jointMove('end', a, b, { id: 'door', parentId: b.id, type: 'fixture' })).toBeUndefined()
+})
 
 test('A9 双墙角按原端序共用同一坐标，阻挡、翻转或新增接点拒绝', /** 反向存储与节点顺序不影响资格 */ () => {
   for (const reverse of [false, true]) {

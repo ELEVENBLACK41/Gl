@@ -63,7 +63,7 @@ export const wallDefinition = {
       context.addIssue({
         code: 'custom',
         path: ['nodes', node.id, 'curveOffset'],
-        message: '仅支持独立弧墙或无挂载的等高直角 L 接、矩形，墙面不得穿插',
+        message: '仅支持独立弧墙或无挂载的等高双墙角、凸四边形，墙面不得穿插',
       })
   },
 } satisfies NodeDefinition<WallNode>
@@ -143,7 +143,6 @@ function checkCurveNeighbors(walls: WallNode[], mounted: ReadonlySet<string>) {
     const nominal = getWallCurveFootprint(wall)!
     for (const other of ranges) {
       const joined = plan.joinedWallIds?.has(other.wall.id)
-      if (joined && !other.plan?.arcBand) continue
       if (other.plan?.arcBand && other.wall.id <= wall.id) continue
       /* 公共弧端允许贴合，离开接缝后两条弧带仍可能再次穿插 */
       if (

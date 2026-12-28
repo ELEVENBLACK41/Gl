@@ -221,7 +221,7 @@ function WallSelectionInfo({
               <div key={side.id} className="flex items-center justify-between gap-2">
                 <span>
                   {branchLabels?.[index] ??
-                    (linked.length === 1 ? '邻墙长' : index === 0 ? '起点邻墙长' : '终点邻墙长')}
+                    `${linked.length === 1 ? '' : index === 0 ? '起点' : '终点'}邻墙${side.curveOffset ? '弦长' : '长'}`}
                 </span>
                 <span className="whitespace-nowrap font-mono text-popover-foreground">
                   {measurePlanSegment(side.start, side.end)?.length.toFixed(3)} m
@@ -730,10 +730,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
     : undefined
   const joints = {
-    start: relation.startConnected && !relation.curveWallId
+    start: relation.startConnected
       ? prepareWallJointMove(node.id, 'start', levels.snapshot, levels.registry)
       : undefined,
-    end: relation.endConnected && !relation.curveWallId
+    end: relation.endConnected
       ? prepareWallJointMove(node.id, 'end', levels.snapshot, levels.registry)
       : undefined,
   }
@@ -998,7 +998,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
           {action === 'curve'
             ? `弓高 ${(selection.wall.curveOffset ?? 0).toFixed(3)} m · ${reason ?? '松手确认'}`
             : action === 'endpoint'
-              ? `端点预览 ${selection.length.toFixed(3)} m · ${((selection.angle * 180) / Math.PI).toFixed(1)}° · ${snapLabel ? `${snapLabel} · ` : ''}${reason ?? '松手确认'}`
+              ? `端点预览 ${selection.curve ? '弧长 ' : ''}${(selection.curve?.length ?? selection.length).toFixed(3)} m · ${((selection.angle * 180) / Math.PI).toFixed(1)}° · ${snapLabel ? `${snapLabel} · ` : ''}${reason ?? '松手确认'}`
               : reason && selection === initial.selection
                 ? reason
                 : action === 'move'

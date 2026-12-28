@@ -504,7 +504,7 @@ test('B3-2 共同端接好后仍要排除弧身二次穿插', /** 内弯超过�
   expect(createSceneStore(snapshot, registry).addNodes(walls).success).toBe(false)
 })
 
-test('B3-2 单弧变双弧后原墙同步更新，接缝延伸部分参与摆放', /** 直接更新文档，单弧编辑入口仍拒绝多弧 */ () => {
+test('B3-2 单弧变双弧后原墙同步更新，接缝延伸部分参与摆放', /** 直接更新文档后，原墙仍可准备弯曲操作 */ () => {
   const { snapshot, registry, box } = createCorner()
   const store = createSceneStore(snapshot, registry)
   const [first, second] = curveGroup(box.parentId, [0.5, 0])
@@ -515,7 +515,7 @@ test('B3-2 单弧变双弧后原墙同步更新，接缝延伸部分参与摆放
   const after = store.getState()
   expect(after.nodes[first!.id]).toBe(before.nodes[first!.id])
   expect(getFloorContext(after, registry).footprints.get(first!.id)).not.toEqual(original)
-  expect(createWallCurveValidator(first!.id, after, registry).status).toBe('invalid')
+  expect(createWallCurveValidator(first!.id, after, registry).status).toBe('ready')
   const block = createBlockNode({
     parentId: box.parentId,
     position: [4.06, 0, -0.06],

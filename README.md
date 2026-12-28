@@ -1,4 +1,4 @@
-<!-- 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye -->
 
 # GL Space Editor
 
@@ -82,10 +82,10 @@ pnpm lint:editor      # 编辑器依赖边界、Hooks、未使用和不可达代
 pnpm test             # Vitest 直接测试工作区源码，零用例时失败
 pnpm typecheck:editor # 构建数据包并检查编辑器与 Web 应用
 pnpm build:editor     # 更新共享构建产物并构建 Web 应用
-pnpm test:e2e         # Playwright 自动启动已构建的 Web 应用，检查分屏、取消与切层
+pnpm test:e2e         # Playwright 在 3223 端口检查分屏、取消与切层
 ```
 
-首次运行浏览器测试前执行 `pnpm exec playwright install chromium`，已有 Chrome 时可设置环境变量 `PLAYWRIGHT_CHANNEL=chrome`。更新代码后先执行 `pnpm build:editor`，再运行 `pnpm test:e2e`。浏览器测试独占本机端口 3197
+首次运行浏览器测试前执行 `pnpm exec playwright install chromium`，已有 Chrome 时可设置环境变量 `PLAYWRIGHT_CHANNEL=chrome`。本地测试复用 [3223 上的编辑器](http://127.0.0.1:3223/editor)，可用 `pnpm --filter @gl/web exec next dev -H 127.0.0.1 -p 3223` 启动。使用开发服务时先更新改动包的构建产物，再运行 `pnpm test:e2e`。没有服务时先执行 `pnpm build:editor`，测试会在同一端口启动生产构建
 
 单元测试放在包或应用的 `test/**/*.test.ts(x)`，浏览器用例放在 `apps/web/e2e/**/*.spec.ts`。根目录 Vitest 配置将数据包的公开入口映射到源码，新增公开子路径时同步维护映射
 
