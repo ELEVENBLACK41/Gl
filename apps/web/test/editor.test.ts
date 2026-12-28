@@ -866,6 +866,92 @@ test('B8-1 齐平与内收段共用 T 接，弯曲、反向、拉直保留三面
   }
 })
 
+test.each([null, [0, 0], [8, 0], [4, -3], [4, 3]])(
+  'B8-2 共墙双向改弯、调厚、联动推移与拉直，四格外端 %j',
+  /** tip 依次指向四格中心的四条正式分段，空值为双矩形 */ (tip) => {
+    const grid = !!tip
+    const { level, registry, store, operations } = session()
+    for (const x of grid ? [0, 4] : [0])
+      for (const z of [-3, 0])
+        expect(operations.commitTwoPointDrawing(rectangleTool, level, [x, z], [x + 4, z + 3])).toBeNull()
+    const before = store.getState()
+    const walls = getSceneLevels(before, registry, level).levelNodes.filter(
+      /** 仅比较本层正式墙 */ (node) => node.type === wallDefinition.type,
+    ) as WallNode[]
+    expect(walls).toHaveLength(grid ? 12 : 7)
+    const wall = walls.find(/** 任意存储方向的共墙 */ (node) =>
+      [node.start, node.end].some(/** 一端在中央 */ (point) => String(point) === '4,0') &&
+      [node.start, node.end].some(/** 另一端在外墙 */ (point) => String(point) === String(tip ?? [0, 0])))!
+    const axis = wall.start[0] === wall.end[0] ? 0 : 1
+    const steps = [before]
+    expect(operations.commitWallThickness(before, wall.id, 0.3)).toBe(true)
+    steps.push(store.getState())
+    for (const offset of [0.5, -0.5, 0]) {
+      const current = store.getState()
+      const edit = operations.prepareWallCurve(current, wall.id)
+      expect(edit).toBeTruthy()
+      const draft = edit!.shape.numeric.evaluate(offset)
+      expect(draft.result.status).toBe('clear')
+      expect(draft.related).toHaveLength(grid ? 5 : 4)
+      expect(edit!.commit(draft.candidate)).toBeNull()
+      const after = store.getState()
+      steps.push(after)
+      const plans = getFloorContext(after, registry).footprints
+      for (const side of draft.related!) expect(side.footprint).toEqual(plans.get(side.node.id))
+      expect(openSceneFile(serializeSceneFile(after), registry).getState()).toEqual(after)
+      for (const side of walls) if (side !== wall) expect(after.nodes[side.id]).toBe(current.nodes[side.id])
+      if (offset !== -0.5) continue
+      expect(operations.commitWallThickness(after, wall.id, 0.24)).toBe(true)
+      steps.push(store.getState())
+      expect(operations.commitWallJointMove(store.getState(), wall.id, 'start', [1, 1])).toBe(false)
+      for (const distance of [0.5, -1, 0.5]) {
+        const original = store.getState()
+        expect(operations.commitWallCornerMove(original, wall.id, distance)).toBe(true)
+        const moved = store.getState()
+        steps.push(moved)
+        expect(moved.nodes[wall.id]).toMatchObject({ curveOffset: -0.5, thickness: 0.24 })
+        const delta = Math.sign(axis ? wall.end[0] - wall.start[0] : wall.start[1] - wall.end[1]) * distance
+        for (const side of walls) {
+          for (const key of ['start', 'end'] as const) {
+            const expected = [...(original.nodes[side.id] as WallNode)[key]]
+            if (side[key][axis] === wall.start[axis]) expected[axis] = expected[axis]! + delta
+            expect(moved.nodes[side.id]![key]).toEqual(expected)
+          }
+        }
+        expect(openSceneFile(serializeSceneFile(moved), registry).getState()).toEqual(moved)
+      }
+    }
+    expect(Object.keys(store.getState().nodes)).toEqual(Object.keys(before.nodes))
+    expect(operations.commitWallCornerMove(store.getState(), wall.id, 0.5)).toBe(true)
+    expectHistoryRoundTrip(store, [...steps, store.getState()])
+  },
+)
+
+test.each([-1, 1])('B8-2 共墙两侧拒绝撞物和零净空，方向 %d', /** sign 指向需要检查的房间 */ (sign) => {
+  const { level, store, operations } = session()
+  for (const z of [-1, 0])
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 1])).toBeNull()
+  const before = store.getState()
+  const wall = Object.values(before.nodes).find(/** 两侧共用的完整墙段 */ (node) =>
+    node.type === wallDefinition.type && (node as WallNode).start[1] === 0 && (node as WallNode).end[1] === 0) as WallNode
+  const offset = sign * Math.sign(wall.start[0] - wall.end[0])
+  expect(operations.commitWallCurve(before, wall.id, offset * 0.8)).toBe(false)
+  expect(store.getState()).toBe(before)
+  expect(operations.commitWallCurve(before, wall.id, offset * 0.4)).toBe(true)
+  const bent = store.getState()
+  expect(operations.commitWallCornerMove(bent, wall.id, -offset * 0.4)).toBe(false)
+  expect(operations.commitWallThickness(bent, wall.id, 1)).toBe(false)
+  expect(store.getState()).toBe(bent)
+  const block = createBlockNode({ parentId: level, position: [2, 0, sign * 0.7], size: [0.1, 1, 0.1] })
+  expect(store.addNodes([block]).success).toBe(true)
+  const blocked = store.getState()
+  expect(operations.commitWallCurve(blocked, wall.id, offset * 0.6)).toBe(false)
+  expect(operations.commitWallCornerMove(blocked, wall.id, -offset * 0.2)).toBe(false)
+  expect(operations.commitWallThickness(blocked, wall.id, 0.6)).toBe(false)
+  expect(store.getState()).toBe(blocked)
+  expect(operations.commitWallCornerMove(blocked, wall.id, offset * 0.1)).toBe(true)
+})
+
 test('B8-1 下方局部弧墙不锁住上方 AB 的对称调厚', /** 对照截图的外凸状态，以及齐平和内收时的正式 T 点 */ () => {
   for (const offset of [-0.5, 0, 0.5]) {
     const { level, registry, store, operations } = session()

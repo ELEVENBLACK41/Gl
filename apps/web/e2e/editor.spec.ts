@@ -2340,6 +2340,59 @@ test('S3-B8-1 下方弧墙不锁上方 AB 调厚，齐平和内收的 T 点可�
   }
 })
 
+/** page 从双 T 共墙或四格左侧正式段开始，核对两侧手柄与撤销后的实际路径 */
+test('S3-B8-2 双 T 和四格 X 共墙双向改弯、调厚、推移及拉直', async ({ page }) => {
+  for (const grid of [false, true]) {
+    const plan = await openMergeScene(page, {
+      AB: { start: [-4, -3], end: [0, -3] },
+      AC: { start: [-4, -3], end: [-4, 0] },
+      BD: { start: [0, -3], end: [0, 0] },
+      CD: { start: [-4, 0], end: [0, 0] },
+      CE: { start: [-4, 0], end: [-4, 3] },
+      DF: { start: [0, 0], end: [0, 3] },
+      EF: { start: [-4, 3], end: [0, 3] },
+      ...(grid ? {
+        BG: { start: [0, -3], end: [4, -3] },
+        GH: { start: [4, -3], end: [4, 0] },
+        HD: { start: [4, 0], end: [0, 0] },
+        HI: { start: [4, 0], end: [4, 3] },
+        IF: { start: [4, 3], end: [0, 3] },
+      } : {}),
+    })
+    const scene = page.getByLabel('3D 视图')
+    const panel = scene.locator('[data-inspector-node-id="CD"]')
+    const target = plan.locator('[data-plan-node-id="CD"] path')
+    await target.click()
+    /** label 是属性名，value 以米输入并确认 */
+    async function enter(label: string, value: string) {
+      await panel.getByRole('button', { name: new RegExp('^' + label) }).click()
+      const input = panel.getByRole('textbox', { name: label + ' (m)' })
+      await input.fill(value)
+      await input.press('Enter')
+    }
+    await enter('弓高', '0.5')
+    await expect(target).toHaveAttribute('d', /A/)
+    await enter('弓高', '-0.5')
+    await enter('厚度', '0.24')
+    await expect(panel.getByRole('button', { name: /^厚度/ })).toHaveText('0.24 m')
+    const bent = await target.getAttribute('d')
+    await expect(scene.locator('[data-move-face]')).toHaveCount(2)
+    const arrow = plan.locator('[data-move-face="A"]')
+    await arrow.hover()
+    const rect = (await arrow.boundingBox())!
+    await page.mouse.down()
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2 + 25, { steps: 4 })
+    await expect(page.getByRole('status').filter({ hasText: '墙体平移' })).toContainText('松手确认')
+    await page.mouse.up()
+    await expect(target).not.toHaveAttribute('d', bent!)
+    await page.getByRole('button', { name: '撤销', exact: true }).click()
+    await expect(target).toHaveAttribute('d', bent!)
+    await enter('弓高', '0')
+    await expect(target).not.toHaveAttribute('d', /A/)
+    await expect(plan.locator('[data-plan-node-id]')).toHaveCount(grid ? 12 : 7)
+  }
+})
+
 /** page 从外凸半米开始，反复跨点时只切换临时墙，取消与一次撤销都恢复原墙 ID */
 test('S3-A9-5 双视口回齐收墙与跨点换墙只提交一次', async ({ page }) => {
   await page.goto('/editor')

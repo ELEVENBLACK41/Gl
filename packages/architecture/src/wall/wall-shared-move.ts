@@ -1,5 +1,5 @@
 /** 识别整边共墙两侧的多边形及已分段的矩形闭环，按原墙身份规划整组推移 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -128,6 +128,8 @@ export function prepareSharedWallMove(
       const run = along - other
       if (Math.abs(span) / Math.hypot(run, span) < 0.1 - 1e-10)
         return { status: 'invalid' as const, reason: '共墙与外墙近乎平行，无法稳定推墙' }
+      if (wall.curveOffset && Math.abs(run / span) > 1e-10)
+        return { status: 'invalid' as const, reason: '弧形共墙平推需要两端邻墙垂直于弦' }
       const slope = run / span
       slopes.set(key, Math.abs(slope) <= 1e-10 ? 0 : slope)
     }
@@ -186,7 +188,7 @@ export function prepareSharedWallMove(
   const local = [...moving, ...fixed]
   if (hasShortPart(local)) return unsupported
   for (const source of local) {
-    if (source.height !== wall.height || source.curveOffset) return unsupported
+    if (source.height !== wall.height || (source.curveOffset && source !== wall)) return unsupported
     const relation = getWallIndependence(source, nodesByLevel, footprints)
     if (
       relation.hasAttachments ||

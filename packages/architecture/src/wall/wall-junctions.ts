@@ -188,7 +188,7 @@ function singleEnd(source: WallNode, point: FloorPlanPoint) {
   }
 }
 
-/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，curve 区分接型，allowT 仅供固定端改弯识别外墙分段 */
+/** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，curve 区分接型，allowT 仅供固定端改弯识别正式分支 */
 export function getWallCorner(
   wall: WallNode,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
@@ -206,7 +206,7 @@ export function getWallCorner(
   }
 
   const ids = connections(wall)
-  if (!ids || ids.length < 1 || ids.length > (allowT ? 3 : 2)) return
+  if (!ids || ids.length < 1 || ids.length > (allowT ? 5 : 2)) return
   const floor = nodesByLevel.get(wall.parentId)!
   /** id 来自本层连接查询，正式快照已经校验节点类型和索引 */
   function lookup(id: string) {
@@ -223,11 +223,94 @@ export function getWallCorner(
     const neighborEndpoint = (start ?? end)!
     const fixed = neighborEndpoint === 'start' ? neighbor.end : neighbor.start
     const connected = connections(neighbor)
-    if (!connected || !connected.includes(wall.id) || connected.length > (ids.length === 3 ? 4 : 3)) return
+    if (!connected || !connected.includes(wall.id) || connected.length > (ids.length >= 4 ? 5 : ids.length === 3 ? 4 : 3)) return
     const farIds = connected.filter(/** other 排除当前主墙 */ (other) => other !== wall.id)
     const link = { neighbor, endpoint, neighborEndpoint, fixed, farIds, farId: farIds[0] } as const
     if (start) links.unshift(link)
     else links.push(link)
+  }
+
+  /* 共墙两端分别识别两侧直臂，四格中心另有一条反向续段。只接受已按接点拆开的正式墙 */
+  if (links.length >= 4) {
+    const main = getWallGeometry(wall)!
+    const [nx, nz] = main.normal
+    const fixed = new Set<WallNode>()
+    const original: WallFootprint | undefined = footprints.get(wall.id)
+    for (const { neighbor, farIds, fixed: far } of links) {
+      const plan: WallFootprint | undefined = footprints.get(neighbor.id)
+      if (neighbor.curveOffset || plan?.sideEdges?.length !== 2 ||
+          (plan.curveWallId && plan.curveWallId !== wall.id) ||
+          (!wall.curveOffset && !original?.joinedWallIds?.has(neighbor.id))) return
+      for (const id of farIds) {
+        /* 移除共墙后同端异厚直臂可能没有直通接缝，近端由下方弧端扇区统一重建 */
+        const side = lookup(id)
+        if (ids.includes(id) && !singleEnd(side, far)) continue
+        if (!singleEnd(side, far) || !plan.joinedWallIds?.has(id)) return
+        if (ids.includes(id)) continue
+        fixed.add(side)
+      }
+    }
+    const joints = []
+    for (const endpoint of ['start', 'end'] as const) {
+      const joint = wall[endpoint]
+      const forward = endpoint === 'start' ? 1 : -1
+      const arms = links.filter(/** link 只取当前端 */ (link) => link.endpoint === endpoint)
+      if (arms.length < 2 || arms.length > 3) return
+      /** link 的出射方向按弦法向区分两侧，反向续墙位于两者之间 */
+      function depth(link: (typeof arms)[number]) {
+        return (link.fixed[0] - joint[0]) * nx + (link.fixed[1] - joint[1]) * nz
+      }
+      const left = arms.find(/** 正法向一侧 */ (link) => depth(link) > tolerance)
+      const right = arms.find(/** 负法向一侧 */ (link) => depth(link) < -tolerance)
+      if (!left || !right) return
+      const back = arms.find(/** 四格中心的同轴余段 */ (link) => link !== left && link !== right)
+      if (back && (Math.abs(depth(back)) > tolerance ||
+          forward * ((back.fixed[0] - joint[0]) * nz - (back.fixed[1] - joint[1]) * nx) >= 0)) return
+      /** a、b 从公共端射出，按背向弧墙的扇区求两条直墙偏移线交点 */
+      function sector(a: typeof arms[number], b: typeof arms[number]): FloorPlanPoint {
+        const first = getWallGeometry(a.neighbor)!
+        const second = getWallGeometry(b.neighbor)!
+        const x = (a.fixed[0] - joint[0]) / first.length
+        const z = (a.fixed[1] - joint[1]) / first.length
+        const u = (b.fixed[0] - joint[0]) / second.length
+        const v = (b.fixed[1] - joint[1]) / second.length
+        const cross = forward * (x * v - z * u)
+        const h = first.halfThickness
+        const k = second.halfThickness
+        if (Math.abs(cross) <= 1e-10)
+          return [joint[0] - forward * z * (h + k) / 2, joint[1] + forward * x * (h + k) / 2]
+        return [joint[0] + (x * k + u * h) / cross, joint[1] + (z * k + v * h) / cross]
+      }
+      const point = sector(left, back ?? right)
+      joints.push({ endpoint, left, right, back, point, other: back ? sector(back, right) : point })
+    }
+    /* 两侧远端须直接相遇或通过正式对墙闭合，四格的同轴余段还要闭合另外两个房间 */
+    const [first, second] = joints
+    const center = first!.back ? first! : second!
+    const remaining = new Set(fixed)
+    for (const key of ['left', 'right'] as const) {
+      const a = first![key].fixed
+      const b = second![key].fixed
+      if (a[0] !== b[0] || a[1] !== b[1]) {
+        const opposite = [...remaining].find(/** side 连接同侧两臂的固定端 */ (side) =>
+          singleEnd(side, a) && singleEnd(side, b))
+        if (!opposite) return
+        remaining.delete(opposite)
+      }
+      if (!center.back) continue
+      const point = center[key].fixed
+      const outer = [...remaining].find(/** side 从中心横臂远端通往外角 */ (side) => singleEnd(side, point))
+      if (!outer) return
+      const corner = singleEnd(outer, point) === 'start' ? outer.end : outer.start
+      remaining.delete(outer)
+      const end = center.back.fixed
+      const closing = [...remaining].find(/** side 将外角接回同轴余段 */ (side) =>
+        singleEnd(side, corner) && singleEnd(side, end))
+      if (!closing) return
+      remaining.delete(closing)
+    }
+    if (remaining.size) return
+    return { links, opposite: undefined, tee: { joints, fixed: [...fixed] } }
   }
 
   /* 正式分段的一端接共墙和另一段，另一端通过底边与共墙围合。两端均为分支的共墙另判 */
@@ -295,7 +378,7 @@ export function getWallCorner(
     const point: FloorPlanPoint = flush
       ? [joint[0] + (x * k + u * h) / Math.abs(cross), joint[1] + (z * k + v * h) / Math.abs(cross)]
       : [joint[0] + z * offset, joint[1] - x * offset]
-    return { links, opposite: undefined, tee: { endpoint, left, right, point, fixed } }
+    return { links, opposite: undefined, tee: { joints: [{ endpoint, left, right, point, other: point, back: undefined }], fixed } }
   }
 
   /* 按主墙起点、终点排序，不能将同端分支或单侧续接解释成 U 形 */
@@ -390,7 +473,7 @@ export function getWallCurveCorner(
   const corner = getWallCorner(wall, nodesByLevel, footprints, curve, true)
   /* 外凸段的两臂止于不同接点，不能把短臂远端的 T 点当成所选墙的分支 */
   if (!corner || corner.branched || (corner.links.length === 2 && !corner.opposite && !corner.step))
-    return { status: 'invalid' as const, reason: '弧墙接角需要无挂载、无分支的等高双墙角或凸四边形' }
+    return { status: 'invalid' as const, reason: '弧墙需要等高、无挂载且接缝完整的墙段' }
 
   const { links, opposite, step, tee } = corner
   if (step) {
@@ -418,7 +501,7 @@ export function getWallCurveCorner(
   if (!main || (opposite && !back)) return { status: 'invalid' as const, reason: '墙段尺寸无效' }
   /* 沿用直墙接角的单位法向点积容差，两臂还须垂直于对墙，排除斜对边 */
   for (const { neighbor, endpoint } of links) {
-    if (tee?.endpoint === endpoint) continue
+    if (tee?.joints.some(/** 当前端单独按扇区收口 */ (joint) => joint.endpoint === endpoint)) continue
     const side = getWallGeometry(neighbor)
     if (!side) return { status: 'invalid' as const, reason: '邻墙尺寸无效' }
     const [nx, nz] = side.normal

@@ -142,7 +142,7 @@ function sharedThicknessGroup(
       !links ||
       plan.continuations ||
       node.height !== wall.height ||
-      (affected && node.curveOffset) ||
+      (affected && node.curveOffset && (node !== wall || direct.size < 4)) ||
       nodesByLevel.get(id)?.length ||
       (!plan.arcBand && !hasFullFaces(node, plan, true))
     )

@@ -701,29 +701,32 @@ export function joinConnectedCurve(
         return
     }
   }
-  if (tee) {
+  for (const joint of tee?.joints ?? []) {
     const arc = arcs.get(wall.id)!
     const { curve } = arc
-    const left = intersectCurveFace(curve, tee.left, 1)
-    const right = intersectCurveFace(curve, tee.right, -1)
+    const left = intersectCurveFace(curve, joint.left, 1)
+    const right = intersectCurveFace(curve, joint.right, -1)
     if (!left || !right || !curve.arc) return
-    const { point, normal } = getWallCurveFrame(curve, tee.endpoint === 'start' ? 0 : 1)!
+    const { point, normal } = getWallCurveFrame(curve, joint.endpoint === 'start' ? 0 : 1)!
+    /* 双端分支按真实弧端切向复核出射顺序，不能让弧越过任一直臂 */
+    if (tee?.joints.length === 2) {
+      for (const [arm, sign] of [[joint.left, 1], [joint.right, -1]] as const) {
+        const projection = (arm.fixed[0] - point[0]) * normal[0] + (arm.fixed[1] - point[1]) * normal[1]
+        if (sign * projection <= wallJunctionTolerance) return
+      }
+    }
     if (!isOutwardSeam({ left, right }, point, normal, curve.arc.sign, curve.arc.radius)) return
-    arc.ends[tee.endpoint] = { left, right }
+    arc.ends[joint.endpoint] = { left, right }
     /* 两直臂在弧端封边的中点分界，弧墙仍只有一个真实端盖，拾取与碰撞无需额外补片 */
     const middle: FloorPlanPoint = [
       (left.point[0] + right.point[0]) / 2,
       (left.point[1] + right.point[1]) / 2,
     ]
-    for (const [link, hit] of [
-      [tee.left, left],
-      [tee.right, right],
-    ] as const) {
+    /** link 指向直臂，a、b 为原方向的右、左面角点，分界经过弧端中点 */
+    function closeArm(link: typeof joint.left, a: FloorPlanPoint, b: FloorPlanPoint) {
       const id = link.neighbor.id
       const original = plans.get(id)!
       const edge = original.sideEdges![1]!
-      const a = hit.lineFace < 0 ? hit.point : tee.point
-      const b = hit.lineFace > 0 ? hit.point : tee.point
       /* 只重建靠 T 点的三个顶点，远端即使还有分支也保留原接缝 */
       const start = link.neighborEndpoint === 'start'
       const outer = start
@@ -733,9 +736,19 @@ export function joinConnectedCurve(
       neighbors.get(id)!.add(wall.id)
       neighbors.get(wall.id)!.add(id)
     }
+    for (const [link, hit, point] of [
+      [joint.left, left, joint.point],
+      [joint.right, right, joint.other],
+    ] as const)
+      closeArm(link, hit.lineFace < 0 ? hit.point : point, hit.lineFace > 0 ? hit.point : point)
+    if (joint.back) {
+      const reverse = joint.back.neighborEndpoint !== joint.endpoint
+      closeArm(joint.back, reverse ? joint.other : joint.point, reverse ? joint.point : joint.other)
+    }
   }
   for (const { neighbor, endpoint, neighborEndpoint, fixed, farIds } of links) {
-    if (tee?.endpoint !== endpoint && !connect(wall, endpoint, neighbor, neighborEndpoint)) return
+    if (!tee?.joints.some(/** 分支已整组收口 */ (joint) => joint.endpoint === endpoint) &&
+        !connect(wall, endpoint, neighbor, neighborEndpoint)) return
     if (step || tee) {
       for (const id of farIds) neighbors.get(neighbor.id)!.add(id)
     }
@@ -772,6 +785,13 @@ export function joinConnectedCurve(
     const first = joined.get(a.id)!
     const second = joined.get(b.id)!
     if (outerArcTouchesOpposite(first, second) || outerArcTouchesOpposite(second, first)) return
+  }
+  /* 共墙两侧都要保留正净空，恰好相切时常规穿透检测不会报错 */
+  if (tee?.joints.length === 2) {
+    for (const side of tee.fixed) {
+      const plan = plans.get(side.id)
+      if (plan && outerArcTouchesOpposite(joined.get(wall.id)!, plan)) return
+    }
   }
   for (const [id, plan] of joined) plans.set(id, plan)
 }

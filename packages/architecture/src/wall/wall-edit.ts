@@ -214,7 +214,7 @@ function prepareConnectedCurve(
       for (const side of fixed) footprints.set(side.id, original.get(side.id)!)
     } else {
       footprints = new Map([[wall.id, draft.footprint]])
-      if (opposite) footprints.set(opposite.id, original.get(opposite.id)!)
+      for (const side of fixed) footprints.set(side.id, original.get(side.id)!)
       for (const side of neighbors) footprints.set(side.id, original.get(side.id)!)
       joinConnectedCurve(candidate, edit, footprints)
     }

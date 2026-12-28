@@ -287,7 +287,9 @@ export function prepareWallCornerMove(
   const groups = edges?.nodesByLevel ?? nodesByLevel
   const plans = edges?.footprints ?? footprints
   const corner = cut?.corner ?? getWallCorner(wall, groups, plans, curved ? 'network' : 'straight')
-  if (curved && (!corner || corner.step || corner.branched || corner.chain))
+  /* 正式双 T 或 T/X 共墙沿用整轴推移，原弓高随选中段保留 */
+  const sharedCurve = curved && (originalPlan?.joinedWallIds?.size ?? 0) >= 4
+  if (curved && !sharedCurve && (!corner || corner.step || corner.branched || corner.chain))
     return { status: 'invalid' as const, reason: '推弧墙仅支持无挂载、无分支的双墙角或凸四边形' }
   const prepared =
     corner && !corner.step
@@ -377,7 +379,7 @@ export function prepareWallCornerMove(
     sharedJoins &&
     [wall, ...neighbors, ...fixed].some(
       /** source 的原墙面若已截短，推移会改变未参与写入的对边 */ (source) =>
-        !hasFullFaces(source, footprints.get(source.id), true),
+        !(sharedCurve && source === wall) && !hasFullFaces(source, footprints.get(source.id), true),
     )
   )
     return cut
@@ -508,7 +510,7 @@ export function prepareWallCornerMove(
           !ids ||
           ids.size !== footprint.joinedWallIds?.size ||
           [...ids].some(/** id 必须仍在同一接缝 */ (id) => !footprint.joinedWallIds?.has(id)) ||
-          (sharedJoins && !hasFullFaces(candidate, footprint, true))
+          (sharedJoins && !footprint.arcBand && !hasFullFaces(candidate, footprint, true))
         )
           return {
             status: 'invalid' as const,

@@ -11,6 +11,7 @@ import { blockDefinition, createBlockNode } from '@gl/nodes'
 import { expect, test } from 'vitest'
 import {
   buildJoinedWallPlans,
+  createWallCurveValidator,
   prepareWallJointMove,
   type WallNode,
   wallDefinition,
@@ -1008,6 +1009,38 @@ function sharedRectangles(): WallNode[] {
     { ...main, id: 'east', start: [8, 0], end: [8, 3] },
   ]
 }
+
+test('B8-2 异厚共墙重建接缝，开口与斜臂分别限制改弯和平推', /** 反转端序并交换墙序，核对同端直臂与远端闭合 */ () => {
+  for (const reverse of [false, true]) {
+    const walls = sharedRectangles()
+    walls[1]!.thickness = 0.3
+    if (reverse) {
+      for (const wall of walls) [wall.start, wall.end] = [wall.end, wall.start]
+      walls.reverse()
+    }
+    /** group 按给定墙序准备一次固定端弯曲 */
+    function bend(group: WallNode[]) {
+      const nodes = Object.fromEntries(group.map(/** wall 保持正式 ID */ (wall) => [wall.id, wall]))
+      return createWallCurveValidator('main', { schemaVersion: 2, units: 'meters', nodes, rootNodeIds: [] }, registry)
+    }
+    const edit = bend(walls)
+    if (edit.status !== 'ready') throw new Error(edit.reason)
+    const result = edit.validate(0.5)
+    if (result.status !== 'clear') throw new Error(result.status)
+    const curved = walls.map(/** 仅替换弓高 */ (wall) => wall.id === 'main' ? result.candidate : wall)
+    const plans = buildJoinedWallPlans(curved)
+    expect(plans.get('main')?.joinedWallIds?.size).toBe(4)
+    for (const wall of curved) expect(plans.get(wall.id)).toEqual(result.footprints!.get(wall.id))
+    expect(prepare(...curved).status).toBe('ready')
+    expect(bend(walls.filter(/** 去掉一侧对墙 */ (wall) => wall.id !== 'east')).status).toBe('invalid')
+  }
+  const tilted = sharedRectangles()
+  tilted[0]!.curveOffset = 0.5
+  tilted[1]!.start = tilted[3]!.end = [0, -1]
+  tilted[4]!.end = tilted[6]!.start = [8, 1]
+  expect(buildJoinedWallPlans(tilted).get('main')?.joinedWallIds?.size).toBe(4)
+  expect(prepare(...tilted).status).toBe('invalid')
+})
 
 /** tip 为右侧五边形外凸或内凹的顶点，左侧保持矩形 */
 function sharedPentagon(tip: WallNode['start']): WallNode[] {
