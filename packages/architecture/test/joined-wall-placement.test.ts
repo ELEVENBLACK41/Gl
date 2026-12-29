@@ -611,6 +611,22 @@ test('B8-4 薄直臂斜接时两条端缝仍须完整', /** 直臂半厚为弧�
   expect(store.addNodes([head, tail, { ...branch, thickness: 0.1 }]).success).toBe(true)
 })
 
+test('C5 弯曲支墙保留直臂远端的双向合并资格', /** 改弯只覆盖近端接缝，不能删除另一端的共线关系 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const wall = createWallNode({ parentId: box.parentId, height: 3, start: [0, 0], end: [4, 0] })
+  const arm = createWallNode({ parentId: box.parentId, height: 3, start: wall.start, end: [0, 4] })
+  const next = createWallNode({ parentId: box.parentId, height: 3, start: arm.end, end: [0, 8] })
+  const store = createSceneStore(snapshot, registry)
+  expect(store.addNodes([wall, arm, next]).success).toBe(true)
+  const edit = createWallCurveValidator(wall.id, store.getState(), registry)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  const result = edit.validate(0.2)
+  if (result.status !== 'clear') throw new Error(result.status)
+  expect(store.updateNode(wall.id, { curveOffset: 0.2 })).toBe(true)
+  for (const [keep, remove] of [[arm, next], [next, arm]] as const)
+    expect(planWallMerge(keep.id, remove.id, store.getState(), registry).status).toBe('clear')
+})
+
 test('B8-4 直臂远端的直通记录不能因弧端收口丢失', /** 交换合并的保留墙，两种顺序都应保持弧端接缝 */ () => {
   const { snapshot, registry, box } = createCorner()
   const { head, tail, branch } = splitCurveTee(box.parentId, 0.5, 2)

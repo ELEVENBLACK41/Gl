@@ -1691,6 +1691,56 @@ test('S3-B4 多弧组再次改弯与拉直共享预览，失焦和 Esc 不写历
   await expect(paths.first()).toHaveAttribute('d', single!)
 })
 
+/** page 从两个视口的菜单分别改弯分支斜墙，属性栏反向输入后拉直，核对接缝和历史 */
+test('S3-C5 斜墙保留 T 点，双视口弯曲与拉直共享草稿', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    AB: { start: [-3, -3], end: [3, -3] },
+    AC: { start: [-3, -3], end: [0, 1] },
+    CD: { start: [0, 1], end: [1.5, 3] },
+    CB: { start: [0, 1], end: [3, -3] },
+  })
+  const scene = page.getByLabel('3D 视图')
+  const path = plan.locator('[data-plan-node-id="CB"] path')
+  const side = plan.locator('[data-plan-node-id="CD"] path')
+  const original = (await path.getAttribute('d'))!
+  const joint = (await side.getAttribute('d'))!
+  const preview = plan.locator('[data-plan-placement-preview="valid"] path')
+  await path.click()
+  await expect(plan.locator('[data-curve-offset-handle]')).toHaveCount(0)
+  const target = await path.evaluate(/** node 将弦外落点投影到可见平面 */ (node) => {
+    const { x, y } = new DOMPoint(1, -1.5).matrixTransform((node as SVGPathElement).getScreenCTM()!)
+    return { x, y }
+  })
+  for (const view of [plan, scene]) {
+    if (view === scene) await scene.locator('canvas').hover({ position: { x: 80, y: 260 } })
+    if (view === plan) await page.getByRole('button', { name: '弧度', exact: true }).click()
+    else await scene.locator('[data-action="curve"]').click()
+    await page.mouse.move(target.x, target.y)
+    await expect(preview).toHaveAttribute('d', /A/)
+    await expect(side).not.toHaveAttribute('d', joint)
+    const draft = (await preview.getAttribute('d'))!
+    if (view === plan) await page.keyboard.press('Escape')
+    else await page.mouse.click(target.x, target.y)
+    await expect(path).toHaveAttribute('d', view === plan ? original : draft)
+  }
+  const panel = scene.locator('[data-inspector-node-id="CB"]')
+  const input = panel.getByRole('textbox', { name: '弓高 (m)' })
+  for (const value of ['0.2', '-0.2', '0']) {
+    await panel.getByRole('button', { name: /^弓高/ }).click()
+    await input.fill(value)
+    await expect(preview).toHaveCount(1)
+    const draft = (await preview.getAttribute('d'))!
+    await input.press('Enter')
+    await expect(path).toHaveAttribute('d', draft)
+  }
+  await expect(path).toHaveAttribute('d', original)
+  await expect(side).toHaveAttribute('d', joint)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(path).toHaveAttribute('d', /A/)
+  await page.getByRole('button', { name: '重做', exact: true }).click()
+  await expect(path).toHaveAttribute('d', original)
+})
+
 /** page 在整墙 AD 上拖动支墙 CB，核对两侧抓点、接缝和最终写入的原墙身份 */
 test('S3-C4 墙身接入后双视口沿轴滑动，整墙只更新收口', async ({ page }) => {
   const plan = await openMergeScene(page, {

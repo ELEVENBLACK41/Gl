@@ -610,7 +610,7 @@ export function getWallCurveCorner(
       Math.abs(nx * main.normal[0] + nz * main.normal[1]) > 1e-10 ||
       (back && Math.abs(nx * back.normal[0] + nz * back.normal[1]) > 1e-10)
     )
-      return { status: 'invalid' as const, reason: '固定端弯曲当前仅支持直角 L 接或矩形' }
+      return { status: 'invalid' as const, reason: '当前接角无法按原端点闭合，请检查相邻墙的接缝' }
   }
 
   return { status: 'ready' as const, links, opposite, step, tee, section, main }
@@ -833,8 +833,8 @@ export function planWallIntersections(
   return { kind: 'ready' as const, insertions, splits }
 }
 
-/* nodes 可跨层，沿墙中心分布较宽的方向扫描，避免逐对精算不相邻的墙 */
-export function* wallJunctionSegments(nodes: readonly Readonly<BaseNode>[]) {
+/** nodes 为各层直墙，curves 只提供真实弧端，不能让空弦参与直墙分段 */
+export function* wallJunctionSegments(nodes: readonly Readonly<BaseNode>[], curves: readonly WallNode[] = []) {
   const axes: Axis<WallNode>[] = []
   let minX = Infinity
   let minZ = Infinity
@@ -884,6 +884,14 @@ export function* wallJunctionSegments(nodes: readonly Readonly<BaseNode>[]) {
     }
   }
   for (const axis of axes) {
+    for (const arc of curves) {
+      if (arc.parentId !== axis.wall.parentId || arc.height !== axis.wall.height) continue
+      for (const point of [arc.start, arc.end]) {
+        const { station, touches } = locateWallPoint(axis, point)
+        if (touches && station > tolerance && station < axis.length - tolerance && !existingPoint(axis, station))
+          axis.cuts.set(station, { point })
+      }
+    }
     for (const segment of splitAxis(axis)) yield { wall: axis.wall, ...segment }
   }
 }

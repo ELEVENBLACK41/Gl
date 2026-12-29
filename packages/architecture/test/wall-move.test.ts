@@ -1036,7 +1036,7 @@ test('B8-2 厚度尾差不能让旋转共墙的弧端接缝消失', /** 两臂�
   expect(buildJoinedWallPlans(walls).get('main')?.joinedWallIds?.size).toBe(4)
 })
 
-test('B8-2 异厚共墙重建接缝，开口与斜臂分别限制改弯和平推', /** 反转端序并交换墙序，核对同端直臂与远端闭合 */ () => {
+test('C5 异厚共墙开口仍可改弯，斜臂保留平推约束', /** 反转端序并交换墙序，核对同端直臂与远端闭合 */ () => {
   for (const reverse of [false, true]) {
     const walls = sharedRectangles()
     walls[1]!.thickness = 0.3
@@ -1060,7 +1060,12 @@ test('B8-2 异厚共墙重建接缝，开口与斜臂分别限制改弯和平推
     expect(plans.get('eastBottom')!.outer).toContainEqual([4, -0.1])
     for (const wall of curved) expect(plans.get(wall.id)).toEqual(result.footprints!.get(wall.id))
     expect(prepare(...curved).status).toBe('ready')
-    expect(bend(walls.filter(/** 去掉一侧对墙 */ (wall) => wall.id !== 'east')).status).toBe('invalid')
+    const open = bend(walls.filter(/** 去掉一侧对墙 */ (wall) => wall.id !== 'east'))
+    if (open.status !== 'ready') throw new Error(open.reason)
+    const draft = open.validate(0.5)
+    if (draft.status !== 'clear') throw new Error(draft.status)
+    expect(draft.footprints!.get('bottom')!.outer).toContainEqual([4, -0.15])
+    expect(draft.footprints!.get('eastBottom')!.outer).toContainEqual([4, -0.1])
   }
   const tilted = sharedRectangles()
   tilted[0]!.curveOffset = 0.5

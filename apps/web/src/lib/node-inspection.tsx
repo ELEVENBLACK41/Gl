@@ -426,7 +426,8 @@ function getWallTitle(snapshot: SceneSnapshot, wallId: string) {
   if (!titles) {
     titles = new Map()
     for (const node of Object.values(snapshot.nodes)) {
-      if (node.type === WallNodeSchema.shape.type.value) titles.set(node.id, `Wall ${titles.size + 1}`)
+      if (node.type === WallNodeSchema.shape.type.value)
+        titles.set(node.id, `Wall ${titles.size + 1}`)
     }
     wallTitles.set(snapshot, titles)
   }
@@ -549,17 +550,18 @@ function createCornerResize(
             const jointPreview = new Map<string, ReturnType<MeshPreviewSource['getSnapshot']>>()
             for (const other of joint.related) {
               if (!result.changed.has(other.id)) continue
-              const peer = peers.find(/** 按正式身份匹配另一侧的活动端 */ (side) => side.id === other.id)
+              const peer = peers.find(
+                /** 按正式身份匹配另一侧的活动端 */ (side) => side.id === other.id,
+              )
               /* 固定墙只换显示对象，让渲染器读取候选轮廓，正式节点不参与写入 */
               jointPreview.set(other.id, {
                 node: peer ?? { ...other },
                 footprint: result.footprints.get(other.id),
-                stroke:
-                  peer
-                    ? conflict
-                      ? 'var(--editor-site-invalid)'
-                      : 'var(--editor-node-hover)'
-                    : undefined,
+                stroke: peer
+                  ? conflict
+                    ? 'var(--editor-site-invalid)'
+                    : 'var(--editor-node-hover)'
+                  : undefined,
               })
             }
             return {
@@ -570,11 +572,13 @@ function createCornerResize(
               linked: peers.map(/** side 与主墙共用同一落点 */ (side) => ({ node: side })),
               guides: joint.sliding ? undefined : alignment.guides,
               grid: grid && !joint.sliding ? { point: target, step } : undefined,
-              snapLabel: joint.sliding ? '公共角 · 沿贯通轴滑动' : grid
-                ? `公共角 · 网格 ${step} m`
-                : lines
-                  ? '公共角 · 对齐线'
-                  : '公共角 · 自由',
+              snapLabel: joint.sliding
+                ? '公共角 · 沿贯通轴滑动'
+                : grid
+                  ? `公共角 · 网格 ${step} m`
+                  : lines
+                    ? '公共角 · 对齐线'
+                    : '公共角 · 自由',
               reason: conflict?.reason,
               conflictId: conflict?.nodeId,
             }
@@ -655,8 +659,15 @@ function wallHandleCenter(selection: WallDisplay['selection']): PlanPoint {
 export const inspectWall: InspectNode = (node, levels, operations) => {
   const wall = WallNodeSchema.parse(node)
   const footprint = levels.footprints.get(wall.id)
-  const { relation, corner, joints, bend, thickness: validator, splitDisabledReason, endpointReasons } =
-    prepareWallActions(wall, levels.snapshot, levels.registry)
+  const {
+    relation,
+    corner,
+    joints,
+    bend,
+    thickness: validator,
+    splitDisabledReason,
+    endpointReasons,
+  } = prepareWallActions(wall, levels.snapshot, levels.registry)
   const selection = getWallSelection(wall, footprint, relation.connectedWallIds)
   if (!selection) return
   const initial: WallDisplay = { node, selection, footprint }
@@ -803,12 +814,12 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     corner?.status === 'invalid' && 'blockedId' in corner ? corner.reason : undefined
   /* 弯曲输入和普通属性栏共用同一份限制，合并两端相同的原因 */
   const { start, end } = endpointReasons
-  const endpointIssue = start && start === end
-    ? `两端 · ${start}`
-    : [start && `起点 · ${start}`, end && `终点 · ${end}`].filter(Boolean).join('；')
-  const thicknessIssue = validator.status === 'invalid' && !relation.hasAttachments
-    ? validator.reason
-    : undefined
+  const endpointIssue =
+    start && start === end
+      ? `两端 · ${start}`
+      : [start && `起点 · ${start}`, end && `终点 · ${end}`].filter(Boolean).join('；')
+  const thicknessIssue =
+    validator.status === 'invalid' && !relation.hasAttachments ? validator.reason : undefined
   const restrictions = (segmentIssue || thicknessIssue || endpointIssue) && (
     <div className="space-y-1 break-all border-t border-border p-3 text-muted-foreground">
       {segmentIssue && <p>{segmentIssue}</p>}
@@ -966,7 +977,11 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               selection={selection}
               relation={relation}
               linked={bend.neighbors ?? linkedWalls}
-              movement={roles && linkedWalls && branchLabels ? { neighbors: linkedWalls, labels: branchLabels } : undefined}
+              movement={
+                roles && linkedWalls && branchLabels
+                  ? { neighbors: linkedWalls, labels: branchLabels }
+                  : undefined
+              }
               thicknessField={thicknessField}
               tools={tools}
               prepare={
@@ -1025,7 +1040,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             }
             branchLabels={
               action === 'endpoint'
-                ? linked?.map(/** side 按墙名区分同一接点的两条活动臂 */ (side) => `联动 · ${getWallTitle(levels.snapshot, side.node.id)}`)
+                ? linked?.map(
+                    /** side 按墙名区分同一接点的两条活动臂 */ (side) =>
+                      `联动 · ${getWallTitle(levels.snapshot, side.node.id)}`,
+                  )
                 : action === 'resize' || action === 'number'
                   ? thicknessLabels
                   : (branchLabels ?? thicknessLabels)

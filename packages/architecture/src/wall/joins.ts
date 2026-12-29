@@ -42,7 +42,7 @@ interface WallEnd {
   triangleCorner?: FloorPlanPoint
   continuation?: string
   ring: FloorPlanPoint[]
-  bevels: Map<number, FloorPlanPoint>
+  bevels: Map<number, FloorPlanPoint[]>
   atStart: boolean
 }
 
@@ -90,7 +90,7 @@ export function joinWallCurveEnd(
 function intersectCurveFace(
   curve: WallCurveFootprint['curve'],
   link: {
-    neighbor: WallNode
+    neighbor: Pick<WallNode, 'thickness'> & { start: FloorPlanPoint; end: FloorPlanPoint }
     endpoint: keyof WallCurveEnds
     neighborEndpoint: keyof WallCurveEnds
   },
@@ -281,7 +281,7 @@ function setCorner(
   const rightIndex = end.atStart ? 0 : 2
   end.ring[leftIndex] = left ? inner : outer
   end.ring[rightIndex] = left ? outer : inner
-  if (bevel) end.bevels.set(end.atStart ? 3 : 1, bevel)
+  if (bevel) end.bevels.set(end.atStart ? 3 : 1, [bevel])
 }
 
 /** endKey 用 levelId 和 point 精确定位同层接点 */
@@ -557,7 +557,7 @@ function joinWallSides(parts: WallEnd[]) {
       if (i === 0) outer.push(from)
       else if (part.bevels.has(forward ? 3 : 1) && outer.at(-1) !== from) {
         /* 两侧扇区分界在交点相遇，保留交点两边各自的墙角 */
-        outer.push(forward ? part.point : part.opposite, from)
+        outer.push(...part.bevels.get(forward ? 3 : 1)!, from)
       }
       if (outer.at(-1) !== to) {
         sideEdges.push(outer.length - 1)
@@ -565,7 +565,7 @@ function joinWallSides(parts: WallEnd[]) {
       }
       if (i === parts.length - 1) {
         const bevel = part.bevels.get(forward ? 1 : 3)
-        if (bevel) outer.push(bevel)
+        if (bevel) outer.push(...bevel)
       }
     }
   }
@@ -967,7 +967,7 @@ function joinSplitCurve(first: ArcEnd, second: ArcEnd, arm: WallEnd, plans: Map<
   const order = arm.atStart === (firstPart.hit.lineFace > 0) ? 0 : 1
   const tip = ends[order].point
   const next = ends[1 - order]!.point
-  part.bevels.set(arm.atStart ? 3 : 1, tip)
+  part.bevels.set(arm.atStart ? 3 : 1, [tip])
   const outline = joinWallSides([part])
   if (tip[0] !== next[0] || tip[1] !== next[1]) {
     if (arm.atStart) outline.outer.push(next)
@@ -987,6 +987,163 @@ function joinSplitCurve(first: ArcEnd, second: ArcEnd, arm: WallEnd, plans: Map<
   adjacent.add(left.id)
   adjacent.add(arm.id)
   plans.set(right.id, { ...two, ...secondPart.plan, curveWallId, arcSectionEnd: second.endpoint, joinedWallIds: adjacent })
+}
+
+/**
+ * wall 是没有专用整组接型的弧墙。按真实端点从 ends、arcs 取入射臂，复用直弧和双弧求交
+ * 两端都成立后再写 plans，parts 按原墙顺序拼回临时分段，不引入新的节点身份
+ */
+function joinNetworkCurve(
+  wall: WallNode,
+  ends: ReadonlyMap<string, WallEnd[]>,
+  arcs: ReadonlyMap<string, ArcEnd[]>,
+  parts: ReadonlyMap<string, WallEnd[]>,
+  plans: Map<string, WallFootprint>,
+) {
+  const { curve } = plans.get(wall.id) as WallCurveFootprint
+  if (!curve.arc) return
+  const caps: WallCurveEnds = {}
+  const ids = new Set<string>()
+  const updates: {
+    arm: WallEnd
+    left: FloorPlanPoint
+    right: FloorPlanPoint
+    cap?: FloorPlanPoint[]
+  }[] = []
+  let curveWallId = wall.id
+  for (const endpoint of ['start', 'end'] as const) {
+    const key = endKey(wall.parentId, wall[endpoint])
+    const lines = ends.get(key) ?? []
+    const peers = arcs.get(key)!.filter(/** 同端的另一条弧 */ (entry) => entry.wall !== wall)
+    if (peers.length) {
+      if (lines.length > 1 || peers.length !== 1) return
+      const peer = peers[0]!
+      if (peer.wall.height !== wall.height) return
+      const other = (plans.get(peer.wall.id) as WallCurveFootprint).curve
+      /* 同一条接缝两端以稳定 ID 顺序求交，避免换序造成微缝 */
+      const first = wall.id < peer.wall.id
+      const pair = first ? joinWallCurvePair(curve, endpoint, other, peer.endpoint)
+        : joinWallCurvePair(other, peer.endpoint, curve, endpoint)
+      if (!pair) return
+      const seam = first ? pair.first : pair.second
+      if (lines.length) {
+        /* 两弧一直接点，朝向直臂的一面改接直墙，背面保留双弧交点。已标记的子弧只走分段规则 */
+        const arm = lines[0]!
+        if (arm.height !== wall.height || wall.arcSectionEnd === endpoint || peer.wall.arcSectionEnd === peer.endpoint) return
+        /* 两弧都只连接这一处时，沿用旧文件的同圆分段判定，不能把失败的子弧接角解释成新墙网 */
+        const far = endKey(wall.parentId, endpoint === 'start' ? wall.end : wall.start)
+        const otherEnd = endKey(wall.parentId, peer.endpoint === 'start' ? peer.wall.end : peer.wall.start)
+        if (!ends.has(far) && !ends.has(otherEnd) && arcs.get(far)!.length === 1 && arcs.get(otherEnd)!.length === 1) return
+        const frame = curveEndFrame(curve, endpoint)!
+        const across = curveEndFrame(other, peer.endpoint)!
+        const [dx, dz] = arm.direction
+        /** end 的出射切向相对于直臂的逆时针角，确定共用端的三个扇区 */
+        function angleFromArm(end: typeof frame) {
+          const x = end.forward * end.tangent[0]
+          const z = end.forward * end.tangent[1]
+          const angle = Math.atan2(dx * z - dz * x, dx * x + dz * z)
+          return angle < 0 ? angle + 2 * Math.PI : angle
+        }
+        const left = angleFromArm(frame) < angleFromArm(across)
+        const face = left ? -frame.forward : frame.forward
+        const hit = intersectCurveFace(curve, link(arm), face)
+        if (!hit) return
+        const back = face > 0 ? seam.right : seam.left
+        const cap = face > 0 ? { left: hit, right: back } : { left: back, right: hit }
+        if (!isOutwardSeam(cap, arm.point, frame.normal, frame.sign, frame.radius)) return
+        caps[endpoint] = cap
+        ids.add(arm.id)
+        /* 两个弧端分别负责直臂的一侧，处理顺序不改变已经求得的另一侧 */
+        updates.push({
+          arm,
+          left: left ? hit.point : arm.ring[arm.atStart ? 3 : 1]!,
+          right: left ? arm.ring[arm.atStart ? 0 : 2]! : hit.point,
+          cap: [back.point],
+        })
+      } else caps[endpoint] = seam
+      ids.add(peer.wall.id)
+      if (peer.wall.id < curveWallId) curveWallId = peer.wall.id
+      continue
+    }
+    if (!lines.length) continue
+    if (lines.some(/** 同一接缝不能切掉高墙上部 */ (arm) => arm.height !== wall.height)) return
+    /** arm 沿原直墙方向截到最近的固定点，交点不能越过中途接缝 */
+    function link(arm: WallEnd) {
+      const neighbor = { ...arm.wall, start: arm.atStart ? arm.point : arm.opposite, end: arm.atStart ? arm.opposite : arm.point }
+      return { neighbor, endpoint, neighborEndpoint: arm.atStart ? 'start' as const : 'end' as const }
+    }
+    if (lines.length === 1) {
+      const arm = lines[0]!
+      const join = resolveCurveEnd(curve, link(arm))
+      if (!join) return
+      caps[endpoint] = join
+      const ring = join.straightRing
+      updates.push({ arm, left: ring[arm.atStart ? 3 : 1]!, right: ring[arm.atStart ? 0 : 2]! })
+      ids.add(arm.id)
+      continue
+    }
+    if (lines.length > 3) return
+    const forward = endpoint === 'start' ? 1 : -1
+    const { point, normal } = getWallCurveFrame(curve, forward === 1 ? 0 : 1)!
+    /** arm 从接点向外，按弧端实际切向而非原弦选左右直臂 */
+    function angle(arm: WallEnd) {
+      const [x, z] = arm.direction
+      const value = Math.atan2(x * normal[0] + z * normal[1], forward * (x * normal[1] - z * normal[0]))
+      return value < 0 ? value + 2 * Math.PI : value
+    }
+    const ordered = [...lines].sort(/** a、b 按弧端出射角排列 */ (a, b) => angle(a) - angle(b))
+    const a = ordered[0]!
+    const b = ordered.at(-1)!
+    const left = intersectCurveFace(curve, link(a), 1)
+    const right = intersectCurveFace(curve, link(b), -1)
+    if (!left || !right || !isOutwardSeam({ left, right }, point, normal, curve.arc.sign, curve.arc.radius)) return
+    caps[endpoint] = { left, right }
+    const middle: FloorPlanPoint = [(left.point[0] + right.point[0]) / 2, (left.point[1] + right.point[1]) / 2]
+    /* 共线异厚臂的背面保留台阶，沿厚臂绕序先后经过薄臂背角和弧端中点 */
+    const rearA = a.ring[forward === 1 ? (a.atStart ? 3 : 1) : (a.atStart ? 0 : 2)]!
+    const rearB = b.ring[forward === 1 ? (b.atStart ? 0 : 2) : (b.atStart ? 3 : 1)]!
+    const same = Math.hypot(rearA[0] - rearB[0], rearA[1] - rearB[1]) <= wallJunctionTolerance
+    const step = lines.length === 2 && !same
+    if (step && Math.abs(a.direction[0] * b.direction[1] - a.direction[1] * b.direction[0]) > 1e-10) return
+    for (const [arm, hit, back, sign] of [[a, left, rearA, forward], [b, right, same ? rearA : rearB, -forward]] as const) {
+      const cap = [middle]
+      if (step && arm.halfThickness > (arm === a ? b : a).halfThickness) {
+        const thin = arm === a ? rearB : rearA
+        if (sign > 0) cap.unshift(thin)
+        else cap.push(thin)
+      }
+      updates.push({ arm, left: sign > 0 ? back : hit.point, right: sign > 0 ? hit.point : back, cap })
+    }
+    /* X 点背臂沿用两个直墙角，三条分界线须落在同一个弧端中点 */
+    if (lines.length === 3) {
+      const arm = ordered[1]!
+      updates.push({ arm, left: arm.ring[arm.atStart ? 3 : 1]!, right: arm.ring[arm.atStart ? 0 : 2]!, cap: [middle] })
+    }
+    for (const arm of lines) ids.add(arm.id)
+  }
+  if (!ids.size) return
+  const plan = sampleWallCurveFootprint(curve, caps)
+  if (!plan) return
+  plans.set(wall.id, { ...plan, curveWallId, joinedWallIds: ids })
+  for (const { arm, left, right, cap } of updates) {
+    setCorner(arm, true, left, right)
+    if (cap) arm.bevels.set(arm.atStart ? 3 : 1, cap)
+    const previous = plans.get(arm.id)
+    const adjacent = new Set(previous?.joinedWallIds)
+    for (const other of ends.get(endKey(arm.levelId, arm.point))!)
+      if (other.id !== arm.id) adjacent.add(other.id)
+    adjacent.add(wall.id)
+    const tag = previous?.curveWallId
+    /* 只移除被弧端占用的直通分界，另一端仍可按原墙 ID 合并 */
+    const continuations = previous?.continuations && new Map(previous.continuations)
+    continuations?.delete(String(arm.point))
+    plans.set(arm.id, {
+      ...joinWallSides(parts.get(arm.id)!),
+      ...(continuations?.size && { continuations }),
+      joinedWallIds: adjacent,
+      curveWallId: tag && tag < curveWallId ? tag : curveWallId,
+    })
+  }
 }
 
 /** 从 nodes 按原 ID 派生墙带，仅让直墙进入中心线分段，随后按弧端补接缝 */
@@ -1010,12 +1167,12 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
   const parts = new Map<string, WallEnd[]>()
   const joined = new Map<string, Set<string>>()
   const continuations = new Map<string, Map<string, string>>()
-  for (const { wall, start, end } of wallJunctionSegments(straight)) {
+  for (const { wall, start, end } of wallJunctionSegments(straight, curves)) {
     const geometry = getWallGeometry({ start, end, thickness: wall.thickness })
     if (!geometry) continue
     const { normal, length, halfThickness } = geometry
     const ring = buildWallRing(start, end, geometry)
-    const bevels = new Map<number, FloorPlanPoint>()
+    const bevels = new Map<number, FloorPlanPoint[]>()
     for (const atStart of [true, false]) {
       const point = atStart ? start : end
       const direction: FloorPlanPoint = atStart ? [normal[1], -normal[0]] : [-normal[1], normal[0]]
@@ -1087,44 +1244,45 @@ export function buildJoinedWallPlans(nodes: readonly Readonly<BaseNode>[]) {
       if (group) group.push(node)
       else groups.set(node.parentId, [node])
     }
-    /* 只索引已有单一直墙端的同层接点，不把直墙身的临时切点当作接入端 */
-    if (ends.size) {
-      const junctions = new Map<WallEnd, ArcEnd[]>()
-      for (const wall of curves) {
-        for (const endpoint of ['start', 'end'] as const) {
-          const group = ends.get(endKey(wall.parentId, wall[endpoint]))
-          if (group?.length === 2) {
-            const section = group.find(/** 拉直后仍按记录的分段端区分直臂 */ (end) =>
-              end.wall.arcSectionEnd === (end.atStart ? 'start' : 'end'))
-            if (section && parts.get(section.id)?.length === 1) {
-              const arm = group[0] === section ? group[1]! : group[0]!
-              if (parts.get(arm.id)?.length === 1)
-                joinSplitCurve({ wall, endpoint }, { wall: section.wall, endpoint: section.wall.arcSectionEnd! }, arm, plans)
-            }
-            continue
-          }
-          if (group?.length !== 1) continue
-          const arm = group[0]!
-          if (parts.get(arm.id)?.length !== 1) continue
-          const arcs = junctions.get(arm) ?? []
-          arcs.push({ wall, endpoint })
-          junctions.set(arm, arcs)
-        }
-      }
-      for (const [arm, arcs] of junctions) {
-        if (arcs.length !== 2) continue
-        const a = arcs[0]!
-        const b = arcs[1]!
-        if (a.wall.id < b.wall.id) joinSplitCurve(a, b, arm, plans)
-        else joinSplitCurve(b, a, arm, plans)
+    /* 子弧与普通弧端共用同一份楼层端点索引，空弦不参与配对 */
+    const arcEnds = new Map<string, ArcEnd[]>()
+    for (const wall of curves) {
+      for (const endpoint of ['start', 'end'] as const) {
+        const key = endKey(wall.parentId, wall[endpoint])
+        const group = arcEnds.get(key) ?? []
+        group.push({ wall, endpoint })
+        arcEnds.set(key, group)
       }
     }
-    /* 整组一次收口，跳过已经参与接角的弧墙 */
+    for (const [key, arcs] of arcEnds) {
+      const group = ends.get(key)
+      if (group?.length === 2 && arcs.length === 1) {
+        const section = group.find(/** 拉直后仍按记录的分段端区分直臂 */ (end) =>
+          end.wall.arcSectionEnd === (end.atStart ? 'start' : 'end'))
+        if (section && parts.get(section.id)?.length === 1) {
+          const arm = group[0] === section ? group[1]! : group[0]!
+          if (parts.get(arm.id)?.length === 1)
+            joinSplitCurve(arcs[0]!, { wall: section.wall, endpoint: section.wall.arcSectionEnd! }, arm, plans)
+        }
+      }
+      if (group?.length !== 1 || arcs.length !== 2) continue
+      const arm = group[0]!
+      if (parts.get(arm.id)?.length !== 1) continue
+      const a = arcs[0]!
+      const b = arcs[1]!
+      if (a.wall.id < b.wall.id) joinSplitCurve(a, b, arm, plans)
+      else joinSplitCurve(b, a, arm, plans)
+    }
+    /* 专用整组优先，其他闭环与分支按实际入射端逐墙收口 */
+    const local: WallNode[] = []
     for (const wall of curves) {
       if (plans.get(wall.id)?.curveWallId) continue
       const corner = getWallCurveCorner(wall, groups, plans, 'network')
       if (corner.status === 'ready') joinConnectedCurve(wall, corner, plans)
+      else local.push(wall)
     }
+    for (const wall of local) if (!plans.get(wall.id)?.curveWallId)
+      joinNetworkCurve(wall, ends, arcEnds, parts, plans)
   }
   return plans
 }

@@ -1,5 +1,5 @@
 /** 验证单墙弧线、固定端弯曲候选与直弧、弧弧接角轮廓 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -268,7 +268,7 @@ test('B1 旋转后的 L 接保留浅弧和半圆，越界不截断', /** 弦长 
   expect(edit.plan(0)).toEqual({ status: 'unchanged' })
 })
 
-test('B1 排除非单一等高直角、远端续接和挂载', /** 近邻与墙身落点不能充当公共端 */ () => {
+test('C5 等高斜接、远端续接与 T 接开放，拒绝挂载和隐式断接', /** 近邻与本墙内部落点不能充当公共端 */ () => {
   expect(prepareCorner(main).status).toBe('invalid')
   expect(prepareCorner({ ...main, curveOffset: 0.5 }, side).status).toBe('ready')
   expect(prepareCorner(main, { ...side, curveOffset: 0.5 }).status).toBe('ready')
@@ -278,16 +278,16 @@ test('B1 排除非单一等高直角、远端续接和挂载', /** 近邻与墙�
     { start: [4, 1e-9] },
     { start: [2, 0] },
     { end: [5, 0] },
-    { end: [5, 3] },
   ] satisfies Partial<WallNode>[])
     expect(prepareCorner(main, { ...side, ...change }).status).toBe('invalid')
+  expect(prepareCorner(main, { ...side, end: [5, 3] }).status).toBe('ready')
   /* 分别在主墙另一端、公共角和邻墙远端续接第三面墙 */
   for (const [start, end] of [
     [main.start, [0, 3]],
     [main.end, [4, -3]],
     [side.end, [6, 3]],
   ] satisfies [WallNode['start'], WallNode['end']][])
-    expect(prepareCorner(main, side, { ...side, id: 'third', start, end }).status).toBe('invalid')
+    expect(prepareCorner(main, side, { ...side, id: 'third', start, end }).status).toBe('ready')
   for (const parentId of [main.id, side.id])
     expect(prepareCorner(main, side, { id: 'child', type: 'fixture', parentId }).status).toBe(
       'invalid',
@@ -340,18 +340,18 @@ test('B1 旋转矩形换向并反转弓高后弧带重合', /** 对墙与两臂�
   expectReversedRing(first.footprint.outer, second.footprint.outer)
 })
 
-test('B1 矩形排除斜角、分支及不符合条件的对墙', /** 两个近端直角也可能接到斜对墙 */ () => {
+test('C5 按实际接点准备斜对墙、分支和多边形，拒绝原接角不完整的墙', /** 对墙跨层时本层为开口墙链 */ () => {
   /* 两臂远端由两面墙闭合成五边形，不能当作一面矩形对墙 */
   const peak: WallNode['start'] = [2, 4]
   const roof = { ...back, end: peak }
   const slope = { ...back, id: 'slope', start: peak }
-  expect(prepareCorner(main, left, side, roof, slope).status).toBe('invalid')
+  expect(prepareCorner(main, left, side, roof, slope).status).toBe('ready')
   const high: WallNode = { ...side, end: [4, 4] }
-  expect(prepareCorner(main, left, high, { ...back, start: high.end }).status).toBe('invalid')
+  expect(prepareCorner(main, left, high, { ...back, start: high.end }).status).toBe('ready')
+  expect(prepareCorner(main, left, side, { ...back, curveOffset: 0.5 }).status).toBe('ready')
+  expect(prepareCorner(main, left, side, { ...back, parentId: 'upstairs' }).status).toBe('ready')
   for (const change of [
     { height: 2 },
-    { parentId: 'upstairs' },
-    { curveOffset: 0.5 },
     { end: [0.000000001, 3] },
   ] satisfies Partial<WallNode>[])
     expect(prepareCorner(main, left, side, { ...back, ...change }).status).toBe('invalid')
@@ -360,8 +360,8 @@ test('B1 矩形排除斜角、分支及不符合条件的对墙', /** 两个近�
   expect(prepareCorner(...loop, child).status).toBe('invalid')
   const branch: WallNode = { ...left, id: 'branch', start: [0, 3], end: [0, 6] }
   const other: WallNode = { ...side, id: 'other', start: [4, 3], end: [4, 6] }
-  expect(prepareCorner(...loop, branch).status).toBe('invalid')
-  expect(prepareCorner(...loop, branch, other).status).toBe('invalid')
+  expect(prepareCorner(...loop, branch).status).toBe('ready')
+  expect(prepareCorner(...loop, branch, other).status).toBe('ready')
 })
 
 /** target 和 neighbor 构成原直角，offset 先走 B1 固定端候选，再求单端直弧接缝 */

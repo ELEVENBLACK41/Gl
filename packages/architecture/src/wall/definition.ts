@@ -63,7 +63,7 @@ export const wallDefinition = {
       context.addIssue({
         code: 'custom',
         path: ['nodes', node.id, 'curveOffset'],
-        message: '仅支持独立弧墙或无挂载的等高双墙角、凸四边形，墙面不得穿插',
+        message: '独立弧墙不得与其他墙面穿插，连接弧墙还须等高、无挂载且接缝完整',
       })
   },
 } satisfies NodeDefinition<WallNode>

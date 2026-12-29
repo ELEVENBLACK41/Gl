@@ -2199,9 +2199,10 @@ test('B2 双端接角预览、提交和重开共用两侧接缝，空弦留空',
       for (const wall of [main, left, right, back]) {
         const inspector = inspectNode(after.nodes[wall.id]!, levels, operations)!
         expect(inspector.wallMove?.splitDisabledReason).toBeTruthy()
-        expect(!!inspector.wallMove?.curveDisabledReason).toBe(wall.id === back.id)
+        expect(inspector.wallMove?.curveDisabledReason).toBeUndefined()
         expect(inspector.resize).toBeDefined()
         if (wall.id === back.id) {
+          expect(operations.prepareWallCurve(after, back.id)!.shape.numeric.evaluate(0.2).result.status).toBe('clear')
           expect(inspector.resize!.startEndpoint('start', inspector.resize!.end)).toBe(false)
           expect(inspector.resize!.startEndpoint('end', inspector.resize!.end)).toBe(false)
         }
@@ -4493,9 +4494,132 @@ test.each([false, true])('C3 斜墙沿贯通轴推移，墙身接入 %s', /** bo
   }
 })
 
-test.each([-0.5, 0, 0.5])('C3 双矩形下方外墙横坐标 %s，固定下方直墙或弧墙', /** x 取外凸、齐平和内收 */ (x) => {
+test('C5 共线续接拉直后可恢复原弓高，另一段保留原身份', /** 两墙反向共用同一起点 */ () => {
+  const { level, store, operations } = session()
+  const wall = createWallNode({ parentId: level, height: 3, start: [0, 0], end: [4, 0], curveOffset: 0.2 })
+  const side = createWallNode({ parentId: level, height: 3, start: [0, 0], end: [-4, 0] })
+  expect(store.addNodes([wall, side]).success).toBe(true)
+  const before = store.getState()
+  for (const offset of [0, -0.2, 0, 0.2]) {
+    expect(operations.commitWallCurve(store.getState(), wall.id, offset)).toBe(true)
+    expect(store.getState().nodes[side.id]).toBe(before.nodes[side.id])
+  }
+  expect(store.getState().nodes).toEqual(before.nodes)
+})
+
+test.each(['普通', '分段', '墙身', '凹口'])('C5 %s 固定端斜墙双向改弯、拉直与重开', /** kind 区分同一斜墙的接角范围 */ (kind) => {
+  const outlines = new Map<number, readonly (readonly number[])[]>()
+  for (const reverse of [false, true]) {
+    const { level, registry, store, operations } = session()
+    /** id 为原墙编号，start 和 end 是楼层轴端，反转时同时交换端序 */
+    function segment(id: string, start: WallNode['start'], end: WallNode['end']) {
+      return { ...createWallNode({ parentId: level, start: reverse ? end : start, end: reverse ? start : end, height: 3 }), id }
+    }
+    const cb = segment('CB', [3, 4], [6, 0])
+    const sides = [segment('AB', [0, 0], [6, 0])]
+    if (kind === '墙身') sides.push(segment('AD', [0, 0], [4.5, 6]))
+    else if (kind === '凹口') sides.push(
+      segment('AE', [0, 0], [0, 5]), segment('EF', [0, 5], [1, 5]),
+      segment('FG', [1, 5], [1, 3]), segment('GC', [1, 3], [3, 4]))
+    else {
+      sides.push(segment('AC', [0, 0], [3, 4]))
+      if (kind === '分段') sides.push(segment('CD', [3, 4], [4.5, 6]))
+    }
+    expect(store.addNodes(reverse ? [...sides, cb] : [cb, ...sides]).success).toBe(true)
+    const steps = [store.getState()]
+    const notify = vi.fn()
+    const stop = store.subscribe(notify)
+    for (const value of [0.2, -0.2, 0]) {
+      const before = store.getState()
+      const edit = operations.prepareWallCurve(before, cb.id)
+      expect(edit).toBeDefined()
+      const offset = reverse && value ? -value : value
+      const draft = edit!.shape.numeric.evaluate(offset)
+      expect(draft.result.status).toBe('clear')
+      expect(store.getState()).toBe(before)
+      expect(edit!.commit(draft.candidate)).toBeNull()
+      expect(notify).toHaveBeenCalledTimes(steps.length)
+      const after = store.getState()
+      expect(after.nodes.CB).toEqual({ ...cb, curveOffset: offset })
+      expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes))
+      const restored = openSceneFile(serializeSceneFile(after), registry)
+      const plans = getFloorContext(restored.getState(), registry).footprints
+      for (const side of sides) {
+        expect(after.nodes[side.id]).toBe(before.nodes[side.id])
+        const preview = draft.related?.find(/** 只替换真正受影响的轮廓 */ (item) => item.node.id === side.id)
+        expect(preview?.footprint ?? getFloorContext(before, registry).footprints.get(side.id)).toEqual(plans.get(side.id))
+      }
+      expect(draft.result).toMatchObject({ volume: { footprint: plans.get(cb.id) } })
+      expect(!!plans.get(cb.id)?.arcBand).toBe(!!value)
+      if (value) {
+        const arc = plans.get(cb.id)!
+        const [x, z] = arc.arcBand!.midpoint
+        expect(intersectArcBand(arc.arcBand!, 3, [x, 4, z], [0, -1, 0])).toBe(1)
+        expect(intersectArcBand(arc.arcBand!, 3, [4.5, 4, 2], [0, -1, 0])).toBeNull()
+        if (!reverse) outlines.set(value, arc.outer)
+        else {
+          const forward = outlines.get(value)!
+          expect(arc.outer).toHaveLength(forward.length)
+          for (const [i, point] of arc.outer.entries()) {
+            const other = forward[(i + forward.length / 2) % forward.length]!
+            expect(point[0]).toBeCloseTo(other[0]!, 10)
+            expect(point[1]).toBeCloseTo(other[1]!, 10)
+          }
+        }
+      }
+      steps.push(after)
+    }
+    stop()
+    expectHistoryRoundTrip(store, steps)
+  }
+})
+
+test('C5 分支斜墙改弯时阻挡邻墙新尖角，接缝退化后仍能反向编辑', /** 小障碍只进入 AB 增长的端角，原墙留有净空 */ () => {
+  const { level, store, registry, operations } = session()
+  const cb = createWallNode({ parentId: level, start: [3, 4], end: [6, 0], height: 3 })
+  const ab = createWallNode({ parentId: level, start: [0, 0], end: cb.end, height: 3 })
+  const ac = createWallNode({ parentId: level, start: ab.start, end: cb.start, height: 3 })
+  const cd = createWallNode({ parentId: level, start: cb.start, end: [4.5, 6], height: 3 })
+  const block = createBlockNode({ parentId: level, position: [6.219, 0, -0.092], size: [0.005, 0.3, 0.005] })
+  expect(store.addNodes([ab, ac, cd, cb]).success).toBe(true)
+  expect(checkFloorPlacement(block, store.getState(), registry).status).toBe('clear')
+  expect(store.addNode(block).success).toBe(true)
+  const before = store.getState()
+  const edit = operations.prepareWallCurve(before, cb.id)!
+  expect(edit.shape.numeric.evaluate(1).result.status).toBe('invalid')
+  expect(edit.shape.numeric.evaluate(0.2).result).toMatchObject({ status: 'conflict', nodeId: block.id })
+  expect(operations.commitWallCurve(before, cb.id, 0.2)).toBe(false)
+  expect(store.getState()).toBe(before)
+  expect(operations.commitWallCurve(before, cb.id, -0.2)).toBe(true)
+  expect(store.getState().nodes[block.id]).toBe(before.nodes[block.id])
+})
+
+test.each(['block', 'wall'])('C5 空弦上的 %s 阻止斜墙拉直，不改变历史', /** kind 区分体积占用和新增墙身接点 */ (kind) => {
+  const { level, store, operations } = session()
+  const cb = createWallNode({ parentId: level, start: [3, 4], end: [6, 0], height: 3 })
+  const ab = createWallNode({ parentId: level, start: [0, 0], end: cb.end, height: 3 })
+  const ad = createWallNode({ parentId: level, start: ab.start, end: [4.5, 6], height: 3 })
+  expect(store.addNodes([cb, ad, ab]).success).toBe(true)
+  expect(operations.commitWallCurve(store.getState(), cb.id, -0.5)).toBe(true)
+  const obstacle = kind === 'block'
+    ? createBlockNode({ parentId: level, position: [4.5, 0, 2], size: [0.1, 1, 0.1] })
+    : createWallNode({ parentId: level, start: [4.5, 2], end: [4.1, 1.7], height: 3 })
+  expect(store.addNode(obstacle).success).toBe(true)
+  const before = store.getState()
+  const notify = vi.fn()
+  const stop = store.subscribe(notify)
+  const edit = operations.prepareWallCurve(before, cb.id)!
+  expect(edit.shape.numeric.evaluate(0).result.status).toBe(kind === 'block' ? 'conflict' : 'invalid')
+  expect(operations.commitWallCurve(before, cb.id, 0)).toBe(false)
+  expect(store.getState()).toBe(before)
+  expect(notify).not.toHaveBeenCalled()
+  stop()
+  expect(operations.commitWallCurve(before, cb.id, -0.4)).toBe(true)
+})
+
+test.each([-0.5, 0, 0.5])('C3 C5 双矩形下方外墙横坐标 %s，固定下方直墙或弧墙', /** x 取外凸、齐平和内收 */ (x) => {
   for (const curveOffset of [0, 0.4]) {
-    const { store, level, operations } = session()
+    const { store, level, operations, registry } = session()
     /** id 为原墙身份，start、end 为楼层轴端，弓高只属于 GH */
     function segment(id: string, start: WallNode['start'], end: WallNode['end']) {
       return { ...createWallNode({ parentId: level, height: 3, start, end, curveOffset: id === 'GH' ? curveOffset : 0 }), id }
@@ -4508,6 +4632,26 @@ test.each([-0.5, 0, 0.5])('C3 双矩形下方外墙横坐标 %s，固定下方�
     if (x) walls.push(segment('link',[Math.min(0,x),0],[Math.max(0,x),0]))
     expect(store.addNodes(walls).success).toBe(true)
     const before = store.getState()
+    /* C5 下方弧段与上方外墙、共墙可分别调整弓高，固定下框的正式节点 */
+    for (const id of ['AB', 'AC', 'CD']) for (const offset of [0.2, -0.2]) {
+      const edit = operations.prepareWallCurve(before, id)!
+      expect(edit, id).toBeDefined()
+      const draft = edit.shape.numeric.evaluate(offset)
+      expect(draft.result.status, id).toBe('clear')
+      expect(edit.commit(draft.candidate)).toBeNull()
+      const bent = store.getState()
+      const plans = getFloorContext(bent, registry).footprints
+      if (curveOffset && x === 0 && id !== 'AB' && 'footprints' in draft.result)
+        expect(draft.result.footprints?.get('HF')).toEqual(plans.get('HF'))
+      for (const side of walls) {
+        if (side.id === id) continue
+        expect(bent.nodes[side.id]).toBe(before.nodes[side.id])
+        const preview = draft.related?.find(/** 仅替换收到轮廓的墙 */ (item) => item.node.id === side.id)
+        expect((preview?.footprint ?? getFloorContext(before, registry).footprints.get(side.id))?.outer).toEqual(plans.get(side.id)?.outer)
+      }
+      expect(operations.commitWallCurve(bent, id, 0), id).toBe(true)
+      expect(store.undo() && store.undo()).toBe(true)
+    }
     /* C4 两个公共角分别复验，远处弧段和另一端的邻墙不随抓取点偏移 */
     for (const key of ['start', 'end'] as const) {
       const point = [key === 'start' ? 0.05 : 4.05, -2.95] as const

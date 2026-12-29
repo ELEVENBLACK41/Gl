@@ -159,14 +159,17 @@ export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[]) {
   }
 
   const straight: WallNode[] = []
+  const curves: WallNode[] = []
   for (const node of nodes) {
     if (node.type !== WallNodeSchema.shape.type.value) continue
     const wall = node as WallNode
     /* 合法弧身接入已由 B8-4 拆成正式子弧，空弦绝不参与直墙分段 */
-    if (wall.curveOffset) append(wall, wall.start, wall.end)
-    else straight.push(wall)
+    if (wall.curveOffset) {
+      curves.push(wall)
+      append(wall, wall.start, wall.end)
+    } else straight.push(wall)
   }
-  for (const { wall, start, end } of wallJunctionSegments(straight)) append(wall, start, end)
+  for (const { wall, start, end } of wallJunctionSegments(straight, curves)) append(wall, start, end)
   const { faces, triangles } = traceFaces(joints.values(), twins, bulges)
   for (const [part, arm] of edges) {
     const left = faces.get(arm)

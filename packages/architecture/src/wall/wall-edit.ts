@@ -21,7 +21,9 @@ import { buildJoinedWallPlans, joinConnectedCurve, type WallFootprint } from './
 import { createWallPolygonChanges, createWallPolygonValidator } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 import { buildWallCurveFootprint, getWallCurveFootprint, getWallCurveOffset } from './wall-curve.js'
-import { getWallCurveCorner, getWallIndependence, touchesCurveEnd } from './wall-junctions.js'
+import { getWallCurveCorner, getWallIndependence, touchesCurveEnd, wallOutlinesTouch } from './wall-junctions.js'
+import { hasFullFaces } from './wall-move.js'
+import { includeTriangleSides, inspectConnections } from './wall-network.js'
 
 type WallPlacement = Exclude<FloorPlacementResult, { status: 'unsupported' }> & {
   candidate: WallNode
@@ -114,8 +116,69 @@ export function prepareWallEdit(
   }
 }
 
+/** wall 只改弓高。context 和 snapshot 锁定接点与邻墙，避免取点时逐帧扫描整层重建墙网 */
+function curveScope(wall: WallNode, snapshot: SceneSnapshot, context: ReturnType<typeof getFloorContext>) {
+  const { nodesByLevel, footprints } = context
+  const floor = nodesByLevel.get(wall.parentId)!
+  const original: WallFootprint | undefined = footprints.get(wall.id)
+  const direct = original?.joinedWallIds
+  if (!direct?.size || wall.arcSectionEnd || original?.arcSectionEnd) return
+  const parts = inspectConnections(floor, wall.id)?.parts
+  /* 改弯会移动弦上的内部接点，必须先显式分段。接在其他墙身上的端点仍固定 */
+  if (parts?.length !== 1) return
+  for (const joint of [parts[0]!.start, parts[0]!.end]) {
+    if (joint.arms.length > 4) return
+    const peerArcs = joint.arms.filter(/** 共端的已有弧墙 */ (arm) => arm.wallId !== wall.id && arm.curved)
+    if (peerArcs.length > 1 || (joint.arms.length === 4 && peerArcs.length)) return
+    if (joint.arms.length === 3 && peerArcs.length && direct.size === 2) {
+      const peer: WallFootprint | undefined = footprints.get(peerArcs[0]!.wallId)
+      if (peer?.joinedWallIds?.size === 2) return
+    }
+  }
+  const scope = new Set([wall.id, ...direct])
+  includeTriangleSides(floor, scope)
+  const component = new Set(scope)
+  let complete = false
+  for (const id of component) {
+    const node = snapshot.nodes[id] as WallNode
+    const plan: WallFootprint | undefined = footprints.get(id)
+    if (!plan?.joinedWallIds) return
+    if (scope.has(id)) {
+      if (node.height !== wall.height || nodesByLevel.get(id)?.length ||
+          (!plan.arcBand && !hasFullFaces(node, plan, plan.sideEdges?.length))) return
+      const relation = getWallIndependence(node, nodesByLevel, footprints)
+      if (relation.connectedWallIds.some(/** 两端原接缝均须等高、完整且无挂载 */ (other) =>
+        !plan.joinedWallIds!.has(other) || snapshot.nodes[other]?.height !== wall.height || nodesByLevel.get(other)?.length)) return
+    }
+    complete ||= !!(node.curveOffset && node !== wall) || !!plan.continuations
+    for (const other of plan.joinedWallIds) component.add(other)
+  }
+  /* 拉直后可能恢复分段三角形的整圈内缩，仍按原 ID 订阅 */
+  if (wall.curveOffset) {
+    const straight = Array.from(component, /** 临时还原弦，只派生需要重算的接角范围 */ (id) =>
+      id === wall.id ? { ...wall, curveOffset: 0 } : snapshot.nodes[id] as WallNode)
+    includeTriangleSides(straight, scope)
+  }
+  const local = complete ? component : new Set(scope)
+  for (let i = 0; !complete && i < 2; i++) {
+    for (const id of [...local]) {
+      const plan: WallFootprint | undefined = footprints.get(id)
+      for (const other of plan?.joinedWallIds ?? []) local.add(other)
+    }
+  }
+  const neighbors: WallNode[] = []
+  const fixed: WallNode[] = []
+  for (const id of local) {
+    if (id === wall.id) continue
+    const node = snapshot.nodes[id] as WallNode
+    if (scope.has(id)) neighbors.push(node)
+    else fixed.push(node)
+  }
+  return { neighbors, fixed, direct, complete: local.size === component.size }
+}
+
 /**
- * 用 wallId 锁定主墙，按 snapshot 和 registry 一次识别等高 L 接或矩形闭环
+ * 用 wallId 锁定主墙，按 snapshot 和 registry 一次识别接角和固定端
  * 邻墙沿用原节点，候选弧带尚未收口，不能用于正式提交
  */
 export function prepareWallCornerCurve(
@@ -128,8 +191,8 @@ export function prepareWallCornerCurve(
     return { status: 'invalid' as const, reason: '未找到目标墙体' }
 
   const wall = source as WallNode
-  const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
-  /* 已有弧墙按整组接角再编辑，直墙只在直接邻弧时放开多弧，不能隔着两臂借用弧形对墙 */
+  const context = getFloorContext(snapshot, registry)
+  const { nodesByLevel, footprints } = context
   const original: WallFootprint | undefined = footprints.get(wall.id)
   const adjacentArc =
     !wall.curveOffset &&
@@ -142,8 +205,14 @@ export function prepareWallCornerCurve(
     footprints,
     wall.curveOffset || adjacentArc ? 'network' : 'single',
   )
-  if (corner.status !== 'ready') return corner
-  const { links, opposite, step, tee, section, main } = corner
+  const scope = corner.status === 'ready' ? undefined : curveScope(wall, snapshot, context)
+  if (corner.status !== 'ready' && !scope) {
+    if ((original?.sideEdges?.length ?? 0) > 2)
+      return { status: 'invalid' as const, reason: '墙身有内部接点，请先在接点处分段再改弯' }
+    return corner
+  }
+  const { links, opposite, step, tee, section, main } = corner.status === 'ready'
+    ? corner : { links: [], main: getWallGeometry(wall)! }
   /* 普通直角接入时，邻墙内侧面必须在弦中点之前与偏移弧相交，沿用接角的半弧上限 */
   if (!wall.curveOffset && !step && !tee && !section && !adjacentArc &&
       links.some(/** 直邻墙半厚不能占满主墙半弦 */ ({ neighbor }) => neighbor.thickness >= main.length))
@@ -164,6 +233,7 @@ export function prepareWallCornerCurve(
     status: 'ready' as const,
     wall,
     links,
+    scope,
     opposite,
     step,
     tee,
@@ -182,14 +252,14 @@ function prepareConnectedCurve(
 ) {
   const { wall, links, opposite } = edit
   const { footprints: original, nodesByLevel } = getFloorContext(snapshot, registry)
-  const neighbors = links.map(/** 只替换显示轮廓，端点和 ID 不变 */ ({ neighbor }) => neighbor)
+  const neighbors = edit.scope?.neighbors ?? links.map(/** 只替换显示轮廓，端点和 ID 不变 */ ({ neighbor }) => neighbor)
   const ids = new Set([
     wall.id,
     ...neighbors.map(/** 邻墙与主墙同时排除旧轮廓 */ (node) => node.id),
   ])
   /* T 点的两臂互为邻墙，只补齐未参与编辑的远端节点 */
   const fixed =
-    edit.section?.fixed ?? edit.tee?.fixed ?? edit.step?.fixed ?? (opposite ? [opposite] : [])
+    edit.scope?.fixed ?? edit.section?.fixed ?? edit.tee?.fixed ?? edit.step?.fixed ?? (opposite ? [opposite] : [])
   let obstacles: ReturnType<typeof getFloorPlacementObstacles> | undefined
 
   /** curveOffset 使用精确弓高，所有墙体按新接缝验证通过后才可交给宿主 */
@@ -205,17 +275,32 @@ function prepareConnectedCurve(
     if (curveOffset === 0) {
       /* 原弦在弯曲期间可能已经新增墙体，拉直不能静默接入第三面墙 */
       const relation = getWallIndependence(candidate, nodesByLevel, original)
-      if (relation.connectedWallIds.some(/** id 必须为原邻墙 */ (id) => !ids.has(id)))
+      const direct = edit.scope?.direct ?? ids
+      if (relation.connectedWallIds.some(/** id 必须为原邻墙 */ (id) => !direct.has(id)))
         return { status: 'invalid', reason: '拉直后会形成新接点' }
     }
     /* 外凸直墙首次改弯时重建局部接角，避免两臂沿用原直墙尖角的削角顶点 */
-    if (curveOffset === 0 || edit.section || (edit.step && !wall.curveOffset)) {
+    if (edit.scope || curveOffset === 0 || edit.section || (edit.step && !wall.curveOffset)) {
       const group = [...changed, ...fixed] as WallNode[]
       footprints = buildJoinedWallPlans(group)
+      if (edit.scope) {
+        for (const node of changed) {
+          const before: WallFootprint | undefined = original.get(node.id)
+          const after = footprints.get(node.id)
+          const expected = before!.joinedWallIds!
+          if (!after || after.joinedWallIds?.size !== expected.size ||
+              [...expected].some(/** 真实墙身接点和正式端点都不能消失 */ (id) => !after.joinedWallIds!.has(id)) ||
+              (!after.arcBand && !hasFullFaces(node, after, before?.sideEdges?.length)))
+            return { status: 'invalid', reason: '弓高无法保留原接缝或墙面净长' }
+        }
+        if (checkCurveNeighbors(changed, nodesByLevel, footprints))
+          return { status: 'invalid', reason: '改弯后墙体相交或接角无解' }
+      }
       if (edit.section && checkCurveNeighbors(group, nodesByLevel, footprints))
         return { status: 'invalid', reason: '子段接角无解或墙面穿插，请调整弓高' }
       /* 局部重建不一定包含固定墙的另一端，不向预览返回截断的远端轮廓 */
-      for (const side of fixed) footprints.set(side.id, original.get(side.id)!)
+      if (!edit.scope?.complete)
+        for (const side of fixed) footprints.set(side.id, original.get(side.id)!)
     } else {
       footprints = new Map([[wall.id, draft.footprint]])
       for (const side of fixed) footprints.set(side.id, original.get(side.id)!)
@@ -223,7 +308,7 @@ function prepareConnectedCurve(
       joinConnectedCurve(candidate, edit, footprints)
     }
     const plan = footprints.get(wall.id)
-    if (plan?.joinedWallIds?.size !== neighbors.length)
+    if (plan?.joinedWallIds?.size !== (edit.scope?.direct.size ?? neighbors.length))
       return { status: 'invalid', reason: '接角无解或净空不足，请减小弓高' }
     const volume = wallDefinition.getFloorPlacementVolume(candidate, plan)!
     const preview = { candidate, volume, footprints }
@@ -238,11 +323,14 @@ function prepareConnectedCurve(
       /* 拖角形成斜接后，弧身可能再次穿过直邻墙，两面墙中任意一面带弧都要复查 */
       if (
         node !== candidate &&
-        (plan.arcBand || outline.arcBand) &&
-        overlapsFloorVolumes({ ...mainBounds, y: [0, 1] }, { ...bounds, y: [0, 1] })
+        ((edit.scope && !plan.joinedWallIds.has(node.id) && wallOutlinesTouch(plan.outer, outline.outer)) ||
+          overlapsFloorVolumes({ ...mainBounds, y: [0, 1] }, { ...bounds, y: [0, 1] }))
       )
         return { ...preview, status: 'conflict', nodeId: node.id, approximate: false }
       for (const { nodeId, bounds: other, approximate } of obstacles) {
+        /* 远处墙不必创建平面占用副本，也无需计算端盖接触 */
+        if (other.x[0] > bounds.x[1] || other.x[1] < bounds.x[0] ||
+            other.z[0] > bounds.z[1] || other.z[1] < bounds.z[0]) continue
         const peer = snapshot.nodes[nodeId]
         const hit =
           peer?.type === wall.type
