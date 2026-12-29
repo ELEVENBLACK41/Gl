@@ -1,0 +1,187 @@
+/** 从正式墙段派生局部编辑范围，临时交点和围合关系只属于本次墙网 */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+
+import type { FloorPlanPoint } from '@gl/core'
+import type { BaseNode } from '@gl/core/schema'
+import { endKey } from './joins.js'
+import { type WallNode, WallNodeSchema } from './schema.js'
+import { getWallCurveFrame, getWallCurveGeometry } from './wall-curve.js'
+import { wallJunctionSegments } from './wall-junctions.js'
+
+interface Arm {
+  readonly wallId: string
+  readonly at: 'start' | 'end' | 'body'
+  readonly curved: boolean
+  readonly direction: FloorPlanPoint
+  readonly toward: FloorPlanPoint
+}
+
+interface Junction {
+  point: FloorPlanPoint
+  arms: Arm[]
+  through: [Arm, Arm][]
+}
+
+interface Part {
+  start: Junction
+  end: Junction
+  /** 0 为开口或悬臂，1 为单侧围合，2 为两个不同闭环的共用段 */
+  closedSides: 0 | 1 | 2
+}
+
+/** 两条从同一接点出发的臂 a、b 只有反向共线才贯通，弧端以切向判定 */
+function opposite(a: Arm, b: Arm) {
+  const [x, z] = a.direction
+  const [u, v] = b.direction
+  return x * u + z * v < 0 && Math.abs(x * v - z * u) <= 1e-10
+}
+
+/** joints 按接角使用的逆时针方向排列。twins 配对同一区间的两臂，bulges 为弧与弦间的有向二倍面积 */
+function traceFaces(joints: Iterable<Junction>, twins: Map<Arm, Arm>, bulges: Map<Arm, number>) {
+  const next = new Map<Arm, Arm>()
+  for (const { arms, through } of joints) {
+    arms.sort(
+      /** a、b 均由接点向外 */ (a, b) =>
+        Math.atan2(a.direction[1], a.direction[0]) - Math.atan2(b.direction[1], b.direction[0]),
+    )
+    for (const [i, arm] of arms.entries()) {
+      /* 来向的反向臂顺时针取相邻出边，单臂原路返回 */
+      next.set(twins.get(arm)!, arms[(i + arms.length - 1) % arms.length]!)
+      for (let j = 0; j < i; j++) if (opposite(arms[j]!, arm)) through.push([arms[j]!, arm])
+    }
+  }
+  const faces = new Map<Arm, Arm>()
+  for (const first of next.keys()) {
+    const ring: Arm[] = []
+    const [x, z] = first.toward
+    let area = 0
+    let arm = first
+    do {
+      const [ax, az] = twins.get(arm)!.toward
+      const [bx, bz] = arm.toward
+      area += (ax - x) * (bz - z) - (az - z) * (bx - x) + (bulges.get(arm) ?? 0)
+      ring.push(arm)
+      const following = next.get(arm)!
+      next.delete(arm)
+      arm = following
+    } while (arm !== first)
+    /* 正向为有界面。保留面身份，伸入面内又原路折返的支墙两侧属于同一面 */
+    if (area > 0) for (const edge of ring) faces.set(edge, first)
+  }
+  return faces
+}
+
+/** nodes 来自同一正式快照的楼层索引。按原墙 ID 建一次索引，供本轮不同墙和动作只读查询 */
+export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[]) {
+  const joints = new Map<string, Junction>()
+  const parts = new Map<string, Part[]>()
+  const twins = new Map<Arm, Arm>()
+  const bulges = new Map<Arm, number>()
+  const edges = new Map<Part, Arm>()
+  const destinations = new Map<Arm, Junction>()
+
+  /** point 沿用正式端点或中心线分段的原始坐标，parentId 隔离楼层 */
+  function junction(parentId: string, point: FloorPlanPoint): Junction {
+    const key = endKey(parentId, point)
+    let joint = joints.get(key)
+    if (!joint) {
+      joint = { point, arms: [], through: [] }
+      joints.set(key, joint)
+    }
+    return joint
+  }
+
+  /** 将原墙 wall 上的有向区间 start 到 end 登记为两臂，临时分段不生成新节点 */
+  function append(wall: WallNode, start: FloorPlanPoint, end: FloorPlanPoint) {
+    if (start[0] === end[0] && start[1] === end[1]) return
+    /* 墙身接点可能落在投影容差内，直墙两臂始终沿正式原轴，不能用临时切点重算方向 */
+    const geometry = getWallCurveGeometry(wall, wall.curveOffset)
+    if (!geometry) return
+    const { arc, tangent } = geometry
+    const [dx, dz] = arc ? getWallCurveFrame(geometry, 1)!.tangent : tangent
+    const from: Arm = {
+      wallId: wall.id,
+      at: start === wall.start ? 'start' : 'body',
+      curved: !!arc,
+      toward: end,
+      direction: arc ? getWallCurveFrame(geometry, 0)!.tangent : tangent,
+    }
+    const to: Arm = {
+      wallId: wall.id,
+      at: end === wall.end ? 'end' : 'body',
+      curved: !!arc,
+      toward: start,
+      direction: [-dx, -dz],
+    }
+    const part: Part = {
+      start: junction(wall.parentId, start),
+      end: junction(wall.parentId, end),
+      closedSides: 0,
+    }
+    part.start.arms.push(from)
+    part.end.arms.push(to)
+    twins.set(from, to)
+    twins.set(to, from)
+    edges.set(part, from)
+    destinations.set(from, part.end)
+    destinations.set(to, part.start)
+    if (arc) {
+      /* 圆弓面积补回弦外的区域。浅弧用级数避免小角度与正弦相减丢失精度 */
+      const angle = arc.angle
+      const area =
+        arc.sign *
+        (angle < 1e-3
+          ? geometry.length ** 2 * angle * (1 / 6 - angle ** 2 / 120)
+          : arc.radius ** 2 * (angle - Math.sin(angle)))
+      bulges.set(from, area)
+      bulges.set(to, -area)
+    }
+    const intervals = parts.get(wall.id) ?? []
+    intervals.push(part)
+    parts.set(wall.id, intervals)
+  }
+
+  const straight: WallNode[] = []
+  for (const node of nodes) {
+    if (node.type !== WallNodeSchema.shape.type.value) continue
+    const wall = node as WallNode
+    /* 合法弧身接入已由 B8-4 拆成正式子弧，空弦绝不参与直墙分段 */
+    if (wall.curveOffset) append(wall, wall.start, wall.end)
+    else straight.push(wall)
+  }
+  for (const { wall, start, end } of wallJunctionSegments(straight)) append(wall, start, end)
+  const faces = traceFaces(joints.values(), twins, bulges)
+  for (const [part, arm] of edges) {
+    const left = faces.get(arm)
+    const right = faces.get(twins.get(arm)!)
+    if (left !== right) part.closedSides = left && right ? 2 : 1
+  }
+
+  /** wallId 为选中原墙。直接相接的墙参与接缝复核，下一接点默认固定，实际写入由具体动作决定 */
+  return function inspect(wallId: string) {
+    const intervals = parts.get(wallId)
+    if (!intervals) return
+    const active = new Set<Junction>()
+    for (const { start, end } of intervals) {
+      active.add(start)
+      active.add(end)
+    }
+    const ids = new Set<string>()
+    const fixed = new Set<Junction>()
+    for (const joint of active) {
+      for (const arm of joint.arms) {
+        ids.add(arm.wallId)
+        const far = destinations.get(arm)!
+        if (!active.has(far)) fixed.add(far)
+      }
+    }
+    return {
+      parts: intervals,
+      affectedIds: [...ids].sort(),
+      fixedPoints: Array.from(
+        fixed,
+        /** joint 是接缝之外不随本次局部编辑移动的接点 */ (joint) => joint.point,
+      ),
+    }
+  }
+}

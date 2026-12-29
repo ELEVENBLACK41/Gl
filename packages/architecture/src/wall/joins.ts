@@ -284,8 +284,8 @@ function setCorner(
   if (bevel) end.bevels.set(end.atStart ? 3 : 1, bevel)
 }
 
-/* endKey 用 levelId 和 point 精确定位同层接点 */
-function endKey(levelId: string, point: FloorPlanPoint) {
+/** endKey 用 levelId 和 point 精确定位同层接点 */
+export function endKey(levelId: string, point: FloorPlanPoint) {
   return JSON.stringify([levelId, ...point])
 }
 
