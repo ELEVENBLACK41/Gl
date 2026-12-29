@@ -1,7 +1,7 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
 /* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
-import { collectWallSnapTargets, createWallCurveValidator, createWallNode, createWallPolygonValidator, type WallNode, wallDefinition } from '@gl/architecture'
+import { collectWallSnapTargets, createWallCurveValidator, createWallNode, createWallPolygonValidator, createWallThicknessValidator, type WallNode, wallDefinition } from '@gl/architecture'
 import {
   CONTACT_TOLERANCE,
   checkFloorPlacement,
@@ -817,6 +817,90 @@ test('B8-1 外凸 GH 单独改弯、重开、拉直再跨点内收', /** 从双�
   expect(Object.keys(inset.nodes)).toHaveLength(Object.keys(before.nodes).length)
   expectHistoryRoundTrip(restored, [reopened, flat, inset])
   expect(commands.prepareWallCurve(inset, gh.id)).toBeDefined()
+})
+
+test.each([-0.75, -0.5])('B9 外凸墙下端 X 为 %s 时改弯、调厚、拉直并回齐', /** x 区分拖斜路径和原位改弯对照 */ (x) => {
+  const { level, registry, store, operations } = session()
+  for (const z of [-3, 0])
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+  const initial = store.getState()
+  const wall = getSceneLevels(initial, registry, level).levelNodes.find(
+    /** 原 CE 从下向上，外推后起点为 H */ (node) => String(node.start) === '0,3' && String(node.end) === '0,0',
+  )!
+  const steps = [initial]
+  const stop = store.subscribe(/** 每次正式发布保留一份快照 */ () => steps.push(store.getState()))
+  expect(operations.commitWallCornerMove(initial, wall.id, -0.5)).toBe(true)
+  expect(operations.commitWallThickness(store.getState(), wall.id, 0.3)).toBe(true)
+  if (x !== -0.5)
+    expect(operations.commitWallJointMove(store.getState(), wall.id, 'start', [x, 3])).toBe(true)
+  const straight = store.getState()
+  /** rise 为目标弓高，按原 ID 核对预览中的接缝及拉直后的正式轮廓 */
+  function bend(rise: number) {
+    const before = store.getState()
+    const edit = createWallCurveValidator(wall.id, before, registry)
+    if (edit.status !== 'ready') throw new Error(edit.reason)
+    const draft = edit.validate(rise)
+    if (draft.status !== 'clear') throw new Error(draft.status)
+    expect(operations.commitWallCurve(before, wall.id, rise)).toBe(true)
+    const plans = getFloorContext(store.getState(), registry).footprints
+    for (const [id, plan] of draft.footprints!) expect(plans.get(id)).toEqual(plan)
+  }
+  bend(0.2)
+  bend(-0.1)
+  const bent = store.getState()
+  const restored = openSceneFile(serializeSceneFile(bent), registry)
+  const commands = createEditorOperations(restored, registry, /** 在原楼层继续调厚 */ () => level)
+  expect(commands.commitWallThickness(restored.getState(), wall.id, 0.24)).toBe(true)
+  const thickness = createWallThicknessValidator(wall.id, bent, registry)
+  if (thickness.status !== 'ready') throw new Error(thickness.reason)
+  const preview = thickness.validateValue(0.24)
+  if (preview.status !== 'clear') throw new Error(preview.status)
+  expect(operations.commitWallThickness(bent, wall.id, 20)).toBe(false)
+  expect(store.getState()).toBe(bent)
+  expect(operations.commitWallThickness(bent, wall.id, 0.24)).toBe(true)
+  const thickened = store.getState()
+  const plans = getFloorContext(thickened, registry).footprints
+  expect(preview.footprints?.size).toBe(3)
+  for (const [id, plan] of preview.footprints!) expect(plans.get(id)).toEqual(plan)
+  expect(thickened).toEqual(restored.getState())
+  expect(thickened.nodes[wall.id]).toEqual({ ...straight.nodes[wall.id], curveOffset: -0.1, thickness: 0.24 })
+  for (const id of Object.keys(straight.nodes))
+    if (id !== wall.id) expect(thickened.nodes[id]).toBe(straight.nodes[id])
+  bend(0)
+  if (x !== -0.5)
+    expect(operations.commitWallJointMove(store.getState(), wall.id, 'start', [-0.5, 3])).toBe(true)
+  expect(operations.commitWallThickness(store.getState(), wall.id, 0.2)).toBe(true)
+  expect(operations.commitWallCornerMove(store.getState(), wall.id, 0.5)).toBe(true)
+  stop()
+  expect(steps).toHaveLength(x === -0.5 ? 9 : 11)
+  expect(store.getState().nodes).toEqual({ ...initial.nodes, [wall.id]: { ...wall, curveOffset: 0 } })
+  expectHistoryRoundTrip(store, steps)
+})
+
+test('B9 外凸墙改弯后移除近端旧削角，保留远端 T 接', /** 手画尖角 G，短臂 GC 同时带有削角和分支分界点 */ () => {
+  const { level, registry, store, operations } = session()
+  const a = [0, -3] as const
+  const b = [4, -3] as const
+  const c = [0, 0] as const
+  const d = [4, 0] as const
+  const f = [4, 3] as const
+  const g = [-16, 0] as const
+  const h = [-0.5, 3] as const
+  const walls = ([[h, g], [g, c], [a, b], [a, c], [b, d], [c, d], [d, f], [f, h]] as const).map(
+    /** 首墙从 H 指向 G，第二面由 G 接到共墙 C */ ([start, end]) =>
+      createWallNode({ parentId: level, start, end, height: 3 }),
+  )
+  expect(store.addNodes(walls).success).toBe(true)
+  const before = store.getState()
+  const gc = walls[1]!.id
+  expect(getFloorContext(before, registry).footprints.get(gc)?.outer).toHaveLength(6)
+  const edit = operations.prepareWallCurve(before, walls[0]!.id)!
+  const draft = edit.shape.numeric.evaluate(1)
+  expect(draft.result.status).toBe('clear')
+  expect(edit.commit(draft.candidate)).toBeNull()
+  const plans = getFloorContext(store.getState(), registry).footprints
+  expect(plans.get(gc)?.outer).toHaveLength(5)
+  for (const side of draft.related!) expect(side.footprint).toEqual(plans.get(side.node.id))
 })
 
 test('B8-1 齐平与内收段共用 T 接，弯曲、反向、拉直保留三面邻墙身份', /** 以两次 Rectangle 建立正式分段，选中 CE 或内收后的 GH */ () => {

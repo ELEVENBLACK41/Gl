@@ -1,7 +1,8 @@
 /** 判断二维轮廓是否为简单环，并返回沿点序的绕向 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { orient2d } from 'robust-predicates'
+import { createSegmentRangeQuery } from './segment-range.js'
 
 type Point = readonly [number, number]
 
@@ -57,6 +58,17 @@ function segmentsIntersect(a: Point, b: Point, c: Point, d: Point) {
 export function getSimpleRingWinding(ring: readonly Point[]) {
   const length = ring.length
   if (length < 3) return 0
+  /* 小轮廓直接比较，长环只精查主轴投影重叠的非相邻边 */
+  const query =
+    length > 32
+      ? createSegmentRangeQuery(
+          ring.map(/** start 与下一点组成第 index 条边 */ (start, index) => ({
+            start,
+            end: ring[(index + 1) % length]!,
+            index,
+          })),
+        )
+      : undefined
   let extreme = ring[0]!
   let direction = 0
   for (const [index, start] of ring.entries()) {
@@ -75,8 +87,15 @@ export function getSimpleRingWinding(ring: readonly Point[]) {
 
     /* 相邻边已检查回折，其余边接触或相交都会破坏简单环 */
     const limit = index === 0 ? length - 1 : length
-    for (let other = index + 2; other < limit; other++) {
-      if (segmentsIntersect(start, end, ring[other]!, ring[(other + 1) % length]!)) return 0
+    if (query) {
+      for (const other of query({ start, end })) {
+        if (other.index <= index + 1 || other.index >= limit) continue
+        if (segmentsIntersect(start, end, other.start, other.end)) return 0
+      }
+    } else {
+      for (let other = index + 2; other < limit; other++) {
+        if (segmentsIntersect(start, end, ring[other]!, ring[(other + 1) % length]!)) return 0
+      }
     }
   }
   return direction

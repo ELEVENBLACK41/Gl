@@ -1,8 +1,17 @@
 /** 验证二维简单环判定的绕向、相交规则和近共线点精度 */
-/* 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { expect, test } from 'vitest'
 import { cornerTurn, getSimpleRingWinding } from '../src/index.js'
+
+test('长环的底边与非相邻短边接触或相交时拒绝，两种绕向一致', /** 长边横跨全部短边，间隔一列形成凹角 */ () => {
+  for (const gap of [1e-9, 0, -1e-9]) {
+    const ring: [number, number][] = [[0, 0], [100, 0]]
+    for (let x = 100; x >= 0; x--) ring.push([x, x === 7 ? gap : 2 + (x % 2)])
+    expect(getSimpleRingWinding(ring)).toBe(gap > 0 ? 1 : 0)
+    expect(getSimpleRingWinding(ring.reverse())).toBe(gap > 0 ? -1 : 0)
+  }
+})
 
 /* 两项乘积相差 2 的负 54 次方，直接相减会丢失方向 */
 test('近共线点保留真实转向，交换端点后符号反转', () => {

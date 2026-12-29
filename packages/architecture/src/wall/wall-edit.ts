@@ -185,15 +185,7 @@ function prepareConnectedCurve(
   ])
   /* T 点的两臂互为邻墙，只补齐未参与编辑的远端节点 */
   const fixed =
-    edit.section?.fixed ?? edit.tee?.fixed ??
-    (edit.step
-      ? links.flatMap(
-          /** farIds 只包含原接缝 */ ({ farIds }) =>
-            farIds.map(/** id 来自当前快照 */ (id) => snapshot.nodes[id]!),
-        )
-      : opposite
-        ? [opposite]
-        : [])
+    edit.section?.fixed ?? edit.tee?.fixed ?? edit.step?.fixed ?? (opposite ? [opposite] : [])
   let obstacles: ReturnType<typeof getFloorPlacementObstacles> | undefined
 
   /** curveOffset 使用精确弓高，所有墙体按新接缝验证通过后才可交给宿主 */
@@ -212,7 +204,8 @@ function prepareConnectedCurve(
       if (relation.connectedWallIds.some(/** id 必须为原邻墙 */ (id) => !ids.has(id)))
         return { status: 'invalid', reason: '拉直后会形成新接点' }
     }
-    if (curveOffset === 0 || edit.section) {
+    /* 外凸直墙首次改弯时重建局部接角，避免两臂沿用原直墙尖角的削角顶点 */
+    if (curveOffset === 0 || edit.section || (edit.step && !wall.curveOffset)) {
       const group = [...changed, ...fixed] as WallNode[]
       footprints = buildJoinedWallPlans(group)
       if (edit.section && checkCurveNeighbors(group, nodesByLevel, footprints))

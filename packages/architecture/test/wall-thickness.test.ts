@@ -1,5 +1,5 @@
 /** 验证独立墙与直弧墙组调厚、平移和端点编辑，候选与同层占用复核不发布文档 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { createSceneStore, type FloorPlanPoint, getFloorContext, NodeRegistry } from '@gl/core'
 import { BaseNodeSchema } from '@gl/core/schema'
@@ -285,6 +285,26 @@ for (const [shape, points] of [
     }
   })
 }
+
+test('千段闭环调厚只更新三面墙，远端异高支墙和撤销重新决定资格', /** 长链两侧交替折转，远端墙身不与主墙直接相连 */ () => {
+  const right = Array.from({ length: 500 }, /** i 为沿 Z 每隔 3 m 的截面序号 */ (_, i) =>
+    [2 + (i % 2) * 0.5, i * 3] as const)
+  const left = right.map(/** 同一截面的左端 */ ([x, z]) => [-x, z] as const)
+  const { store, registry, wall, walls, level } = closedScene([left[0]!, ...right, ...left.slice(1).reverse()])
+  const before = store.getState()
+  const edit = createWallThicknessValidator(wall.id, before, registry)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  const preview = edit.validateValue(0.237)
+  if (preview.status !== 'clear') throw new Error(preview.status)
+  expect(new Set(preview.footprints?.keys())).toEqual(new Set([wall.id, walls[1]!.id, walls.at(-1)!.id]))
+  expect(store.getState()).toBe(before)
+  /* 支墙端点在接点容差内，但不精确重合，索引裁剪时也要保留 */
+  const branch = createWallNode({ parentId: level, start: [0, 1497 + 9e-9], end: [0, 1500], height: 4 })
+  expect(store.addNode(branch).success).toBe(true)
+  expect(createWallThicknessValidator(wall.id, store.getState(), registry).status).toBe('invalid')
+  expect(store.undo()).toBe(true)
+  expect(createWallThicknessValidator(wall.id, store.getState(), registry).status).toBe('ready')
+})
 
 test('A10-2 三角形斜接按实际偏移线计算两面净长', /** 斜边方程 3x - 4z = 0，向内和向外各偏 0.1 m */ () => {
   const { prepare } = closedScene([[0, 0], [4, 0], [4, 3]])

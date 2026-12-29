@@ -252,11 +252,12 @@ function WallSelectionInfo({
   )
 }
 
-/** selection 是原墙，relation 提供墙网信息，tools 共用取点草稿，prepare 仅在直接编辑时调用，thicknessField 仅空闲时可用 */
+/** selection 是原墙，relation 提供墙网信息，tools 共用取点草稿，prepare 仅在直接编辑时调用，thicknessField 仅空闲时可用，movement 按推墙顺序配对邻墙和动作 */
 function WallCurveEditor({
   selection,
   relation,
   linked,
+  movement,
   thicknessField,
   tools,
   prepare,
@@ -265,6 +266,7 @@ function WallCurveEditor({
   relation: ReturnType<typeof getWallIndependence>
   tools: InspectorTools
   linked?: readonly WallNode[]
+  movement?: { neighbors: readonly WallNode[]; labels: readonly string[] }
   thicknessField?: ReactNode
   prepare: () => ReturnType<ReturnType<typeof createEditorOperations>['prepareWallCurve']>
 }) {
@@ -308,6 +310,8 @@ function WallCurveEditor({
     updateNumber(text, confirm)
   }
 
+  /* 空闲时显示整轴联动，进入弯曲后只列本次改弯涉及的邻墙 */
+  const movementInfo = numeric ? undefined : movement
   const offset = current.wall.curveOffset ?? 0
   const field = (
     <div
@@ -373,7 +377,8 @@ function WallCurveEditor({
       preview={false}
       bending={!!numeric}
       curveField={field}
-      linked={linked}
+      linked={movementInfo?.neighbors ?? linked}
+      branchLabels={movementInfo?.labels}
       thicknessField={numeric ? undefined : thicknessField}
     />
   )
@@ -961,6 +966,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               selection={selection}
               relation={relation}
               linked={bend?.status === 'ready' ? bend.neighbors : linkedWalls}
+              movement={roles && linkedWalls && branchLabels ? { neighbors: linkedWalls, labels: branchLabels } : undefined}
               thicknessField={thicknessField}
               tools={tools}
               prepare={

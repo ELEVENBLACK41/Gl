@@ -95,7 +95,15 @@ function thicknessGroup(wall: WallNode, context: ReturnType<typeof getFloorConte
     if (branch.status === 'ready') return { neighbors: branch.neighbors, fixed: [], branch: true }
     return
   }
-  if (corner.step || corner.branched) return
+  /* 外凸弧墙只改两臂近端，远端须带齐短臂 T 点的两面墙和长臂的续墙 */
+  if (corner.step) {
+    if (!wall.curveOffset) return
+    return {
+      neighbors: corner.links.map(/** 按原墙两端取直臂 */ (link) => link.neighbor),
+      fixed: corner.step.fixed, ends: corner.step.fixed, branch: false,
+    }
+  }
+  if (corner.branched) return
   /* getWallCorner 已核对整圈，三角形的两臂直接互接，凹角允许两臂分居主墙两侧 */
   const closed = corner.links[0]!.farIds.length === 1
   const neighbors: WallNode[] = []
@@ -249,7 +257,7 @@ function prepareConnectedThickness(
   const ids = new Set(group.map(/** 排除整组旧墙带，避免新旧接缝互撞 */ (node) => node.id))
   /* 固定链只取与两臂远端相接的墙参与收口，其余边沿用正式轮廓检查净空 */
   const fixedIds = new Set(fixed.map(/** side 保留正式占用 */ (side) => side.id))
-  const ends = simple?.section?.fixed ?? shared?.ends ?? (fixed.length > 2 ? [fixed[0]!, fixed.at(-1)!] : fixed)
+  const ends = simple?.section?.fixed ?? simple?.ends ?? shared?.ends ?? (fixed.length > 2 ? [fixed[0]!, fixed.at(-1)!] : fixed)
   let obstacles: ReturnType<typeof getFloorPlacementObstacles> | undefined
 
   /** candidate 只替换主墙厚度，邻墙原节点参与收口，首次实际拖动时才收集同层障碍 */
