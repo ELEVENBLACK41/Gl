@@ -72,6 +72,13 @@ function thicknessGroup(wall: WallNode, context: ReturnType<typeof getFloorConte
   const { nodesByLevel, footprints } = context
   const original: WallFootprint | undefined = footprints.get(wall.id)
   if (!original?.joinedWallIds) return
+  if (original.arcSectionEnd || wall.arcSectionEnd) {
+    const corner = getWallCorner(wall, nodesByLevel, footprints, 'network', true)
+    if (corner?.section) return {
+      neighbors: corner.links.map(/** 两面同端邻墙只更新接缝 */ (link) => link.neighbor),
+      fixed: corner.section.fixed, branch: false, section: corner.section,
+    }
+  }
   const corner = getWallCorner(
     wall,
     nodesByLevel,
@@ -242,11 +249,12 @@ function prepareConnectedThickness(
   const ids = new Set(group.map(/** 排除整组旧墙带，避免新旧接缝互撞 */ (node) => node.id))
   /* 固定链只取与两臂远端相接的墙参与收口，其余边沿用正式轮廓检查净空 */
   const fixedIds = new Set(fixed.map(/** side 保留正式占用 */ (side) => side.id))
-  const ends = shared?.ends ?? (fixed.length > 2 ? [fixed[0]!, fixed.at(-1)!] : fixed)
+  const ends = simple?.section?.fixed ?? shared?.ends ?? (fixed.length > 2 ? [fixed[0]!, fixed.at(-1)!] : fixed)
   let obstacles: ReturnType<typeof getFloorPlacementObstacles> | undefined
 
   /** candidate 只替换主墙厚度，邻墙原节点参与收口，首次实际拖动时才收集同层障碍 */
   function check(candidate: WallNode): ThicknessResult {
+    if (simple?.section) candidate = { ...candidate, arcSectionEnd: simple.section.endpoint }
     const local = [candidate, ...neighbors]
     const plans = buildJoinedWallPlans([...local, ...ends])
     /* 局部计算可能不含固定墙的另一端，不把它的临时轮廓交给视口 */

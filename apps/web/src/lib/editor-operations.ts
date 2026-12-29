@@ -317,7 +317,7 @@ export function createEditorOperations(
       : validator.validate(input[0], input[1])
     return (
       result?.status === 'clear' &&
-      sceneStore.updateNode(wallId, { thickness: result.candidate.thickness })
+      sceneStore.applyNodeChanges([], [result.candidate]).success
     )
   }
 
@@ -421,7 +421,7 @@ export function createEditorOperations(
           return evaluateOffset(validator.offsetAtPoint(point), point)
         },
       },
-      /** candidate 仅交付弓高，临时锚点不写回墙节点 */
+      /** candidate 只提供弓高，分段端由领域复核，临时锚点不写回墙节点 */
       commit(candidate: PlacementNode) {
         if (candidate === node) return null
         return commitWallCurve(snapshot, wallId, candidate.curveOffset as number)
@@ -436,8 +436,9 @@ export function createEditorOperations(
     const current = sceneStore.getState()
     if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
     const validator = createWallCurveValidator(wallId, current, registry)
-    if (validator.status !== 'ready' || validator.validate(curveOffset).status !== 'clear') return false
-    return sceneStore.updateNode(wallId, { curveOffset })
+    if (validator.status !== 'ready') return false
+    const result = validator.validate(curveOffset)
+    return result.status === 'clear' && sceneStore.applyNodeChanges([], [result.candidate]).success
   }
 
   /** snapshot 锁定手势来源，wallId 与 endpoint 指定活动端，point 是最终落点，join 表示命中了正式墙 */

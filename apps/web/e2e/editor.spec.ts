@@ -2514,6 +2514,60 @@ test('S3-B8-4 Wall 双视口从独立弧墙起笔和落笔', async ({ page }) =>
   await expect(walls).toHaveCount(3)
 })
 
+/** page 重开上一轮的无标记三墙文件，连续修改首段并核对重开后的角色与预览 */
+test('S3-B8-4 子段独立改弯、调厚、拉直后重开仍可弯曲', async ({ page }) => {
+  const rise = 2.5 - Math.sqrt(5)
+  const plan = await openMergeScene(page, {
+    head: { start: [-2, 0], end: [0, -1], curveOffset: rise },
+    tail: { start: [0, -1], end: [2, 0], curveOffset: rise },
+    arm: { start: [0, -1], end: [0, 1.5] },
+  })
+  const target = plan.locator('[data-plan-node-id="head"] path')
+  const panel = page.locator('[data-inspector-node-id="head"]')
+  /** name 是属性名，value 输入米值，核对正式轮廓与预览一致 */
+  async function enter(name: string, value: string) {
+    const before = await target.getAttribute('d')
+    await panel.getByRole('button', { name: new RegExp('^' + name) }).click()
+    const input = panel.getByRole('textbox', { name: name + ' (m)' })
+    await input.fill(value)
+    const draft = name === '弓高' ? plan.locator('[data-plan-placement-preview="valid"] path') : target
+    await expect(draft).toBeAttached()
+    await expect(draft).not.toHaveAttribute('d', before!)
+    const preview = await draft.getAttribute('d')
+    await input.press('Enter')
+    await expect(input).toHaveCount(0)
+    await expect(target).toHaveAttribute('d', preview!)
+  }
+  const middle = await target.evaluate(/** path 将原弧上的非中点投影到屏幕 */ (path) => {
+    const p = new DOMPoint(-1, 1.5 - Math.sqrt(5.25)).matrixTransform((path as SVGPathElement).getScreenCTM()!)
+    return { x: p.x, y: p.y }
+  })
+  await page.mouse.click(middle.x, middle.y)
+  await enter('弓高', '0.15')
+  await enter('厚度', '0.3')
+  await enter('弓高', '0')
+  await expect(target).not.toHaveAttribute('d', /A/)
+  const pending = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 JSON' }).click()
+  const buffer = await readFile(await (await pending).path())
+  const saved = JSON.parse(buffer.toString())
+  expect(saved.nodes.head).toMatchObject({ curveOffset: 0, thickness: 0.3, arcSectionEnd: 'end' })
+  expect(saved.nodes.tail.curveOffset).toBe(rise)
+  expect(saved.nodes.arm.curveOffset).toBeUndefined()
+  page.once('dialog', /** dialog 确认导入当前场景 */ (dialog) => dialog.accept())
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '导入 JSON' }).click()
+  await (await chooser).setFiles({ name: 'section.json', mimeType: 'application/json', buffer })
+  await expect(panel).toHaveCount(0)
+  if (!(await plan.isVisible())) await page.getByRole('button', { name: 'Split' }).click()
+  await target.click()
+  await enter('弓高', '-0.1')
+  await expect(target).toHaveAttribute('d', /A/)
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(target).not.toHaveAttribute('d', /A/)
+  await expect(plan.locator('[data-plan-node-id]')).toHaveCount(3)
+})
+
 /** page 从外凸半米开始，反复跨点时只切换临时墙，取消与一次撤销都恢复原墙 ID */
 test('S3-A9-5 双视口回齐收墙与跨点换墙只提交一次', async ({ page }) => {
   await page.goto('/editor')

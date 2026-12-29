@@ -866,6 +866,90 @@ test('B8-1 齐平与内收段共用 T 接，弯曲、反向、拉直保留三面
   }
 })
 
+test.each([[0, Math.sqrt(5) / 4], [0.2, 0.3295418731803888]])(
+  'B8-4 子段弓高 %s 与尾段 %s 共切，恢复等厚仍保留接缝',
+  /** first 为首段弓高，second 令直弧或异圆双弧在原接点共切 */ (first, second) => {
+    const { registry, store, level, operations } = session()
+    const wall = createWallNode({ parentId: level, height: 4, start: [0, 0], end: [4, 0], curveOffset: 1 })
+    expect(store.addNode(wall).success).toBe(true)
+    expect(operations.commitTwoPointDrawing(wallTool, level, [2, -1], [2, 1])).toBeNull()
+    const tail = Object.values(store.getState().nodes).find(/** 新增子弧 */ (node) => node.id !== wall.id && node.curveOffset)!
+    expect(operations.commitWallCurve(store.getState(), wall.id, first)).toBe(true)
+    expect(operations.commitWallThickness(store.getState(), tail.id, 0.3)).toBe(true)
+    expect(operations.commitWallCurve(store.getState(), tail.id, second)).toBe(true)
+    expect(operations.commitWallThickness(store.getState(), tail.id, 0.2)).toBe(true)
+    const saved = store.getState()
+    expect(openSceneFile(serializeSceneFile(saved), registry).getState()).toEqual(saved)
+  },
+)
+
+test('B8-4 子段均拉直再切首段，原接点只属于切口后段', /** 保留首段原 ID 时不能把弧墙分段端留在新切口 */ () => {
+  const { registry, store, level, operations } = session()
+  const wall = createWallNode({ parentId: level, height: 4, start: [0, 0], end: [4, 0], curveOffset: 1 })
+  expect(store.addNode(wall).success).toBe(true)
+  expect(operations.commitTwoPointDrawing(wallTool, level, [2, -1], [2, 1])).toBeNull()
+  const tail = Object.values(store.getState().nodes).find(/** 找到第二段 */ (node) => node.id !== wall.id && node.curveOffset)!
+  for (const id of [wall.id, tail.id]) expect(operations.commitWallCurve(store.getState(), id, 0)).toBe(true)
+  const before = store.getState()
+  const split = operations.prepareSplit(before, wall.id)!
+  const preview = split.evaluate([1, -0.5], { mode: 'off', step: 0.25 }, 1)
+  expect(split.commit(preview.candidate)).toBeNull()
+  const after = store.getState()
+  const part = Object.values(after.nodes).find(/** 只新增一段 */ (node) => !before.nodes[node.id])!
+  expect(after.nodes[wall.id]!.arcSectionEnd).toBeUndefined()
+  expect(part.arcSectionEnd).toBe('end')
+  expect(operations.commitWallCurve(after, tail.id, 0.2)).toBe(true)
+  const plans = wallDefinition.buildFloorPlans(Object.values(store.getState().nodes))
+  expect(plans.get(part.id)?.joinedWallIds).toContain(wall.id)
+  expect(plans.get(part.id)?.continuations?.get(String(part.start))).toBe(wall.id)
+  expect(openSceneFile(serializeSceneFile(store.getState()), registry).getState()).toEqual(store.getState())
+})
+
+test.each([0, 1])('B8-4 子段 %i 重开后单独改弯、调厚、拉直并恢复', /** index 依次选原墙首段和新增尾段 */ (index) => {
+  const { registry, store, level, operations } = session()
+  const wall = createWallNode({ parentId: level, height: 4, start: [-2, 0], end: [2, 0], curveOffset: 1 })
+  expect(store.addNode(wall).success).toBe(true)
+  const before = store.getState()
+  const joint = [-1, 1.5 - Math.sqrt(5.25)] as const
+  expect(operations.commitTwoPointDrawing(wallTool, level, joint, [-1, 1])).toBeNull()
+  const split = store.getState()
+  const arcs = Object.values(split.nodes).filter(/** 按主墙与新增段分别验收 */ (node) => node.curveOffset)
+  const target = arcs[index] as WallNode
+  const steps = [before, split]
+  for (const [action, value] of [
+    ['curve', 0.2], ['thickness', 0.3], ['curve', 0], ['thickness', 0.237],
+    ['curve', -0.05], ['thickness', 0.2], ['curve', target.curveOffset!],
+    ['thickness', 0.3], ['curve', 0],
+  ] as const) {
+    const current = store.getState()
+    const reopened = openSceneFile(serializeSceneFile(current), registry)
+    const commands = createEditorOperations(reopened, registry, /** 原工作层 */ () => level)
+    const saved = reopened.getState()
+    if (action === 'curve') {
+      const edit = commands.prepareWallCurve(saved, target.id)
+      if (!edit) throw new Error('子段应能继续改弯')
+      const draft = edit.shape.numeric.evaluate(value)
+      expect(draft.result.status).toBe('clear')
+      expect(draft.related).toHaveLength(2)
+      expect(edit.commit(draft.candidate)).toBeNull()
+      const plans = getFloorContext(reopened.getState(), registry).footprints
+      for (const item of draft.related!) expect(item.footprint).toEqual(plans.get(item.node.id))
+      expect(operations.commitWallCurve(current, target.id, value)).toBe(true)
+    } else {
+      expect(commands.commitWallThickness(saved, target.id, value)).toBe(true)
+      expect(operations.commitWallThickness(current, target.id, value)).toBe(true)
+    }
+    const after = store.getState()
+    expect(after).toEqual(reopened.getState())
+    expect(after.nodes[target.id]).toMatchObject({ start: target.start, end: target.end,
+      [action === 'curve' ? 'curveOffset' : 'thickness']: value })
+    for (const id of Object.keys(current.nodes))
+      if (id !== target.id) expect(after.nodes[id]).toBe(current.nodes[id])
+    steps.push(after)
+  }
+  expectHistoryRoundTrip(store, steps)
+})
+
 test.each(['2d', '3d'] as const)('B8-4 Wall 在 %s 从弧身起笔或落笔，按弧长吸附并一次发布', /** view 指定真实墙面命中的来源 */ (view) => {
   const { registry, store, level, operations } = session()
   const wall = createWallNode({ parentId: level, height: 4, start: [-2, 0], end: [2, 0], curveOffset: 1 })

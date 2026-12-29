@@ -228,6 +228,8 @@ export function getWallCorner(
     return floor.find(/** node 按原墙身份匹配 */ (node) => node.id === id) as WallNode
   }
 
+  const sourcePlan: WallFootprint | undefined = footprints.get(wall.id)
+  const sectionEnd = sourcePlan?.arcSectionEnd ?? wall.arcSectionEnd
   const links = []
   for (const id of ids) {
     const neighbor = lookup(id)
@@ -238,11 +240,25 @@ export function getWallCorner(
     const neighborEndpoint = (start ?? end)!
     const fixed = neighborEndpoint === 'start' ? neighbor.end : neighbor.start
     const connected = connections(neighbor)
-    if (!connected || !connected.includes(wall.id) || connected.length > (ids.length >= 4 ? 5 : ids.length === 3 ? 4 : 3)) return
+    if (!connected || !connected.includes(wall.id) || connected.length > (ids.length >= 4 ? 5 : ids.length === 3 || sectionEnd ? 4 : 3)) return
     const farIds = connected.filter(/** other 排除当前主墙 */ (other) => other !== wall.id)
     const link = { neighbor, endpoint, neighborEndpoint, fixed, farIds, farId: farIds[0] } as const
     if (start) links.unshift(link)
     else links.push(link)
+  }
+
+  /* 两个邻居都在同一正式分段端。两段均拉直后还须由另一段标记确认，不能把普通支墙误作子段 */
+  if (allowT && sectionEnd && links.length === 2 && links.every(
+    /** 同端邻居须参与现有正式接缝 */ (link) =>
+      link.endpoint === sectionEnd && sourcePlan?.joinedWallIds?.has(link.neighbor.id),
+  )) {
+    const peer = links.find(/** 另一子段可为原弧，也可已拉直 */ ({ neighbor, neighborEndpoint }) =>
+      neighbor.curveOffset || neighbor.arcSectionEnd === neighborEndpoint)
+    if (peer) {
+      const fixed = links.flatMap(/** 只附带支墙远端收口所需的墙 */ (link) =>
+        link.farIds.filter(/** 排除同端两臂 */ (id) => !ids.includes(id)).map(lookup))
+      return { links, opposite: undefined, section: { endpoint: sectionEnd, fixed } }
+    }
   }
 
   /* 共墙两端分别识别两侧直臂，四格中心另有一条反向续段。只接受已按接点拆开的正式墙 */
@@ -508,10 +524,10 @@ export function getWallCurveCorner(
 ) {
   const corner = getWallCorner(wall, nodesByLevel, footprints, curve, true)
   /* 外凸段的两臂止于不同接点，不能把短臂远端的 T 点当成所选墙的分支 */
-  if (!corner || corner.branched || (corner.links.length === 2 && !corner.opposite && !corner.step))
+  if (!corner || corner.branched || (corner.links.length === 2 && !corner.opposite && !corner.step && !corner.section))
     return { status: 'invalid' as const, reason: '弧墙需要等高、无挂载且接缝完整的墙段' }
 
-  const { links, opposite, step, tee } = corner
+  const { links, opposite, step, tee, section } = corner
   if (step) {
     /* GC 必须沿共墙 CD 方向续接。两臂的远端已经收口，不能借用墙身切点或覆盖其他弧墙组 */
     const short = getWallGeometry(step.short)!
@@ -537,7 +553,7 @@ export function getWallCurveCorner(
   if (!main || (opposite && !back)) return { status: 'invalid' as const, reason: '墙段尺寸无效' }
   /* 沿用直墙接角的单位法向点积容差，两臂还须垂直于对墙，排除斜对边 */
   for (const { neighbor, endpoint } of links) {
-    if (tee?.joints.some(/** 当前端单独按扇区收口 */ (joint) => joint.endpoint === endpoint)) continue
+    if (section || tee?.joints.some(/** 当前端单独按扇区收口 */ (joint) => joint.endpoint === endpoint)) continue
     const side = getWallGeometry(neighbor)
     if (!side) return { status: 'invalid' as const, reason: '邻墙尺寸无效' }
     const [nx, nz] = side.normal
@@ -554,7 +570,7 @@ export function getWallCurveCorner(
       return { status: 'invalid' as const, reason: '固定端弯曲当前仅支持直角 L 接或矩形' }
   }
 
-  return { status: 'ready' as const, links, opposite, step, tee, main }
+  return { status: 'ready' as const, links, opposite, step, tee, section, main }
 }
 
 /** 按有限墙段 a、b 的平面范围排除不可能相接的墙对 */

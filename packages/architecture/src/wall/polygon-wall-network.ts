@@ -515,9 +515,16 @@ export function createWallPolygonChanges(
       if (i === 0) {
         part = { ...wall, end: [...segment.end] }
         if ('stations' in split) part.curveOffset = split.segments[0]!.curveOffset
+        /* 拉直后的接点按端序继承，原终点只归最后一段 */
+        if (wall.arcSectionEnd === 'end' && segments.length > 1) delete part.arcSectionEnd
         replacements.push(part)
       } else {
         part = create({ parentId, height: wallHeight, thickness, ...segment }, wall)
+        if (wall.arcSectionEnd && part.arcSectionEnd) {
+          part = { ...part }
+          delete part.arcSectionEnd
+        }
+        if (wall.arcSectionEnd === 'end' && i === segments.length - 1) part = { ...part, arcSectionEnd: 'end' }
         additions.push(part)
       }
       if ('stations' in split) {

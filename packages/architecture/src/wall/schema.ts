@@ -1,5 +1,5 @@
 /** 定义直墙与独立弧墙共用的节点字段及单墙尺寸约束 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { BaseNodeSchema } from '@gl/core/schema'
 import { z } from 'zod'
@@ -22,6 +22,8 @@ export const WallNodeSchema = BaseNodeSchema.extend({
     sourceId: z.string().min(1),
     count: z.union([z.literal(1), z.literal(2)]),
   }).strict().optional(),
+  /** 子弧独立编辑后保留原分段接点所在端，拉直重开后仍能区分子段与接入支墙 */
+  arcSectionEnd: z.enum(['start', 'end']).optional(),
   /* 有向弦右侧为正，缺省或零表示直墙，单位为米 */
   curveOffset: z.number().optional(),
 }).refine(

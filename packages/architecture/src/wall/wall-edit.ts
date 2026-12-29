@@ -1,5 +1,5 @@
 /** 复用独立墙的编辑与占用检查，生成连接墙固定端弯曲候选 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   CONTACT_TOLERANCE,
@@ -15,7 +15,7 @@ import {
   type SceneSnapshot,
 } from '@gl/core'
 import { createWallNode } from './create.js'
-import { hasUnjoinedCurveContact, wallDefinition } from './definition.js'
+import { checkCurveNeighbors, hasUnjoinedCurveContact, wallDefinition } from './definition.js'
 import { getWallGeometry } from './geometry.js'
 import { buildJoinedWallPlans, joinConnectedCurve, type WallFootprint } from './joins.js'
 import { createWallPolygonChanges, createWallPolygonValidator } from './polygon-wall-network.js'
@@ -143,7 +143,7 @@ export function prepareWallCornerCurve(
     wall.curveOffset || adjacentArc ? 'network' : 'single',
   )
   if (corner.status !== 'ready') return corner
-  const { links, opposite, step, tee, main } = corner
+  const { links, opposite, step, tee, section, main } = corner
 
   /** curveOffset 为有符号弓高，每次都从原弦计算，不吸附或截断精确输入 */
   function plan(curveOffset: number) {
@@ -151,7 +151,8 @@ export function prepareWallCornerCurve(
     const footprint = buildWallCurveFootprint(wall, curveOffset)
     if (!footprint)
       return { status: 'invalid' as const, reason: '当前弓高和墙厚无法生成有效弧墙轮廓' }
-    return { status: 'candidate' as const, candidate: { ...wall, curveOffset }, footprint }
+    const candidate = { ...wall, curveOffset, ...(section && { arcSectionEnd: section.endpoint }) }
+    return { status: 'candidate' as const, candidate, footprint }
   }
 
   const center = original?.arcBand?.midpoint ?? main.center
@@ -162,6 +163,7 @@ export function prepareWallCornerCurve(
     opposite,
     step,
     tee,
+    section,
     plan,
     center,
     length: main.length,
@@ -183,7 +185,7 @@ function prepareConnectedCurve(
   ])
   /* T 点的两臂互为邻墙，只补齐未参与编辑的远端节点 */
   const fixed =
-    edit.tee?.fixed ??
+    edit.section?.fixed ?? edit.tee?.fixed ??
     (edit.step
       ? links.flatMap(
           /** farIds 只包含原接缝 */ ({ farIds }) =>
@@ -209,7 +211,12 @@ function prepareConnectedCurve(
       const relation = getWallIndependence(candidate, nodesByLevel, original)
       if (relation.connectedWallIds.some(/** id 必须为原邻墙 */ (id) => !ids.has(id)))
         return { status: 'invalid', reason: '拉直后会形成新接点' }
-      footprints = buildJoinedWallPlans([...changed, ...fixed])
+    }
+    if (curveOffset === 0 || edit.section) {
+      const group = [...changed, ...fixed] as WallNode[]
+      footprints = buildJoinedWallPlans(group)
+      if (edit.section && checkCurveNeighbors(group, nodesByLevel, footprints))
+        return { status: 'invalid', reason: '子段接角无解或墙面穿插，请调整弓高' }
       /* 局部重建不一定包含固定墙的另一端，不向预览返回截断的远端轮廓 */
       for (const side of fixed) footprints.set(side.id, original.get(side.id)!)
     } else {
