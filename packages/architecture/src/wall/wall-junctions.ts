@@ -188,6 +188,18 @@ function singleEnd(source: WallNode, point: FloorPlanPoint) {
   }
 }
 
+/** joint 为贯通轴端，dx、dz 指向背面，left 与 right 分别按自身半厚定位背角 */
+function straightArmCorners(joint: FloorPlanPoint, dx: number, dz: number, left: WallNode, right: WallNode) {
+  /** wall 的背角只沿法向偏移，等厚两臂共用一个点 */
+  function corner(wall: WallNode): FloorPlanPoint {
+    return [joint[0] + dx * wall.thickness / 2, joint[1] + dz * wall.thickness / 2]
+  }
+  const point = corner(left)
+  const other = corner(right)
+  /* 不同半厚在楼层坐标下可能落在同一点，避免给端盖插入零长边 */
+  return { point, other: point[0] === other[0] && point[1] === other[1] ? point : other }
+}
+
 /** wall 是正式主墙，nodesByLevel 与 footprints 来自同一快照，curve 区分接型，allowT 仅供固定端改弯识别正式分支 */
 export function getWallCorner(
   wall: WallNode,
@@ -267,7 +279,7 @@ export function getWallCorner(
       if (back && (Math.abs(depth(back)) > tolerance ||
           forward * ((back.fixed[0] - joint[0]) * nz - (back.fixed[1] - joint[1]) * nx) >= 0)) return
       /** a、b 从公共端射出，按背向弧墙的扇区求两条直墙偏移线交点 */
-      function sector(a: typeof arms[number], b: typeof arms[number]): FloorPlanPoint {
+      function sector(a: typeof arms[number], b: typeof arms[number]) {
         const first = getWallGeometry(a.neighbor)!
         const second = getWallGeometry(b.neighbor)!
         const x = (a.fixed[0] - joint[0]) / first.length
@@ -278,11 +290,12 @@ export function getWallCorner(
         const h = first.halfThickness
         const k = second.halfThickness
         if (Math.abs(cross) <= 1e-10)
-          return [joint[0] - forward * z * (h + k) / 2, joint[1] + forward * x * (h + k) / 2]
-        return [joint[0] + (x * k + u * h) / cross, joint[1] + (z * k + v * h) / cross]
+          return straightArmCorners(joint, -forward * z, forward * x, a.neighbor, b.neighbor)
+        const point: FloorPlanPoint = [joint[0] + (x * k + u * h) / cross, joint[1] + (z * k + v * h) / cross]
+        return { point, other: point }
       }
-      const point = sector(left, back ?? right)
-      joints.push({ endpoint, left, right, back, point, other: back ? sector(back, right) : point })
+      const { point, other } = sector(left, back ?? right)
+      joints.push({ endpoint, left, right, back, point, other: back ? sector(back, right).other : other })
     }
     /* 两侧远端须直接相遇或通过正式对墙闭合，四格的同轴余段还要闭合另外两个房间 */
     const [first, second] = joints
@@ -371,14 +384,16 @@ export function getWallCorner(
     }
     const left = x * nx + z * nz > 0 ? shared : arm
     const right = left === shared ? arm : shared
-    /* 两面直墙之间的扇区角点。齐平时求偏移直线交点，内收时沿贯通轴法向取平均半厚 */
+    /* 齐平时两臂共用偏移线交点，内收时沿贯通轴保留各自墙厚 */
     const h = shared.neighbor.thickness / 2
     const k = arm.neighbor.thickness / 2
-    const offset = Math.sign(toward) * (h + k) / 2
-    const point: FloorPlanPoint = flush
+    const directionSign = Math.sign(toward)
+    const point: FloorPlanPoint | undefined = flush
       ? [joint[0] + (x * k + u * h) / Math.abs(cross), joint[1] + (z * k + v * h) / Math.abs(cross)]
-      : [joint[0] + z * offset, joint[1] - x * offset]
-    return { links, opposite: undefined, tee: { joints: [{ endpoint, left, right, point, other: point, back: undefined }], fixed } }
+      : undefined
+    const corners = point ? { point, other: point }
+      : straightArmCorners(joint, z * directionSign, -x * directionSign, left.neighbor, right.neighbor)
+    return { links, opposite: undefined, tee: { joints: [{ endpoint, left, right, ...corners, back: undefined }], fixed } }
   }
 
   /* 按主墙起点、终点排序，不能将同端分支或单侧续接解释成 U 形 */

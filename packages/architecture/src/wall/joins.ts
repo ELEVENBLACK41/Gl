@@ -470,7 +470,7 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
   )
     return false
   if (hasOverlappingDirections(group)) return false
-  const corners: FloorPlanPoint[] = []
+  const corners: (FloorPlanPoint | undefined)[] = []
   for (const [i, a] of group.entries()) {
     if (a.triangleCorner) {
       corners.push(a.triangleCorner)
@@ -482,9 +482,10 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
     const cross = ax * bz - az * bx
     const [x, z] = a.point
     if (Math.abs(cross) <= 1e-10) {
-      /* 反向共线采用同侧墙厚的中线 */
-      const thickness = (a.halfThickness + b.halfThickness) / 2
-      corners.push([x - az * thickness, z + ax * thickness])
+      /* 等厚时共用同一顶点以合并贯通侧，异厚时保留各自平端，在接点形成台阶 */
+      corners.push(a.halfThickness === b.halfThickness
+        ? [x - az * a.halfThickness, z + ax * a.halfThickness]
+        : undefined)
       continue
     }
     /* 相邻墙边线交点，外侧扇区使用负向交点 */
@@ -512,8 +513,8 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
   }
 
   for (const [i, end] of group.entries()) {
-    const left = corners[i]!
-    const right = corners[(i + corners.length - 1) % corners.length]!
+    const left = corners[i] ?? end.ring[end.atStart ? 3 : 1]!
+    const right = corners[(i + corners.length - 1) % corners.length] ?? end.ring[end.atStart ? 0 : 2]!
     /* 每面墙分到两条扇区边，分界经过共同端点，墙体轮廓可独立拾取 */
     setCorner(end, true, left, right, end.point)
   }
@@ -722,25 +723,35 @@ export function joinConnectedCurve(
       (left.point[0] + right.point[0]) / 2,
       (left.point[1] + right.point[1]) / 2,
     ]
-    /** link 指向直臂，a、b 为原方向的右、左面角点，分界经过弧端中点 */
-    function closeArm(link: typeof joint.left, a: FloorPlanPoint, b: FloorPlanPoint) {
+    /** link 指向直臂，a、b 为右、左面角点，step 为厚臂背面到薄臂的台阶 */
+    function closeArm(link: typeof joint.left, a: FloorPlanPoint, b: FloorPlanPoint, step?: FloorPlanPoint) {
       const id = link.neighbor.id
       const original = plans.get(id)!
       const edge = original.sideEdges![1]!
-      /* 只重建靠 T 点的三个顶点，远端即使还有分支也保留原接缝 */
+      /* 弧端中点可能偏离轴端，两臂从薄墙背角到中点共用接缝，厚墙独自补齐台阶 */
       const start = link.neighborEndpoint === 'start'
+      const cap = [middle]
+      if (step) {
+        const rear = link === joint.left ? joint.point : joint.other
+        if ((start ? b : a) === rear) cap.unshift(step)
+        else cap.push(step)
+      }
       const outer = start
-        ? [a, ...original.outer.slice(1, edge + 1), b, middle]
-        : [original.outer[0]!, a, middle, b, ...original.outer.slice(edge + 1)]
-      sides.set(id, { outer, sideEdges: [0, start ? edge : 3] })
+        ? [a, ...original.outer.slice(1, edge + 1), b, ...cap]
+        : [original.outer[0]!, a, ...cap, b, ...original.outer.slice(edge + 1)]
+      sides.set(id, { outer, sideEdges: [0, start ? edge : 2 + cap.length] })
       neighbors.get(id)!.add(wall.id)
       neighbors.get(wall.id)!.add(id)
     }
+    const seam = !joint.back && joint.point !== joint.other
+      ? (joint.left.neighbor.thickness < joint.right.neighbor.thickness ? joint.point : joint.other)
+      : undefined
     for (const [link, hit, point] of [
       [joint.left, left, joint.point],
       [joint.right, right, joint.other],
     ] as const)
-      closeArm(link, hit.lineFace < 0 ? hit.point : point, hit.lineFace > 0 ? hit.point : point)
+      closeArm(link, hit.lineFace < 0 ? hit.point : point, hit.lineFace > 0 ? hit.point : point,
+        seam === point ? undefined : seam)
     if (joint.back) {
       const reverse = joint.back.neighborEndpoint !== joint.endpoint
       closeArm(joint.back, reverse ? joint.other : joint.point, reverse ? joint.point : joint.other)

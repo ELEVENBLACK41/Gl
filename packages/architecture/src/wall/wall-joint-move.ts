@@ -62,7 +62,7 @@ export function prepareWallJointMove(
   for (const source of affected) {
     if (source.height !== wall.height || nodesByLevel.get(source.id)?.length) return
     const plan: WallFootprint | undefined = footprints.get(source.id)
-    if (!plan?.arcBand && !hasFullFaces(source, plan, true)) return
+    if (!plan?.arcBand && !hasFullFaces(source, plan)) return
     if (moving.has(source.id)) {
       const links = getWallIndependence(source, nodesByLevel, footprints).connectedWallIds
       if (links.some(/** id 不得来自墙身或未解析的接缝 */ (id) => !plan?.joinedWallIds?.has(id)))
@@ -139,7 +139,7 @@ export function prepareWallJointMove(
       /* 弧墙由同一轮偏移弧采样检查内半径、收口和回折，直墙才检查两条纵边 */
       if (
         !plan.arcBand &&
-        (getSimpleRingWinding(plan.outer) !== 1 || !hasFullFaces(candidate, plan, true))
+        (getSimpleRingWinding(plan.outer) !== 1 || !hasFullFaces(candidate, plan))
       )
         return { status: 'invalid' as const, reason: '墙面净长不足，无法保留接角' }
       if (moving.has(candidate.id)) {

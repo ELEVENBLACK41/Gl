@@ -1,5 +1,5 @@
 /** 用凸多边形分离轴判定楼层占地相交，支持凹形和内孔 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import earcut, { flatten } from 'earcut'
 import { cornerTurn } from '../geometry/simple-ring.js'
@@ -116,12 +116,13 @@ function axisRange(ring: FloorPlanRing, axis: 0 | 1) {
   return [min, max] as const
 }
 
-/* 将 ring 相对 origin 投影到单位轴 (nx, nz)，使投影区间沿用米制接触容差 */
-function project(ring: FloorPlanRing, origin: FloorPlanPoint, nx: number, nz: number) {
+/** 将 ring 投影到边 origin → end 的单位法线 (nx, nz)，区间沿用米制接触容差 */
+function project(ring: FloorPlanRing, origin: FloorPlanPoint, end: FloorPlanPoint, nx: number, nz: number) {
   let min = Infinity
   let max = -Infinity
   for (const [x, z] of ring) {
-    const value = (x - origin[0]) * nx + (z - origin[1]) * nz
+    /* 边的两个端点投影均为零，归一化舍入不能把剖分片的共顶点变成穿透 */
+    const value = x === end[0] && z === end[1] ? 0 : (x - origin[0]) * nx + (z - origin[1]) * nz
     min = Math.min(min, value)
     max = Math.max(max, value)
   }
@@ -197,8 +198,8 @@ function separated(base: ConvexPart, other: ConvexPart) {
     if (length > 0) {
       const nx = -dz / length
       const nz = dx / length
-      const first = project(ring, a, nx, nz)
-      const second = project(other.ring, a, nx, nz)
+      const first = project(ring, a, b, nx, nz)
+      const second = project(other.ring, a, b, nx, nz)
       if (!boundary && !other.boundary) {
         if (!overlaps(first, second)) return true
       } else {

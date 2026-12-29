@@ -359,7 +359,7 @@ test('A10-3 直交和斜交 T/X 逐墙调厚，临时交点不生成新 ID', /**
   }
 })
 
-test('A10-3 T 接异厚背面共点，支墙两侧各自接入对应墙面', /** 左段加厚到 0.30 m，右段和支墙仍为 0.20 m */ () => {
+test('A10-3 T 接异厚背面保留台阶，支墙两侧各自接入对应墙面', /** 左段加厚到 0.30 m，右段和支墙仍为 0.20 m */ () => {
   const { wall, walls, prepare } = branchScene(true, 'T')
   const validate = prepare()
   expect(validate('A', [0, 4]).status).toBe('invalid')
@@ -368,17 +368,21 @@ test('A10-3 T 接异厚背面共点，支墙两侧各自接入对应墙面', /**
   const left = result.footprints.get(wall.id)!.outer
   const stem = result.footprints.get(walls[1]!.id)!.outer
   const right = result.footprints.get(walls[2]!.id)!.outer
-  for (const ring of [left, right]) expect(ring).toContainEqual([0, -0.125])
+  expect(left).toContainEqual([0, expect.closeTo(-0.15, 12)])
+  expect(right).toContainEqual([0, -0.1])
   for (const ring of [left, stem]) expect(ring).toContainEqual([-0.1, expect.closeTo(0.15, 12)])
   for (const ring of [right, stem]) expect(ring).toContainEqual([0.1, 0.1])
 })
 
-test('A10-3 T 接只在另一段背面新增穿透也须拒绝，回拖可恢复', /** 障碍位于右段，左段向外拖动 */ () => {
+test('A10-3 异厚 T 接只拦截真实台阶内的障碍，回拖可恢复', /** 薄墙背面留空，厚墙接点附近仍须检查碰撞 */ () => {
   const { store, level, prepare } = branchScene(true, 'T')
   const block = createBlockNode({ parentId: level, position: [1, 0, -0.115], size: [0.01, 1, 0.01] })
   expect(store.addNode(block).success).toBe(true)
+  expect(prepare()('B', [0, -0.05]).status).toBe('clear')
+  const corner = createBlockNode({ parentId: level, position: [-0.02, 0, -0.14], size: [0.01, 1, 0.01] })
+  expect(store.addNode(corner).success).toBe(true)
   const validate = prepare()
-  expect(validate('B', [0, -0.05])).toMatchObject({ status: 'conflict', nodeId: block.id })
+  expect(validate('B', [0, -0.05])).toMatchObject({ status: 'conflict', nodeId: corner.id })
   expect(validate('B', [0, -0.01]).status).toBe('clear')
 })
 
@@ -566,13 +570,14 @@ test('A10-6 斜墙直接使用目标厚度，不经过方向或位移反算', /*
   expect(store.getState()).toBe(before)
 })
 
-test('A10-6 数值和圆点共同拒绝邻墙背面穿透，回改后接缝一致', /** 左墙加厚影响 T 接右段的背面 */ () => {
+test('A10-6 数值和圆点共同拒绝台阶处穿透，回改后接缝一致', /** 障碍位于左段背面的新增占地内 */ () => {
   const { store, registry, wall, level } = branchScene(true, 'T')
-  const block = createBlockNode({ parentId: level, position: [1, 0, -0.115], size: [0.01, 1, 0.01] })
+  const block = createBlockNode({ parentId: level, position: [-0.02, 0, -0.14], size: [0.01, 1, 0.01] })
   expect(store.addNode(block).success).toBe(true)
   const edit = createWallThicknessValidator(wall.id, store.getState(), registry)
   if (edit.status !== 'ready' || !edit.validateValue) throw new Error('缺少连接墙精确输入')
   expect(edit.validateValue(0.3)).toMatchObject({ status: 'conflict', nodeId: block.id })
+  expect(edit.validate('B', [0, -0.05])).toMatchObject({ status: 'conflict', nodeId: block.id })
   const valid = edit.validateValue(0.237)
   expect(valid.status).toBe('clear')
   expect(valid).toEqual(edit.validate('B', [0, -(0.237 - 0.2) / 2]))

@@ -1010,6 +1010,30 @@ function sharedRectangles(): WallNode[] {
   ]
 }
 
+test('B8-2 弧形共墙推移经过异厚台阶时两臂只共边', /** 弧端中点偏离轴端，厚臂背角形成凹轮廓 */ () => {
+  const walls = sharedRectangles()
+  walls[0]!.curveOffset = -0.5
+  walls[1]!.thickness = 0.08
+  const move = prepare(...walls)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  expect(move.validate(-0.2).status).toBe('clear')
+})
+
+test('B8-2 厚度尾差不能让旋转共墙的弧端接缝消失', /** 两臂半厚偏移后的背角在楼层坐标中重合 */ () => {
+  const walls = sharedRectangles()
+  walls[0]!.curveOffset = -0.5
+  walls[1]!.thickness += Number.EPSILON
+  const c = Math.cos(0.53)
+  const s = Math.sin(0.53)
+  for (const wall of walls) {
+    for (const key of ['start', 'end'] as const) {
+      const [x, z] = wall[key]
+      wall[key] = [x * c - z * s, z * c + x * s]
+    }
+  }
+  expect(buildJoinedWallPlans(walls).get('main')?.joinedWallIds?.size).toBe(4)
+})
+
 test('B8-2 异厚共墙重建接缝，开口与斜臂分别限制改弯和平推', /** 反转端序并交换墙序，核对同端直臂与远端闭合 */ () => {
   for (const reverse of [false, true]) {
     const walls = sharedRectangles()
@@ -1030,6 +1054,8 @@ test('B8-2 异厚共墙重建接缝，开口与斜臂分别限制改弯和平推
     const curved = walls.map(/** 仅替换弓高 */ (wall) => wall.id === 'main' ? result.candidate : wall)
     const plans = buildJoinedWallPlans(curved)
     expect(plans.get('main')?.joinedWallIds?.size).toBe(4)
+    expect(plans.get('bottom')!.outer).toContainEqual([4, -0.15])
+    expect(plans.get('eastBottom')!.outer).toContainEqual([4, -0.1])
     for (const wall of curved) expect(plans.get(wall.id)).toEqual(result.footprints!.get(wall.id))
     expect(prepare(...curved).status).toBe('ready')
     expect(bend(walls.filter(/** 去掉一侧对墙 */ (wall) => wall.id !== 'east')).status).toBe('invalid')
@@ -1431,15 +1457,15 @@ test('A7 整边共墙按原 ID 只动五面，方向和枚举顺序不改变两�
   }
 })
 
-test('A7 异厚横墙的连续侧收口随接点平移', /** T 接背面使用原两侧半厚的平均值，不能误判为截短 */ () => {
+test('A7 异厚横墙的台阶随接点平移', /** T 接背面各自保持原半厚，不能误判为截短 */ () => {
   const walls = sharedRectangles()
   walls[1]!.thickness = 0.25
   const move = prepare(...walls)
   if (move.status !== 'ready') throw new Error(move.reason)
   const result = move.validate(0.5)
   if (result.status !== 'clear') throw new Error(result.reason)
-  for (const id of ['bottom', 'eastBottom'])
-    expect(result.footprints.get(id)!.outer).toContainEqual([3.5, -0.1125])
+  expect(result.footprints.get('bottom')!.outer).toContainEqual([3.5, -0.125])
+  expect(result.footprints.get('eastBottom')!.outer).toContainEqual([3.5, -0.1])
   expect(move.validate(3.81).status).toBe('invalid')
 })
 

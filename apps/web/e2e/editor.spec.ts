@@ -3081,6 +3081,45 @@ test('S3-A10-5 异厚矩形双视口连续编辑保持选中，按步撤销重�
   }
 })
 
+/** page 复现四格左下、左上外墙分别加厚，检查相邻薄段的实际轮廓 */
+test('S3-A10-4 四格外墙异厚台阶只出现在接点，横竖墙均保持等厚', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    AB: { start: [-4, -3], end: [0, -3] },
+    BC: { start: [0, -3], end: [4, -3] },
+    DE: { start: [-4, 0], end: [0, 0] },
+    EF: { start: [0, 0], end: [4, 0] },
+    GH: { start: [-4, 3], end: [0, 3] },
+    HI: { start: [0, 3], end: [4, 3] },
+    AD: { start: [-4, -3], end: [-4, 0] },
+    DG: { start: [-4, 3], end: [-4, 0] },
+    BE: { start: [0, -3], end: [0, 0] },
+    EH: { start: [0, 3], end: [0, 0] },
+    CF: { start: [4, -3], end: [4, 0] },
+    FI: { start: [4, 0], end: [4, 3] },
+  })
+  for (const [id, neighbor, dimension] of [['DG', 'AD', 'width'], ['AB', 'BC', 'height']] as const) {
+    const target = plan.locator(`[data-plan-node-id="${id}"] path`)
+    const thin = plan.locator(`[data-plan-node-id="${neighbor}"] path`)
+    const original = await thin.getAttribute('d')
+    const before = await target.getAttribute('d')
+    await target.click()
+    const panel = page.locator(`[data-inspector-node-id="${id}"]`)
+    await panel.getByRole('button', { name: /^厚度/ }).click()
+    const input = panel.getByRole('textbox', { name: '厚度 (m)' })
+    await input.fill('0.9')
+    await expect(target).not.toHaveAttribute('d', before!)
+    await expect(thin).toHaveAttribute('d', original!)
+    const preview = await target.getAttribute('d')
+    await input.press('Enter')
+    await expect(target).toHaveAttribute('d', preview!)
+    await expect(thin).toHaveAttribute('d', original!)
+    expect(await target.evaluate(/** path 的局部包围盒按墙向读取厚度 */ (path, key) =>
+      (path as SVGPathElement).getBBox()[key], dimension)).toBeCloseTo(0.9, 5)
+    await page.getByRole('button', { name: '撤销', exact: true }).click()
+    await expect(target).toHaveAttribute('d', before!)
+  }
+})
+
 /** page 选中两个矩形共用的 CD，核对两侧收口、对墙、取消和单步历史 */
 test('S3-A10-4 共墙双侧调厚，七个 ID 保持不变', async ({ page }) => {
   const plan = await openMergeScene(page, {
@@ -3165,7 +3204,7 @@ test('S3-A10-4 短墙可以独立调厚，异厚时保留短墙并说明原因',
 })
 
 for (const shape of ['T', 'X'] as const) {
-  /** page 用正式分段从两侧调厚左段，右段只在 T 接背面有异厚过渡 */
+  /** page 用正式分段从两侧调厚左段，同轴右段的两侧墙面均保持原位 */
   test(`S3-A10-3 ${shape} 分支调厚只改目标段，取消与撤销恢复接缝`, async ({ page }) => {
     const plan = await openMergeScene(page, {
       left: { start: [-4, 0], end: [0, 0] },
@@ -3201,11 +3240,8 @@ for (const shape of ['T', 'X'] as const) {
       const preview = await outlines()
       expect(preview.left).not.toBe(original.left)
       expect(preview.down).not.toBe(original.down)
-      if (shape === 'T') expect(preview.right).not.toBe(original.right)
-      else {
-        expect(preview.right).toBe(original.right)
-        expect(preview.up).not.toBe(original.up)
-      }
+      expect(preview.right).toBe(original.right)
+      if (shape === 'X') expect(preview.up).not.toBe(original.up)
       if (view === plan) await page.keyboard.press('Escape')
       await page.mouse.up()
       if (view === scene) {

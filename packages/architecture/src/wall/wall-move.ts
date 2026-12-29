@@ -53,27 +53,18 @@ function fitsCorner(length: number, thickness: number) {
   return length > wallJunctionTolerance && length >= thickness - rounding
 }
 
-/** 核对 wall 的两条纵边，footprint 中被限长截短的斜角不能当成完整墙面，shared 允许异厚 T 接背面过渡 */
-export function hasFullFaces(wall: WallNode, footprint?: WallFootprint, shared = false) {
+/** 核对 wall 的两条纵边，footprint 中被限长截短的斜角不能当成完整墙面，异厚接点也须保持本墙半厚 */
+export function hasFullFaces(wall: WallNode, footprint?: WallFootprint) {
   const axis = getWallGeometry(wall)
   if (!axis || footprint?.sideEdges?.length !== 2) return false
   const [nx, nz] = axis.normal
   const half = axis.halfThickness
-  const { outer, sideEdges, curveWallId } = footprint
-  /** point 为纵边角点，joint 是对应轴端，sign 指定墙面。异厚 T 接背面在轴端法线上共用平均半厚 */
+  /** point 为纵边角点，joint 是对应轴端，sign 指定墙面 */
   function fitsFace(point: FloorPlanPoint, joint: FloorPlanPoint, sign: number) {
     const x = point[0] - joint[0]
     const z = point[1] - joint[1]
     const offset = -sign * (x * nx + z * nz)
-    if (Math.abs(offset - half) <= wallJunctionTolerance) return true
-    if (!shared || offset <= 0 || Math.abs(x * nz - z * nx) > wallJunctionTolerance) return false
-    /* 弧端 T 接的分界点在端盖上，用本端额外的封边识别 */
-    if (curveWallId && (joint === wall.start ? outer.length > sideEdges[1]! + 2 : sideEdges[1]! > 2))
-      return true
-    return outer.some(
-      /** 直墙分支的接缝经过真实轴端，普通 L 接不含这个顶点 */ (vertex) =>
-        vertex[0] === joint[0] && vertex[1] === joint[1],
-    )
+    return Math.abs(offset - half) <= wallJunctionTolerance
   }
   for (const [index, edge] of footprint.sideEdges.entries()) {
     const from = footprint.outer[edge]!
@@ -379,7 +370,7 @@ export function prepareWallCornerMove(
     sharedJoins &&
     [wall, ...neighbors, ...fixed].some(
       /** source 的原墙面若已截短，推移会改变未参与写入的对边 */ (source) =>
-        !(sharedCurve && source === wall) && !hasFullFaces(source, footprints.get(source.id), true),
+        !(sharedCurve && source === wall) && !hasFullFaces(source, footprints.get(source.id)),
     )
   )
     return cut
@@ -496,9 +487,8 @@ export function prepareWallCornerMove(
       if (curved || sharedJoins || corner?.chain) {
         /* 补墙改变了原 T 接，按候选的精确端点复核实际接缝，未动的远端继续核对原轮廓 */
         if (segment && (moving.has(candidate.id) || additions.includes(candidate))) {
-          /* 共墙回齐允许异厚 T 接背面过渡，手动切段仍按完整纵边检查 */
           if (
-            !hasFullFaces(candidate, footprint, !cut) ||
+            !hasFullFaces(candidate, footprint) ||
             !hasSegmentJoins(candidate, local, footprint.joinedWallIds)
           )
             return { status: 'invalid' as const, reason: '连接墙过短或接角不完整' }
@@ -510,7 +500,7 @@ export function prepareWallCornerMove(
           !ids ||
           ids.size !== footprint.joinedWallIds?.size ||
           [...ids].some(/** id 必须仍在同一接缝 */ (id) => !footprint.joinedWallIds?.has(id)) ||
-          (sharedJoins && !footprint.arcBand && !hasFullFaces(candidate, footprint, true))
+          (sharedJoins && !footprint.arcBand && !hasFullFaces(candidate, footprint))
         )
           return {
             status: 'invalid' as const,

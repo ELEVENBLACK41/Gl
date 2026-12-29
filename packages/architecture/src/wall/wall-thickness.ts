@@ -144,7 +144,7 @@ function sharedThicknessGroup(
       node.height !== wall.height ||
       (affected && node.curveOffset && (node !== wall || direct.size < 4)) ||
       nodesByLevel.get(id)?.length ||
-      (!plan.arcBand && !hasFullFaces(node, plan, true))
+      (!plan.arcBand && !hasFullFaces(node, plan))
     )
       return
     for (const other of links) component.add(other)
@@ -273,7 +273,7 @@ function prepareConnectedThickness(
         !plan ||
         (!branch &&
           !plan.arcBand &&
-          (!hasFullFaces(node, plan, !!shared) || getSimpleRingWinding(plan.outer) !== 1))
+          (!hasFullFaces(node, plan) || getSimpleRingWinding(plan.outer) !== 1))
       )
         return { status: 'invalid', reason: '墙面净长不足，无法保持完整接角' }
       const volume = wallDefinition.getFloorPlacementVolume(node, plan)!

@@ -1,5 +1,5 @@
 /** 用测试节点验证楼层占用契约、双向碰撞和吸附后的实际轮廓 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
 
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
@@ -280,6 +280,19 @@ test('多边形双向判定凹角、穿越、重合与高度分离', () => {
   expectBoth(elbow, strip, 'conflict')
   expectBoth(elbow, { ...elbow, id: 'copy' }, 'conflict')
   expectBoth(elbow, { ...strip, minY: 1, maxY: 2 }, 'clear')
+})
+
+test('凹环剖分后的共顶点不得因投影舍入产生穿透', /** 真实台阶轮廓，两片只沿斜边接触 */ () => {
+  const a = solid('a', [
+    [-0.1, -0.04], [4.2, -0.04], [4.149634737779424, 0.07], [4.04862834452064, 0.04], [0.1, 0.04],
+  ])
+  const b = solid('b', [
+    [4.2, -0.1], [8.1, -0.1], [7.9, 0.1], [4.250641131038208, 0.1], [4.149634737779424, 0.07], [4.2, -0.04],
+  ])
+  expectBoth(a, b, 'clear')
+  expectBoth(a, solid('overlap', b.footprint.outer.map(
+    /** 将右侧占地左移 1 mm，真实穿透仍须拒绝 */ ([x, z]) => [x - 0.001, z],
+  )), 'conflict')
 })
 
 /* 边长略大于容差的方块完全位于 L 形内部，跨越剖分对角线时不能被当成两次贴边 */

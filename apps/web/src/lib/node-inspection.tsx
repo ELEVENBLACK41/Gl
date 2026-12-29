@@ -807,6 +807,10 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         : '墙体平移'
   const segmentIssue =
     corner?.status === 'invalid' && 'blockedId' in corner ? corner.reason : undefined
+  /* 可改弯的外墙也需显示异厚短墙的回齐限制 */
+  const segmentNotice = segmentIssue && (
+    <p className="break-all border-t border-border p-3 text-muted-foreground">{segmentIssue}</p>
+  )
   const branchLabels =
     segment && corner.middle
       ? ['起点邻段固定', '终点邻段固定', '起点连接墙', '终点连接墙']
@@ -950,18 +954,21 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     planActionAnchor: selection.center,
     editor: canBend
       ? /** tools 提供当前编辑会话 */ (tools) => (
-          /** 独立墙和固定端墙组共用精确弓高编辑 */
-          <WallCurveEditor
-            selection={selection}
-            relation={relation}
-            linked={bend?.status === 'ready' ? bend.neighbors : linkedWalls}
-            thicknessField={thicknessField}
-            tools={tools}
-            prepare={
-              /** 直接编辑时按正式快照准备校验器 */ () =>
-                operations.prepareWallCurve(levels.snapshot, wall.id)
-            }
-          />
+          <>
+            {segmentNotice}
+            {/* 独立墙和固定端墙组共用精确弓高编辑 */}
+            <WallCurveEditor
+              selection={selection}
+              relation={relation}
+              linked={bend?.status === 'ready' ? bend.neighbors : linkedWalls}
+              thicknessField={thicknessField}
+              tools={tools}
+              prepare={
+                /** 直接编辑时按正式快照准备校验器 */ () =>
+                  operations.prepareWallCurve(levels.snapshot, wall.id)
+              }
+            />
+          </>
         )
       : undefined,
     wallMove: {
@@ -1012,11 +1019,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               弓高 {(selection.wall.curveOffset ?? 0).toFixed(3)} m · {reason ?? '松手确认'}
             </p>
           )}
-          {segmentIssue && (
-            <p className="break-all border-t border-border p-3 text-muted-foreground">
-              {segmentIssue}
-            </p>
-          )}
+          {segmentNotice}
           {validator?.status === 'invalid' && !relation.hasAttachments && !segmentIssue && (
             <p className="border-t border-border p-3 text-muted-foreground">{validator.reason}</p>
           )}
