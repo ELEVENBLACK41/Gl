@@ -1,5 +1,5 @@
 /** 管理绘制工具的取点、光标、确认与取消 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import type { PlanPoint } from '@gl/viewer-web'
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useState } from 'react'
@@ -20,7 +20,7 @@ export type PolygonPointValidator = (
   shape?: DrawingTool['shape'],
 ) =>
   | { kind: 'append'; warning?: string }
-  | { kind: 'close' | 'borrowed-close'; segments?: readonly DrawingSegment[] }
+  | { kind: 'close' | 'borrowed-close'; segments?: readonly DrawingSegment[]; outlines?: readonly (readonly PlanPoint[])[] }
   | { kind: 'split-close'; segments: readonly DrawingSegment[] }
   | { kind: 'invalid'; reason: string }
 
@@ -63,6 +63,14 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
     () => drawTool && createDrawToolCursor(drawTool.gridStep, drawTool.shape === 'polygon'),
     [drawTool],
   )
+  const targets = useMemo(
+    /** 只有单墙支持接入曲线，多边形和矩形继续使用直线目标 */
+    () => {
+      if (!drawTool || !wallBodies || drawTool.shape === 'line') return wallBodies
+      return new Map([...wallBodies].filter(/** 排除自定义路径 */ ([, body]) => !body.path))
+    },
+    [drawTool, wallBodies],
+  )
   useLayoutEffect(
     /* 只更新快照候选，已经确认的顶点保持原坐标 */
     () => {
@@ -72,7 +80,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
         drawTool?.shape === 'polygon' && vertices.length >= 3
           ? (firstCorner ?? undefined)
           : undefined,
-        enabled ? wallBodies : undefined,
+        enabled ? targets : undefined,
         vertices[1],
         firstCorner && validatePolygonPoint
           ? /* 用共享点列和已吸附的 point 生成一次判定，供两个视口订阅 */
@@ -80,7 +88,7 @@ export function useNodeDrawing<DrawTool extends DrawingTool>(
           : undefined,
       )
     },
-    [cursor, drawTool, wallEndpoints, wallBodies, firstCorner, vertices, validatePolygonPoint],
+    [cursor, drawTool, wallEndpoints, targets, firstCorner, vertices, validatePolygonPoint],
   )
   const onEscape = useEffectEvent(
     /* 有取点时先丢弃草稿，再次按下才退出绘制工具 */

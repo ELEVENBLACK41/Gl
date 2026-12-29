@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 /**
  * 此文件为 DrawToolCursor 组件及其状态管理的实现，提供绘制工具的光标显示和网格吸附功能。
  */
@@ -32,6 +32,11 @@ const badgeLift = 36
 
 export interface DrawingBody extends DrawingSegment {
   height: number
+  /** 非直线目标由构件提供真实中点和沿路径的投影 */
+  path?: {
+    midpoint: PlanPoint
+    project: (point: PlanPoint, step?: number) => PlanPoint | null
+  }
 }
 
 export interface DrawingEndpoint {
@@ -131,9 +136,11 @@ export function createDrawToolCursor(step: number, polygon = false) {
         const hit = distance.pickSurface(/* id 必须属于当前楼层的正式墙 */ (id) => targets.has(id))
         const target = hit && targets.get(hit.nodeId)
         if (hit && target) {
-          const projected = projectToSegmentInterior(hit.point, target.start, target.end)
+          const projected = target.path
+            ? target.path.project(hit.point, grid ? step : undefined)
+            : projectToSegmentInterior(hit.point, target.start, target.end)
           if (projected) {
-            point = grid ? snapAlongSegment(projected, target.start, target.end, step) : projected
+            point = grid && !target.path ? snapAlongSegment(projected, target.start, target.end, step) : projected
             if (point === target.start || point === target.end) {
               /* 沿墙档位落在端头时沿用正式端点及其方形标记 */
               endpoint =
@@ -214,8 +221,8 @@ export function createDrawToolCursor(step: number, polygon = false) {
     if (bodies !== wallBodies) {
       midpoints = []
       for (const [nodeId, wall] of wallBodies ?? []) {
-        const segment = measurePlanSegment(wall.start, wall.end)
-        if (segment) midpoints.push({ nodeId, point: segment.center, height: wall.height })
+        const point = wall.path?.midpoint ?? measurePlanSegment(wall.start, wall.end)?.center
+        if (point) midpoints.push({ nodeId, point, height: wall.height })
       }
       bodies = wallBodies
     }

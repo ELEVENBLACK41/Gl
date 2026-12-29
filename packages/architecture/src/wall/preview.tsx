@@ -1,6 +1,7 @@
 /** 按楼层局部墙段绘制二维墙带与三维轻量预览 */
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
+import type { FloorPlanPoint } from '@gl/core'
 import type {} from '@react-three/fiber'
 import { useMemo } from 'react'
 import { Path, Shape, Vector2 } from 'three'
@@ -11,22 +12,24 @@ import type { WallSegment } from './geometry.js'
 /* 预览不参与楼层拾取 */
 function skipRaycast() {}
 
-/* segments 提供有向中心线，thickness 与 height 以米计，view 和 color 由宿主提供 */
+/** segments 提供有向中心线，outlines 是接入后的实算轮廓，thickness 与 height 以米计，view 和 color 由宿主提供 */
 export function WallPreview({
   segments,
+  outlines,
   thickness = defaultWallThickness,
   height,
   view,
   color,
 }: {
   segments: readonly WallSegment[]
+  outlines?: readonly (readonly FloorPlanPoint[])[]
   thickness?: number
   height: number
   view: '2d' | '3d'
   color: string
 }) {
-  const parts = getWallPreviewParts(segments, thickness)
-  if (!parts.length) return null
+  const parts = outlines ? [] : getWallPreviewParts(segments, thickness)
+  if (!outlines && !parts.length) return null
 
   if (view === '2d') {
     const centerline = segments
@@ -38,6 +41,9 @@ export function WallPreview({
     return (
       <g pointerEvents="none" aria-hidden="true" fill={color}>
         <g opacity={0.35}>
+          {outlines?.map(/** outer 为分段后单面新墙的楼层轮廓 */ (outer, index) => (
+            <path key={index} data-wall-join-preview="" d={`M${outer.join('L')}Z`} />
+          ))}
           {parts.map(
             /* 墙带与空腔均绕局部中心旋转，SVG 正角与三维绕 Y 轴方向相反 */
             ({ center, rotation, length, depth, opening }, index) => (
@@ -63,6 +69,17 @@ export function WallPreview({
 
   return (
     <group>
+      {outlines?.map(/** outer 与平面预览复用同一组接角坐标 */ (outer, index) => {
+        const [x, z] = outer[0]!
+        const shape = new Shape(outer.map(/** 转为局部坐标，保留远坐标精度 */ ([u, v]) => new Vector2(u - x, z - v)))
+        return (
+          <mesh key={index} position={[x, 0, z]} rotation={[-Math.PI / 2, 0, 0]} raycast={skipRaycast}>
+            {/* 按支墙的折线端盖拉伸，预览不写深度 */}
+            <extrudeGeometry args={[shape, { depth: height, bevelEnabled: false }]} />
+            <meshLambertMaterial color={color} transparent opacity={0.4} depthTest={false} depthWrite={false} />
+          </mesh>
+        )
+      })}
       {parts.map(
         /* part 提供楼层局部位置和拼接后的实体尺寸 */
         (part, index) => (

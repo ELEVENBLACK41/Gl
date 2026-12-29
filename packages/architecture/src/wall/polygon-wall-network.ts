@@ -12,20 +12,41 @@ import {
 } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import { type CreateWallNodeInput, createWallNode, defaultWallThickness } from './create.js'
-import { wallDefinition } from './definition.js'
+import { checkCurveNeighbors, wallDefinition } from './definition.js'
 import { buildRectangleWallSegments } from './draft.js'
 import { getWallGeometry, type WallSegment } from './geometry.js'
 import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
 import { buildPolygonWallSegments, planWallPolygonClosure } from './polygon.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
-import { getWallCurveFootprint } from './wall-curve.js'
+import { getWallCurveFootprint, getWallCurveFrame, projectToWallCurve, type WallCurveFootprint } from './wall-curve.js'
 import {
   hasShortPart,
-  type planWallCurveSplit,
+  planWallCurveSplit,
   planWallIntersections,
+  wallJunctionTolerance,
   uncoveredRectangleEdge,
   wallJunctionSegments,
 } from './wall-junctions.js'
+
+type DrawingLevel = {
+  height: number
+  nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>
+}
+
+type SnapBody = WallSegment & {
+  height: number
+  path?: {
+    midpoint: FloorPlanPoint
+    project: (point: FloorPlanPoint, step?: number) => FloorPlanPoint | null
+  }
+}
+
+/** wall 为本层目标，plan 为正式轮廓，level 限定 Wall 工具可接入的独立等高弧墙 */
+function drawingArc(wall: WallNode, plan?: WallFootprint | null, level?: DrawingLevel) {
+  if (!level || !wall.curveOffset || wall.height !== level.height ||
+      plan?.curveWallId || level.nodesByLevel.get(wall.id)?.length) return
+  return getWallCurveFootprint(wall)?.curve
+}
 
 interface WallPlan {
   /* segments 保留绘制边供预览量测，insertions 为交点切开后的正式新墙 */
@@ -46,20 +67,39 @@ export function collectWallEndpoints(
   return collectWallSnapTargets(nodes, levelId, footprints).endpoints
 }
 
-/** 从 nodes 提取 levelId 的直墙吸附目标，footprints 中的弧墙暂不提供接墙吸附 */
+/** 从 nodes 提取 levelId 的正式吸附目标，footprints 提供接型，level 只由绘墙会话传入 */
 export function collectWallSnapTargets(
   nodes: Iterable<Readonly<BaseNode>>,
   levelId: string | null,
   footprints?: ReadonlyMap<string, FloorPlanPolygon>,
+  level?: DrawingLevel,
 ) {
   const endpoints: { nodeId: string; point: FloorPlanPoint; height: number }[] = []
-  const bodies = new Map<string, { start: FloorPlanPoint; end: FloorPlanPoint; height: number }>()
+  const bodies = new Map<string, SnapBody>()
   for (const node of nodes) {
     if (!levelId || node.parentId !== levelId || node.type !== WallNodeSchema.shape.type.value)
       continue
     /* 光标会从墙身两端推导直线中点和投影，不能向它提供空弦 */
     const plan: WallFootprint | undefined = footprints?.get(node.id)
-    if ((node as WallNode).curveOffset || plan?.arcBand || plan?.curveWallId) continue
+    const wall = node as WallNode
+    const curve = drawingArc(wall, plan, level)
+    if (curve) {
+      const { start, end, height } = wall
+      bodies.set(wall.id, { start, end, height, path: {
+        midpoint: curve.midpoint,
+        /** point 为实际墙面命中，step 沿有向弧长取整，端盖不作为弧身接点 */
+        project(point, step) {
+          const hit = projectToWallCurve(curve, point)
+          if (!hit || hit.t === 0 || hit.t === 1) return null
+          if (!step) return hit.point
+          const station = Math.round(hit.station / step) * step
+          if (station <= 0 || station >= curve.length) return hit.point
+          return getWallCurveFrame(curve, station / curve.length)?.point ?? null
+        },
+      } })
+      continue
+    }
+    if (wall.curveOffset || plan?.arcBand || plan?.curveWallId) continue
     const { start, end, height } = WallNodeSchema.parse(node)
     bodies.set(node.id, { start, end, height })
     endpoints.push(
@@ -169,6 +209,7 @@ export function createWallPolygonValidator(
     registry: NodeRegistry
     height: number
     thickness?: number
+    nodesByLevel?: DrawingLevel['nodesByLevel']
     footprints?: ReadonlyMap<string, FloorPlanPolygon>
   },
 ) {
@@ -176,20 +217,25 @@ export function createWallPolygonValidator(
   const thickness = placement?.thickness ?? defaultWallThickness
   const walls = new Map<string, WallNode>()
   const curveRings: FloorPlanPolygon['outer'][] = []
-  const obstacles: { bounds: ReturnType<typeof getAxisAlignedBounds>; curveWall: boolean }[] = []
+  const drawing = placement?.nodesByLevel && { height: placement.height, nodesByLevel: placement.nodesByLevel }
+  const arcs: { wall: WallNode; curve: WallCurveFootprint['curve']; bounds: ReturnType<typeof getAxisAlignedBounds> }[] = []
+  /* 导入文件允许任意合法 ID，预览编号不能占用同层节点已有的名字 */
+  const reserved = new Set<string>()
+  const obstacles: { id: string; bounds: ReturnType<typeof getAxisAlignedBounds>; curveWall: boolean }[] = []
   for (const node of nodes) {
     if (node.parentId !== levelId) continue
+    if (node.id.startsWith('draft_')) reserved.add(node.id)
     if (node.type === WallNodeSchema.shape.type.value) {
-      /* 弧带只参与占用复核，绝不把弦送入直墙接角、借墙或分段 */
+      /* 弧墙单独处理，空弦不参与直墙接角、借墙或分段 */
       const footprint: WallFootprint | null | undefined = placement?.footprints?.get(node.id) ?? getWallCurveFootprint(node as WallNode)
       /* 单弧组整组按实际轮廓参与碰撞，不向直墙网络提供可分段或借用的边 */
       if (footprint?.arcBand || footprint?.curveWallId) {
+        const bounds = getAxisAlignedBounds({ footprint, minY: 0, maxY: 1 })
+        const curve = drawingArc(node as WallNode, footprint, drawing)
+        if (curve) arcs.push({ wall: node as WallNode, curve, bounds })
         /* 续接判定用原轴端的平截面，斜接缝中点没有端点语义 */
         curveRings.push(footprint.curveWallId ? wallDefinition.floorplan(node as WallNode)[0]!.outer : footprint.outer)
-        obstacles.push({
-          bounds: getAxisAlignedBounds({ footprint, minY: 0, maxY: 1 }),
-          curveWall: true,
-        })
+        obstacles.push({ id: node.id, bounds, curveWall: true })
         continue
       }
       /* 首段沿用原墙 ID，保留快照中的扩展字段，几何计算使用校验后的墙体参数 */
@@ -197,9 +243,28 @@ export function createWallPolygonValidator(
     } else {
       const volume = placement?.registry.get(node.type)?.getFloorPlacementVolume?.(node)
       if (volume && volume.levelId === levelId)
-        obstacles.push({ bounds: getAxisAlignedBounds(volume), curveWall: false })
+        obstacles.push({ id: node.id, bounds: getAxisAlignedBounds(volume), curveWall: false })
     }
   }
+  /** segment 只允许一端接入一面独立弧墙，原弧永远不进入直线分段器 */
+  function connectArc(segment: WallSegment) {
+    if (!drawing) return
+    let connection
+    for (const { wall, curve, bounds } of arcs) {
+      for (const key of ['start', 'end'] as const) {
+        const [x, z] = segment[key]
+        if (x < bounds.x[0] || x > bounds.x[1] || z < bounds.z[0] || z > bounds.z[1]) continue
+        const hit = projectToWallCurve(curve, segment[key])
+        if (!hit || hit.distance > wallJunctionTolerance) continue
+        if (connection) return { reason: '一次只能接入一个弧身点' }
+        const split = planWallCurveSplit(wall, [segment[key]], drawing.nodesByLevel)
+        if (split.kind === 'invalid') return { reason: split.reason }
+        connection = { split, segment: { ...segment, [key]: split.segments[0]!.end } }
+      }
+    }
+    return connection
+  }
+
   const endpoints = new Map<string, WallNode[]>()
   const contacts = new Map<string, FloorPlanPoint[]>()
   /* 按需复用正式轮廓的接点识别，旧墙内部尚未拆成节点的接点也参与寻邻 */
@@ -257,7 +322,7 @@ export function createWallPolygonValidator(
       plan,
       /* input 沿用正式尺寸，source 只标记旧墙的后续段，局部编号不消耗正式 ID */
       (input, source) => {
-        while (walls.has(`draft_${index}`)) index++
+        while (reserved.has(`draft_${index}`) || drawing?.nodesByLevel.has(`draft_${index}`)) index++
         const id = `draft_${index++}`
         if (source) sources.set(id, source)
         return WallNodeSchema.parse({
@@ -271,6 +336,15 @@ export function createWallPolygonValidator(
     for (const wall of replacements) network.set(wall.id, wall)
     const candidates = [...network.values(), ...additions]
     const after = buildJoinedWallPlans(candidates)
+    const host = plan.splits.find(/** 仅弧墙切分记录原弧长区间 */ (split) => 'stations' in split)?.wall
+    let outlines: FloorPlanPolygon['outer'][] | undefined
+    if (host && drawing) {
+      /* 正式墙与临时子弧用同一份三墙收口。整组同时检查，避免支墙穿过弧的另一侧 */
+      if (!after.get(host.id)?.curveWallId || checkCurveNeighbors(candidates, drawing.nodesByLevel, after))
+        return 'curve'
+      outlines = additions.filter(/** 只绘制本次新增的直臂 */ (node) => !sources.has(node.id))
+        .map(/** 原弧仍在场景中，折线端盖覆盖新接缝 */ (node) => after.get(node.id)?.outer ?? wallDefinition.floorplan(node)[0]!.outer)
+    }
     /* 开放多边形可以暂留普通冲突，但不能让它遮住后续弧墙的禁止接入 */
     let conflict = false
     if (pending.size) {
@@ -315,7 +389,8 @@ export function createWallPolygonValidator(
       const bounds = getAxisAlignedBounds(volume)
       /* 同层墙沿用直墙的单位高度，Block 等构件仍按真实高度复核 */
       const planar = curveRings.length ? { ...bounds, y: [0, 1] as const } : bounds
-      for (const { bounds: other, curveWall } of obstacles) {
+      for (const { id, bounds: other, curveWall } of obstacles) {
+        if (id === host?.id) continue
         if (conflict && !curveWall) continue
         if (!overlapsFloorVolumes(curveWall ? planar : bounds, other)) continue
         /* 旧墙拆分或邻墙收口都可能缩小原有占地，新画的墙始终独立检查 */
@@ -335,7 +410,7 @@ export function createWallPolygonValidator(
         conflict = true
       }
     }
-    return conflict
+    return conflict || (outlines && { outlines })
   }
 
   /* points 是已接受的角点，point 是吸附落点，shape 决定候选墙段的生成方式 */
@@ -380,6 +455,9 @@ export function createWallPolygonValidator(
         ({ start, end }) => ({ start: corners.get(start) ?? start, end: corners.get(end) ?? end }),
       )
     }
+    const connection = shape === 'line' && arcs.length ? connectArc(segments[0]!) : undefined
+    if (connection?.reason !== undefined) return { kind: 'invalid' as const, reason: connection.reason }
+    if (connection) segments = [connection.segment]
     const pending = new Set<WallNode>()
     let joins = false
     for (const wall of walls.values()) {
@@ -395,10 +473,12 @@ export function createWallPolygonValidator(
     }
     const changes = planWallIntersections(segments, walls.values(), curveRings, thickness)
     if (changes.kind === 'invalid') return changes
-    const plan = { segments, insertions: changes.insertions, splits: changes.splits }
+    const splits = connection ? [...changes.splits, connection.split] : changes.splits
+    const plan = { segments, insertions: changes.insertions, splits }
     const conflict = hasConflict(plan, pending)
+    if (typeof conflict === 'object') return { kind: 'close' as const, ...plan, ...conflict }
     if (conflict === 'curve')
-      return { kind: 'invalid' as const, reason: '暂不支持接入或穿过弧墙' }
+      return { kind: 'invalid' as const, reason: connection ? '弧墙接角无解、余段过短或墙体穿插' : '暂不支持接入或穿过弧墙' }
     if (conflict) {
       /* 开放草稿的端面会随下一条边收口，允许继续取点，正式闭合时再拦截 */
       if (result?.kind === 'append' && !joins)

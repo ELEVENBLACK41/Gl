@@ -5,6 +5,7 @@ import {
   checkFloorPlacement,
   createSceneStore,
   getFloorContext,
+  intersectArcBand,
   NodeRegistry,
   validateSceneDocument,
 } from '@gl/core'
@@ -25,8 +26,11 @@ import {
   createWallPolygonChanges,
   createWallPolygonValidator,
   getWallIndependence,
+  planWallMerge,
   wallDefinition,
 } from '../src/index.js'
+import { getWallCurveFrame, getWallCurveGeometry } from '../src/wall/wall-curve.js'
+import { planWallCurveSplit } from '../src/wall/wall-junctions.js'
 
 /* ends 提供各墙终点和可选墙厚，用正式快照同时生成显示轮廓和查询输入 */
 function createCorner(...ends: [x: number, z: number, thickness?: number][]) {
@@ -524,6 +528,128 @@ test('B3-2 单弧变双弧后原墙同步更新，接缝延伸部分参与摆放
   expect(checkFloorPlacement(block, after, registry).status).toBe('conflict')
   expect(store.updateNode(second!.id, { height: 2 })).toBe(false)
   expect(store.getState()).toBe(after)
+})
+
+/** parentId 为同层墙组，t 是原弧的弧长比例，direction 决定直墙接入侧，slant 为沿切向的偏移 */
+function splitCurveTee(parentId: string, t: number, direction: number, slant = 0) {
+  const wall = createWallNode({ parentId, height: 3, start: [0, 0], end: [4, 0], curveOffset: 1 })
+  const curve = getWallCurveGeometry(wall, wall.curveOffset)!
+  const { point, tangent, normal } = getWallCurveFrame(curve, t)!
+  const split = planWallCurveSplit(wall, [point], new Map())
+  if (split.kind !== 'ready') throw new Error(split.reason)
+  const start = split.segments[0]!.end
+  const end = [
+    start[0] + normal[0] * direction + tangent[0] * slant,
+    start[1] + normal[1] * direction + tangent[1] * slant,
+  ] as const
+  const changes = createWallPolygonChanges(parentId, 3, { segments: [{ start, end }], splits: [split] })
+  const [branch, tail] = changes.additions
+  return { wall, changes, head: changes.replacements[0]!, tail: tail!, branch: branch!, normal }
+}
+
+test('B8-4 同圆子弧中点和非中点接入直墙，两侧共缝且可整组提交重开', /** 接入端分别朝圆内、圆外，含斜接与反向存储 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  for (const [t, direction, slant] of [[0.5, 2, 0], [0.25, -2, 0.6], [0.7, 2, -0.7]] as const) {
+    const { wall, changes, head, tail, branch, normal } = splitCurveTee(box.parentId, t, direction, slant)
+    const store = createSceneStore(snapshot, registry)
+    expect(store.addNode(wall).success).toBe(true)
+    const before = store.getState()
+    expect(store.applyNodeChanges(changes.additions, changes.replacements).success).toBe(true)
+    const after = store.getState()
+    const plans = wallDefinition.buildFloorPlans([head, tail, branch])
+    expect(wallDefinition.buildFloorPlans([branch, tail, head])).toEqual(plans)
+    const first = plans.get(head.id)!
+    const second = plans.get(tail.id)!
+    const side = plans.get(branch.id)!
+    const back = branch.start.map(/** value 为公共切点坐标，背面保留原弧半厚 */ (value, i) =>
+      value - Math.sign(direction) * normal[i]! * wall.thickness / 2)
+    expect(side.sideEdges).toEqual([0, 2])
+    expect(side.outer).toHaveLength(5)
+    const tip = side.outer.at(-1)!
+    expect(tip[0]).toBeCloseTo(back[0]!, 11)
+    expect(tip[1]).toBeCloseTo(back[1]!, 11)
+    for (const plan of [first, second]) {
+      expect(plan.outer).toContain(tip)
+      expect(plan.outer.filter(/** 与直墙精确共用一条边 */ (p) => side.outer.includes(p))).toHaveLength(2)
+      expect(plan.arcBand?.ends).toBeDefined()
+      expect(intersectArcBand(plan.arcBand!, 3, [tip[0], 4, tip[1]], [0, -1, 0])).toBeCloseTo(1)
+    }
+    for (const plan of [first, second, side]) expect(plan.joinedWallIds?.size).toBe(2)
+    const reopened = validateSceneDocument(JSON.parse(JSON.stringify(after)), registry)
+    if (!reopened.success) throw reopened.error
+    expect(getFloorContext(reopened.data, registry).footprints).toEqual(plans)
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(before)
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(after)
+    for (const mask of [1, 2, 4, 7]) {
+      const reversed = [head, tail, branch].map(/** 单独反转一条或全部墙，保持实际弧线 */ (node, i) =>
+        mask & (1 << i) ? { ...node, start: node.end, end: node.start, curveOffset: -(node.curveOffset ?? 0) } : node)
+      expect(createSceneStore(snapshot, registry).addNodes(reversed).success).toBe(true)
+    }
+  }
+})
+
+test('B8-4 直臂尖端和余下的弧墙均有真实占用，空弦不占用', /** 从弧外侧接入，背角位于内弧，探针跨入端盖与退到净空分别验证 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const { head, tail, branch } = splitCurveTee(box.parentId, 0.5, -2)
+  const store = createSceneStore(snapshot, registry)
+  expect(store.addNodes([head, tail, branch]).success).toBe(true)
+  for (const [x, z, status] of [
+    [2, -0.91, 'conflict'], [2, -0.89, 'clear'], [2, 0, 'clear'],
+    [1, -0.7912878474779199, 'conflict'], [3, -0.7912878474779199, 'conflict'],
+  ] as const) {
+    const probe = createBlockNode({ parentId: box.parentId, position: [x, 0, z], size: [0.002, 1, 0.002] })
+    expect(checkFloorPlacement(probe, store.getState(), registry).status).toBe(status)
+  }
+})
+
+test('B8-4 薄直臂斜接时两条端缝仍须完整', /** 直臂半厚为弧墙的一半，近侧交点稍越过公共切点 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const { head, tail, branch } = splitCurveTee(box.parentId, 0.5, 1, 1)
+  const store = createSceneStore(snapshot, registry)
+  expect(store.addNodes([head, tail, { ...branch, thickness: 0.1 }]).success).toBe(true)
+})
+
+test('B8-4 直臂远端的直通记录不能因弧端收口丢失', /** 交换合并的保留墙，两种顺序都应保持弧端接缝 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const { head, tail, branch } = splitCurveTee(box.parentId, 0.5, 2)
+  const next = createWallNode({ parentId: box.parentId, height: 3, start: branch.end, end: [2, 2] })
+  const store = createSceneStore(snapshot, registry)
+  expect(store.addNodes([head, tail, branch, next]).success).toBe(true)
+  for (const [keep, remove] of [[branch, next], [next, branch]] as const)
+    expect(planWallMerge(keep.id, remove.id, store.getState(), registry).status).toBe('clear')
+})
+
+test('B8-4 弧端接入不能挤掉支墙远端剩余纵边', /** 远端锐角已用尽一侧净长，即便整体仍是简单环也应拒绝 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const { head, tail, branch } = splitCurveTee(box.parentId, 0.5, 0.5)
+  const next = createWallNode({ parentId: box.parentId, height: 3, start: branch.end, end: [2.1, 1.5] })
+  const store = createSceneStore(snapshot, registry)
+  expect(store.addNodes([head, tail, { ...branch, thickness: 0.1 }, next]).success).toBe(false)
+})
+
+test('B8-4 不连续、过短、相切或异高的三墙接角不能提交或加载', /** 同一切点也要核对圆弧和真实墙面 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const { head, tail, branch } = splitCurveTee(box.parentId, 0.5, 2)
+  const near = splitCurveTee(box.parentId, 0.02, 2)
+  const crossing = splitCurveTee(box.parentId, 0.5, 2, 4)
+  for (const group of [
+    [head, { ...tail, curveOffset: tail.curveOffset! * 0.9 }, branch],
+    [head, { ...tail, thickness: 0.3 }, branch],
+    [head, tail, { ...branch, height: 4 }],
+    [head, tail, { ...branch, end: [3, -1] }],
+    [head, tail, { ...branch, end: [2, -0.95] }],
+    [near.head, near.tail, near.branch],
+    [crossing.head, crossing.tail, crossing.branch],
+  ] as const) {
+    const store = createSceneStore(snapshot, registry)
+    const before = store.getState()
+    expect(store.addNodes(group).success).toBe(false)
+    expect(store.getState()).toBe(before)
+    const nodes = { ...before.nodes, ...Object.fromEntries(group.map(/** 原样构造加载文件 */ (node) => [node.id, node])) }
+    expect(validateSceneDocument({ ...before, nodes }, registry).success).toBe(false)
+  }
 })
 
 test('B8-3 手画短段换向后保留台阶和接缝，远坐标厚度尾差不生成零长边', /** 两个错台方向均在旋转后平移 10 km */ () => {

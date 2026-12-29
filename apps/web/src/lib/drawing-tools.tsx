@@ -1,5 +1,5 @@
 /** 组装 Web 宿主的绘制工具、卡片外观和预览组件 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   buildPolygonWallSegments,
@@ -64,6 +64,7 @@ export const rectangleTool = {
 
 /* first 和 opposite 分别为单墙起点与实时吸附终点，display 沿用楼层高度和视口配色 */
 function SingleWallPreview({
+  candidate,
   first,
   opposite,
   renderMeasurements,
@@ -75,7 +76,7 @@ function SingleWallPreview({
     <>
       {renderGuides?.(first, opposite)}
       {/* 单段与矩形共用墙体预览 */}
-      <WallPreview segments={[segment]} {...display} />
+      <WallPreview segments={[segment]} outlines={candidate?.kind === 'close' ? candidate.outlines : undefined} {...display} />
       {renderMeasurements?.(segment)}
     </>
   )

@@ -2454,6 +2454,66 @@ test('S3-B8-3 外凸和内收短段改弯后保留原 ID，拉直并恢复厚度
   }
 })
 
+/** page 从两个视口分别确认弧顶和非中点接入，检查预览、单步历史及原墙身份 */
+test('S3-B8-4 Wall 双视口从独立弧墙起笔和落笔', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    host: { start: [-3, 0], end: [3, 0], curveOffset: 1, height: 4 },
+  })
+  const scene = page.getByLabel('3D 视图')
+  const canvas = scene.locator('canvas').first()
+  const host = plan.locator('[data-plan-node-id="host"] path')
+  const walls = plan.locator('[data-plan-node-id] path')
+  const preview = plan.locator('[data-wall-join-preview]')
+  const original = await host.getAttribute('d')
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  await tool.click()
+  /** x 和 z 是工作层中的米制坐标 */
+  async function move(x: number, z: number) {
+    const point = await host.evaluate(/** path 提供楼层坐标到屏幕坐标的变换 */ (path, coords) => {
+      const p = new DOMPoint(...coords).matrixTransform((path as SVGPathElement).getScreenCTM()!)
+      return { x: p.x, y: p.y }
+    }, [x, z])
+    await page.mouse.move(point.x, point.y)
+    return point
+  }
+  const first = await move(-1.5, 4 - Math.sqrt(25 - 1.5 ** 2))
+  await page.mouse.click(first.x, first.y)
+  await move(-1.5, 1.5)
+  await expect(preview).toHaveCount(1)
+  await expect(walls).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(preview).toHaveCount(0)
+  await expect(host).toHaveAttribute('d', original!)
+  await page.mouse.click(first.x, first.y)
+  const end = await move(-1.5, 1.5)
+  await expect(preview).toHaveCount(1)
+  await page.mouse.click(end.x, end.y)
+  await expect(walls).toHaveCount(3)
+  await expect(host).not.toHaveAttribute('d', original!)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(walls).toHaveCount(1)
+  await expect(host).toHaveAttribute('d', original!)
+  await tool.click()
+  const start = await move(0, 1.5)
+  await page.mouse.click(start.x, start.y)
+  const top = { x: 245, y: 375 }
+  await canvas.hover({ position: top })
+  await expect(preview).toHaveCount(1)
+  await canvas.click({ position: top })
+  await expect(walls).toHaveCount(3)
+  await page.keyboard.press('Escape')
+  const pending = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 JSON' }).click()
+  const saved = JSON.parse(await readFile(await (await pending).path(), 'utf8'))
+  expect(saved.nodes.host.end).toEqual([0, -1])
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(host).toHaveAttribute('d', original!)
+  await page.getByRole('button', { name: '重做', exact: true }).click()
+  await expect(walls).toHaveCount(3)
+})
+
 /** page 从外凸半米开始，反复跨点时只切换临时墙，取消与一次撤销都恢复原墙 ID */
 test('S3-A9-5 双视口回齐收墙与跨点换墙只提交一次', async ({ page }) => {
   await page.goto('/editor')

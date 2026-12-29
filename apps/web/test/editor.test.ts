@@ -1,7 +1,7 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
 /* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
-import { createWallCurveValidator, createWallNode, createWallPolygonValidator, type WallNode, wallDefinition } from '@gl/architecture'
+import { collectWallSnapTargets, createWallCurveValidator, createWallNode, createWallPolygonValidator, type WallNode, wallDefinition } from '@gl/architecture'
 import {
   CONTACT_TOLERANCE,
   checkFloorPlacement,
@@ -864,6 +864,95 @@ test('B8-1 齐平与内收段共用 T 接，弯曲、反向、拉直保留三面
     expect(getFloorContext(store.getState(), registry).footprints).toEqual(getFloorContext(before, registry).footprints)
     expectHistoryRoundTrip(store, steps)
   }
+})
+
+test.each(['2d', '3d'] as const)('B8-4 Wall 在 %s 从弧身起笔或落笔，按弧长吸附并一次发布', /** view 指定真实墙面命中的来源 */ (view) => {
+  const { registry, store, level, operations } = session()
+  const wall = createWallNode({ parentId: level, height: 4, start: [-2, 0], end: [2, 0], curveOffset: 1 })
+  expect(store.addNode(wall).success).toBe(true)
+  const before = store.getState()
+  const { levelNodes, footprints, nodesByLevel } = getSceneLevels(before, registry, level)
+  const context = { registry, height: 4, footprints, nodesByLevel }
+  const targets = collectWallSnapTargets(levelNodes, level, footprints, context)
+  const validate = createWallPolygonValidator(levelNodes, level, context)
+  const cursor = createDrawToolCursor(0.25)
+  cursor.setTargets(targets.endpoints, undefined, targets.bodies)
+  const measure = Object.assign(
+    /** point 与真实弧顶重合时优先命中弧长中点 */ (point: readonly [number, number]) =>
+      ({ pixels: Math.hypot(point[0], point[1] + 1) * 100, depth: 1 }),
+    { pickSurface: /** 未到墙面 */ () => null },
+  )
+  cursor.onMove([0, 0], view, measure)
+  expect(cursor.store.getState().midpoint?.point).toEqual([0, -1])
+  const surface = Object.assign(
+    /** 非中点通过真实表面拾取 */ () => ({ pixels: Infinity, depth: 1 }),
+    { pickSurface: /** 同一真实弧带上的墙面点 */ () => ({ nodeId: wall.id, point: [-1, -0.8] as const }) },
+  )
+  cursor.onMove([0, 0], view, surface)
+  const snapped = cursor.store.getState().point!
+  const angle = Math.atan2(2, 1.5) - 1.25 / 2.5
+  expect(snapped[0]).toBeCloseTo(-2.5 * Math.sin(angle), 10)
+  expect(snapped[1]).toBeCloseTo(1.5 - 2.5 * Math.cos(angle), 10)
+  const from = view === '2d' ? snapped : [0, 1] as const
+  const to = view === '2d' ? [-1, 1] as const : [0, -1] as const
+  const preview = validate([from], to, 'line')
+  if (preview.kind !== 'close' || !('outlines' in preview)) throw new Error(preview.kind)
+  expect(preview.outlines[0]).toHaveLength(5)
+  expect(store.getState()).toBe(before)
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  expect(operations.commitTwoPointDrawing(wallTool, level, from, to)).toBeNull()
+  stop()
+  expect(publish).toHaveBeenCalledTimes(1)
+  const after = store.getState()
+  const saved = getSceneLevels(after, registry, level)
+  expect(saved.levelNodes).toHaveLength(3)
+  const arm = saved.levelNodes.find(/** 唯一新增的直臂 */ (node) => !node.curveOffset)!
+  expect(saved.footprints.get(arm.id)?.outer).toEqual(preview.outlines[0])
+  expect(after.nodes[wall.id]!.start).toEqual(wall.start)
+  expect(openSceneFile(serializeSceneFile(after), registry).getState()).toEqual(after)
+  expectHistoryRoundTrip(store, [before, after])
+})
+
+test('B8-4 导入弧墙 ID 与临时墙名撞名时仍可接到对面直墙', /** 同一操作需要同时拆开直墙和弧墙 */ () => {
+  const { store, registry, level, operations } = session()
+  const host = { ...createWallNode({ parentId: level, start: [-2, 0], end: [2, 0], height: 4, curveOffset: 1 }), id: 'draft_0' }
+  const line = createWallNode({ parentId: level, start: [-1, 1], end: [1, 1], height: 4 })
+  expect(store.addNodes([host, line]).success).toBe(true)
+  const before = store.getState()
+  const { levelNodes, nodesByLevel, footprints } = getSceneLevels(before, registry, level)
+  const validate = createWallPolygonValidator(levelNodes, level, { registry, height: 4, footprints, nodesByLevel })
+  const result = validate([[0, -1]], [0, 1], 'line')
+  expect(result).toMatchObject({ kind: 'close', outlines: [expect.any(Array)] })
+  expect(operations.commitTwoPointDrawing(wallTool, level, [0, -1], [0, 1])).toBeNull()
+  const after = store.getState()
+  expect(getSceneLevels(after, registry, level).levelNodes).toHaveLength(5)
+  expect(after.nodes[host.id]!.end).toEqual([0, -1])
+  expectHistoryRoundTrip(store, [before, after])
+})
+
+test('B8-4 空弦不切，穿弧、相切、近端和落点新增障碍均不能发布', /** 确认时重新读取当前工作层 */ () => {
+  const { store, level, operations, registry } = session()
+  const host = createWallNode({ parentId: level, height: 4, start: [-2, 0], end: [2, 0], curveOffset: 1 })
+  expect(store.addNode(host).success).toBe(true)
+  const before = store.getState()
+  const { levelNodes, nodesByLevel, footprints } = getSceneLevels(before, registry, level)
+  const validate = createWallPolygonValidator(levelNodes, level, { registry, height: 4, footprints, nodesByLevel })
+  expect(validate([[0, 1]], [0, 0], 'line')).toMatchObject({ kind: 'close', splits: [] })
+  expect(validate([[0, 1]], [0, -1], 'polygon').kind).toBe('invalid')
+  for (const [from, to] of [
+    [[0, 1], [0, -2]], [[0, -1], [1, -1]], [[0, -1], [4, 1]],
+    [[0, 1], [2, 0]], [[0, 1], [1.999, 1.5 - Math.sqrt(6.25 - 1.999 ** 2)]],
+  ] as const) {
+    expect(validate([from], to, 'line').kind).toBe('invalid')
+    expect(operations.commitTwoPointDrawing(wallTool, level, from, to)).toBeTruthy()
+    expect(store.getState()).toBe(before)
+  }
+  expect(validate([[0, 1]], [0, -1], 'line').kind).toBe('close')
+  expect(store.addNode(createBlockNode({ parentId: level, position: [0, 0, 0] })).success).toBe(true)
+  const blocked = store.getState()
+  expect(operations.commitTwoPointDrawing(wallTool, level, [0, 1], [0, -1])).toBeTruthy()
+  expect(store.getState()).toBe(blocked)
 })
 
 test.each([-0.5, 0.5])('B8-3 错台 %s m 的短段独立改弯、调厚、拉直与回齐保护', /** offset 控制外凸 GC 或内收 CG */ (offset) => {

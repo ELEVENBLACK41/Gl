@@ -3,7 +3,7 @@
  *  类似于组件 组件是共用得只不过参数是不同得
  *
  */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { getAxisAlignedBounds, type NodeDefinition, overlapsFloorVolumes } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -127,9 +127,12 @@ export function hasUnjoinedCurveContact(
     : touchesCurveEnd(other, nominal.outer)
 }
 
-/** walls 在同一楼层，mounted 标识有直属挂载的墙，直墙之间的历史关系保持不变 */
-function checkCurveNeighbors(walls: WallNode[], mounted: ReadonlySet<string>) {
-  const plans = buildJoinedWallPlans(walls)
+/** walls 属于同层，mounted 标识有直属挂载的墙，plans 可复用本帧已收口的墙网 */
+export function checkCurveNeighbors(
+  walls: WallNode[],
+  mounted: Pick<ReadonlySet<string>, 'has'>,
+  plans = buildJoinedWallPlans(walls),
+) {
   const ranges = []
   for (const wall of walls) {
     const plan = plans.get(wall.id)
