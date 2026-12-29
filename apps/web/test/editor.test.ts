@@ -1,5 +1,5 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { createWallCurveValidator, createWallNode, createWallPolygonValidator, type WallNode, wallDefinition } from '@gl/architecture'
 import {
@@ -864,6 +864,66 @@ test('B8-1 齐平与内收段共用 T 接，弯曲、反向、拉直保留三面
     expect(getFloorContext(store.getState(), registry).footprints).toEqual(getFloorContext(before, registry).footprints)
     expectHistoryRoundTrip(store, steps)
   }
+})
+
+test.each([-0.5, 0.5])('B8-3 错台 %s m 的短段独立改弯、调厚、拉直与回齐保护', /** offset 控制外凸 GC 或内收 CG */ (offset) => {
+  const { level, registry, store, operations } = session()
+  for (const z of [-3, 0])
+    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+  const initial = store.getState()
+  const side = getSceneLevels(initial, registry, level).levelNodes.find(
+    /** 下方左墙由底端指向共墙 */ (node) => String(node.start) === '0,3' && String(node.end) === '0,0',
+  )!
+  expect(operations.commitWallCornerMove(initial, side.id, offset)).toBe(true)
+  const stepped = store.getState()
+  const id = Object.keys(stepped.nodes).find(/** 新增的半米连接段 */ (key) => !initial.nodes[key])!
+  const steps = [stepped]
+  for (const rise of [0.05, -0.05]) {
+    const before = store.getState()
+    const edit = operations.prepareWallCurve(before, id)
+    if (!edit) throw new Error('半米短连接段应能改弯')
+    for (const invalid of [0.5, -0.5]) {
+      expect(edit.shape.numeric.evaluate(invalid).result.status).toBe('invalid')
+      expect(operations.commitWallCurve(before, id, invalid)).toBe(false)
+    }
+    const draft = edit.shape.numeric.evaluate(rise)
+    expect(draft.result.status).toBe('clear')
+    expect(draft.related).toHaveLength(3)
+    expect(store.getState()).toBe(before)
+    expect(edit.commit(draft.candidate)).toBeNull()
+    const after = store.getState()
+    steps.push(after)
+    expect(after.nodes[id]).toEqual({ ...before.nodes[id], curveOffset: rise })
+    const plans = getFloorContext(after, registry).footprints
+    for (const neighbor of draft.related!) {
+      expect(neighbor.footprint).toEqual(plans.get(neighbor.node.id))
+      expect(after.nodes[neighbor.node.id]).toBe(before.nodes[neighbor.node.id])
+    }
+    const reopened = openSceneFile(serializeSceneFile(after), registry)
+    const commands = createEditorOperations(reopened, registry, /** 恢复工作层 */ () => level)
+    const saved = reopened.getState()
+    for (const distance of [-offset, -2 * offset])
+      expect(commands.commitWallCornerMove(saved, side.id, distance)).toBe(false)
+    expect(reopened.getState()).toBe(saved)
+    expect(reopened.undo()).toBe(false)
+    expect(operations.commitWallThickness(after, id, 0.3)).toBe(true)
+    const thick = store.getState()
+    expect(thick.nodes[id]).toEqual({ ...after.nodes[id], thickness: 0.3 })
+    expect(openSceneFile(serializeSceneFile(thick), registry).getState()).toEqual(thick)
+    steps.push(thick)
+    if (rise > 0) {
+      expect(operations.commitWallThickness(thick, id, 0.2)).toBe(true)
+      steps.push(store.getState())
+    }
+  }
+  expect(operations.commitWallCurve(store.getState(), id, 0)).toBe(true)
+  steps.push(store.getState())
+  expect(operations.commitWallCornerMove(store.getState(), side.id, -offset)).toBe(false)
+  expect(operations.commitWallThickness(store.getState(), id, 0.2)).toBe(true)
+  steps.push(store.getState())
+  expect(operations.commitWallCornerMove(store.getState(), side.id, -offset)).toBe(true)
+  expect(store.getState().nodes).toEqual(initial.nodes)
+  expectHistoryRoundTrip(store, [...steps, store.getState()])
 })
 
 test.each([null, [0, 0], [8, 0], [4, -3], [4, 3]])(

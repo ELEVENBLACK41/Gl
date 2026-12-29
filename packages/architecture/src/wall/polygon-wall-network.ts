@@ -1,5 +1,5 @@
 /** 统一三种画法的重叠检查、新旧墙分段与占用复核，规划 Polygon 闭合 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -21,6 +21,7 @@ import { type WallNode, WallNodeSchema } from './schema.js'
 import { getWallCurveFootprint } from './wall-curve.js'
 import {
   hasShortPart,
+  type planWallCurveSplit,
   planWallIntersections,
   uncoveredRectangleEdge,
   wallJunctionSegments,
@@ -30,7 +31,10 @@ interface WallPlan {
   /* segments 保留绘制边供预览量测，insertions 为交点切开后的正式新墙 */
   segments: readonly WallSegment[]
   insertions?: readonly WallSegment[]
-  splits: readonly { wall: WallNode; segments: readonly WallSegment[] }[]
+  splits: readonly (
+    | { wall: WallNode; segments: readonly WallSegment[] }
+    | Extract<ReturnType<typeof planWallCurveSplit>, { kind: 'ready' }>
+  )[]
 }
 
 /** 从 nodes 读取 levelId 的可吸附端点，footprints 与墙身索引共用同一快照 */
@@ -409,7 +413,7 @@ export function createWallPolygonValidator(
   }
 }
 
-/* 将 plan 中的草稿按 levelId 和 height 建墙，create 用于区分临时墙段与正式节点 */
+/** 将 plan 中的草稿按 levelId 和 height 建墙，create 区分临时与正式节点，弧长区间只随变更返回 */
 export function createWallPolygonChanges(
   levelId: string,
   height: number,
@@ -421,13 +425,29 @@ export function createWallPolygonChanges(
     (segment) => create({ ...segment, parentId: levelId, height }),
   )
   const replacements: WallNode[] = []
-  for (const { wall, segments } of plan.splits) {
-    /* 首段只改终点，保留原 ID 和扩展字段；后续段只继承楼层和构造尺寸 */
-    replacements.push({ ...wall, end: [...segments[0]!.end] })
+  let curveRanges: { sourceId: string; wallId: string; from: number; to: number }[] | undefined
+  for (const split of plan.splits) {
+    const { wall, segments } = split
     const { parentId, height: wallHeight, thickness } = wall
-    for (const segment of segments.slice(1)) {
-      additions.push(create({ parentId, height: wallHeight, thickness, ...segment }, wall))
+    for (const [i, segment] of segments.entries()) {
+      /* 首段继承原身份和扩展字段，后续段沿用构造尺寸，每个子弧使用自身弓高 */
+      let part: WallNode
+      if (i === 0) {
+        part = { ...wall, end: [...segment.end] }
+        if ('stations' in split) part.curveOffset = split.segments[0]!.curveOffset
+        replacements.push(part)
+      } else {
+        part = create({ parentId, height: wallHeight, thickness, ...segment }, wall)
+        additions.push(part)
+      }
+      if ('stations' in split) {
+        curveRanges ??= []
+        curveRanges.push({
+          sourceId: wall.id, wallId: part.id,
+          from: split.stations[i]!, to: split.stations[i + 1]!,
+        })
+      }
     }
   }
-  return { additions, replacements }
+  return { additions, replacements, ...(curveRanges && { curveRanges }) }
 }

@@ -1,5 +1,5 @@
 /** 为宿主注册的构件提供属性编辑、量测和双视口标记 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   collectWallSnapTargets,
@@ -762,7 +762,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
   }
 
   const corner =
-    relation.connected && (!relation.curveWallId || wall.curveOffset)
+    relation.connected && (!relation.curveWallId || wall.curveOffset || relation.curveBridgeId)
       ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
       : undefined
   const joints = {

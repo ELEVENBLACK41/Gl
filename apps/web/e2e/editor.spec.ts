@@ -1,5 +1,5 @@
 /** 验证双视口共用草稿与历史、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { readFile } from 'node:fs/promises'
 import { expect, type Page, test } from '@playwright/test'
@@ -2390,6 +2390,67 @@ test('S3-B8-2 双 T 和四格 X 共墙双向改弯、调厚、推移及拉直', 
     await enter('弓高', '0')
     await expect(target).not.toHaveAttribute('d', /A/)
     await expect(plan.locator('[data-plan-node-id]')).toHaveCount(grid ? 12 : 7)
+  }
+})
+
+/** page 选中两种错台的半米连接段，检查弓高输入、调厚和主墙回齐保护 */
+test('S3-B8-3 外凸和内收短段改弯后保留原 ID，拉直并恢复厚度才可回齐', async ({ page }) => {
+  for (const x of [-2.5, -1.5]) {
+    const plan = await openMergeScene(page, {
+      AB: { start: [-2, -3], end: [2, -3] },
+      AC: { start: [-2, -3], end: [-2, 0] },
+      BD: { start: [2, -3], end: [2, 0] },
+      CD: { start: [Math.max(-2, x), 0], end: [2, 0] },
+      GC: { start: [x, 0], end: [-2, 0] },
+      GH: { start: [x, 3], end: [x, 0] },
+      HF: { start: [2, 3], end: [x, 3] },
+      DF: { start: [2, 0], end: [2, 3] },
+    })
+    const panel = page.getByLabel('3D 视图').locator('[data-inspector-node-id]')
+    const short = plan.locator('[data-plan-node-id="GC"] path')
+    const side = plan.locator('[data-plan-node-id="GH"] path')
+    const original = await short.getAttribute('d')
+    /** name 指向当前短段的属性，value 以米输入 */
+    async function enter(name: string, value: string) {
+      await panel.getByRole('button', { name: new RegExp('^' + name) }).click()
+      const input = panel.getByRole('textbox', { name: name + ' (m)' })
+      await input.fill(value)
+      await input.press('Enter')
+    }
+    await short.click()
+    await expect(panel).toHaveAttribute('data-inspector-node-id', 'GC')
+    await page.getByRole('button', { name: '弧度', exact: true }).click()
+    const cursor = await short.evaluate(/** path 的局部轴线中点偏移 0.05 m，x 为下方左墙位置 */ (path, x) => {
+      const point = new DOMPoint((x - 2) / 2, 0.05).matrixTransform((path as SVGPathElement).getScreenCTM()!)
+      return { x: point.x, y: point.y }
+    }, x)
+    await page.mouse.move(cursor.x, cursor.y)
+    await expect(plan.locator('[data-plan-placement-preview="valid"] path')).toHaveAttribute('d', /A/)
+    await page.keyboard.press('Escape')
+    await expect(short).toHaveAttribute('d', original!)
+    await enter('弓高', '0.05')
+    await expect(short).toHaveAttribute('d', /A/)
+    await enter('弓高', '-0.05')
+    await enter('厚度', '0.30')
+    await expect(panel.getByRole('button', { name: /^厚度/ })).toHaveText('0.30 m')
+    await side.click()
+    await expect(panel).toContainText('连接墙 GC 仍为弧墙')
+    await expect(plan.locator('[data-move-face]')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await short.click({ timeout: 5000 })
+    await expect(panel).toHaveAttribute('data-inspector-node-id', 'GC')
+    await enter('弓高', '0')
+    await expect(short).not.toHaveAttribute('d', /A/)
+    await side.click()
+    await expect(panel).toContainText('厚度不同')
+    await page.keyboard.press('Escape')
+    await short.click({ timeout: 5000 })
+    await expect(panel).toHaveAttribute('data-inspector-node-id', 'GC')
+    await enter('厚度', '0.20')
+    await expect(short).toHaveAttribute('d', original!)
+    await side.click()
+    await expect(plan.locator('[data-move-face]')).toHaveCount(2)
+    await expect(plan.locator('[data-plan-node-id]')).toHaveCount(8)
   }
 })
 

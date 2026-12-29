@@ -1,5 +1,5 @@
 /** 规划等高直墙与弧墙的法向推移，复核接角、新增接点与整组占用 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -266,6 +266,9 @@ export function prepareWallCornerMove(
   const { nodesByLevel, footprints } = context
   const originalPlan: WallFootprint | undefined = footprints.get(wall.id)
   const curved = !!wall.curveOffset
+  const bridge = originalPlan?.curveBridgeId
+  if (bridge && bridge !== wall.id)
+    return { status: 'invalid' as const, blockedId: bridge, reason: `连接墙 ${bridge} 仍为弧墙，请先拉直再推移` }
   /* 弧墙只移动正式弦端，不参与共线合段、补墙和回齐删段 */
   if (curved && !originalPlan?.curveWallId)
     return { status: 'invalid' as const, reason: '未找到完整的弧墙接角' }

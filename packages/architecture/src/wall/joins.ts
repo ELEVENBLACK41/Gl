@@ -1,7 +1,7 @@
 /** 从墙中心线派生同层端点和墙身接角轮廓，保持每面墙独立拾取
  *  墙体的斜相交的算法
  */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -85,7 +85,7 @@ export function joinWallCurveEnd(
   return curveRing ? { curveRing, straightRing: join.straightRing } : null
 }
 
-/** curve 提供原弧，link 标识两墙连接端，face 按弧墙原朝向指定左右墙面 */
+/** curve 提供原弧，link 标识两墙连接端，face 指定弧墙左右面，continuation 标识短段的同轴续墙 */
 function intersectCurveFace(
   curve: WallCurveFootprint['curve'],
   link: {
@@ -94,6 +94,7 @@ function intersectCurveFace(
     neighborEndpoint: keyof WallCurveEnds
   },
   face: number,
+  continuation = false,
 ) {
   if (!curve.arc) return null
   const { neighbor, endpoint, neighborEndpoint } = link
@@ -105,7 +106,9 @@ function intersectCurveFace(
   const { point, tangent, normal } = getWallCurveFrame(curve, atStart ? 0 : 1)!
   const { radius, sign, angle } = curve.arc
   const arcHalf = curve.chord.halfThickness
-  const { halfThickness: lineHalf, length } = line
+  /* 同轴续墙按弧墙自身半厚求近交点，异厚差在同一截面收成台阶 */
+  const { length } = line
+  const lineHalf = continuation ? arcHalf : line.halfThickness
   const limit = miterLimit * Math.max(arcHalf, lineHalf)
   const [nx, nz] = line.normal
   const dx = straightForward * nz
@@ -132,7 +135,12 @@ function intersectCurveFace(
   )
   if (inset >= angle / 2) return null
   const corner: FloorPlanPoint = [point[0] + u, point[1] + v]
-  return { point: corner, inset, lineFace }
+  const difference = lineFace * (line.halfThickness - lineHalf)
+  /* 远坐标下厚差可能小于一个坐标单位的舍入误差，此时不插入重合的台阶顶点 */
+  const sx = corner[0] + nx * difference
+  const sz = corner[1] + nz * difference
+  const sidePoint: FloorPlanPoint = sx === corner[0] && sz === corner[1] ? corner : [sx, sz]
+  return { point: corner, inset, lineFace, sidePoint }
 }
 
 /** curve 与 link 构成普通双墙角，两个偏移交点分别替换直邻墙的近端顶点 */
@@ -525,6 +533,8 @@ function joinWallJunction(group: readonly WallEnd[], ends: ReadonlyMap<string, W
 export interface WallFootprint extends FloorPlanPolygon {
   /** 多弧墙组使用组内最小弧墙 ID 标识，供后续操作核对接型，不写入文档 */
   readonly curveWallId?: string
+  /** 带弓高的短连接段参与收口时，保护原 ID 不被回齐或跨点操作删除 */
+  readonly curveBridgeId?: string
   /** 按精确端点记录直通邻墙，墙身临时切点和多臂接点不进入此表 */
   readonly continuations?: ReadonlyMap<string, string>
   readonly sideEdges?: readonly number[]
@@ -705,8 +715,8 @@ export function joinConnectedCurve(
   for (const joint of tee?.joints ?? []) {
     const arc = arcs.get(wall.id)!
     const { curve } = arc
-    const left = intersectCurveFace(curve, joint.left, 1)
-    const right = intersectCurveFace(curve, joint.right, -1)
+    const left = intersectCurveFace(curve, joint.left, 1, joint.left.neighbor.id === tee?.continuationId)
+    const right = intersectCurveFace(curve, joint.right, -1, joint.right.neighbor.id === tee?.continuationId)
     if (!left || !right || !curve.arc) return
     const { point, normal } = getWallCurveFrame(curve, joint.endpoint === 'start' ? 0 : 1)!
     /* 双端分支按真实弧端切向复核出射顺序，不能让弧越过任一直臂 */
@@ -723,8 +733,13 @@ export function joinConnectedCurve(
       (left.point[0] + right.point[0]) / 2,
       (left.point[1] + right.point[1]) / 2,
     ]
-    /** link 指向直臂，a、b 为右、左面角点，step 为厚臂背面到薄臂的台阶 */
-    function closeArm(link: typeof joint.left, a: FloorPlanPoint, b: FloorPlanPoint, step?: FloorPlanPoint) {
+    /** link 指向直臂，a、b 为右、左面角点，step 从本臂角点 at 接到台阶另一端 to */
+    function closeArm(
+      link: typeof joint.left,
+      a: FloorPlanPoint,
+      b: FloorPlanPoint,
+      step?: { at: FloorPlanPoint; to: FloorPlanPoint },
+    ) {
       const id = link.neighbor.id
       const original = plans.get(id)!
       const edge = original.sideEdges![1]!
@@ -732,9 +747,8 @@ export function joinConnectedCurve(
       const start = link.neighborEndpoint === 'start'
       const cap = [middle]
       if (step) {
-        const rear = link === joint.left ? joint.point : joint.other
-        if ((start ? b : a) === rear) cap.unshift(step)
-        else cap.push(step)
+        if ((start ? b : a) === step.at) cap.unshift(step.to)
+        else cap.push(step.to)
       }
       const outer = start
         ? [a, ...original.outer.slice(1, edge + 1), b, ...cap]
@@ -749,9 +763,15 @@ export function joinConnectedCurve(
     for (const [link, hit, point] of [
       [joint.left, left, joint.point],
       [joint.right, right, joint.other],
-    ] as const)
-      closeArm(link, hit.lineFace < 0 ? hit.point : point, hit.lineFace > 0 ? hit.point : point,
-        seam === point ? undefined : seam)
+    ] as const) {
+      const a = hit.lineFace < 0 ? hit.sidePoint : point
+      const b = hit.lineFace > 0 ? hit.sidePoint : point
+      /* 短段与续墙在弧侧形成台阶，普通 T 接只在两直臂的背面补台阶 */
+      const step = hit.sidePoint !== hit.point
+        ? { at: hit.sidePoint, to: hit.point }
+        : seam && seam !== point ? { at: point, to: seam } : undefined
+      closeArm(link, a, b, step)
+    }
     if (joint.back) {
       const reverse = joint.back.neighborEndpoint !== joint.endpoint
       closeArm(joint.back, reverse ? joint.other : joint.point, reverse ? joint.point : joint.other)
@@ -790,7 +810,10 @@ export function joinConnectedCurve(
     }
     const plan = arc ? sampleWallCurveFootprint(arc.curve, arc.ends) : (side ?? plans.get(node.id))
     if (!plan) return
-    joined.set(node.id, { ...plan, curveWallId, joinedWallIds: neighbors.get(node.id)! })
+    joined.set(node.id, {
+      ...plan, curveWallId, joinedWallIds: neighbors.get(node.id)!,
+      ...(tee?.continuationId ? { curveBridgeId: wall.id } : {}),
+    })
   }
   for (const [a, b] of pairs) {
     const first = joined.get(a.id)!

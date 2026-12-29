@@ -1,5 +1,5 @@
 /** 验证三种画法穿过墙网时的分段、原墙继承和整组发布 */
-/* 最后修改时间：2026-12-14；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { createSceneStore, NodeRegistry } from '@gl/core'
 import { buildingDefinition, createDefaultScene, levelDefinition, siteDefinition } from '@gl/nodes'
@@ -12,6 +12,80 @@ import {
   createWallPolygonValidator,
   wallDefinition,
 } from '../src/index.js'
+import { getWallCurveFrame, getWallCurveGeometry } from '../src/wall/wall-curve.js'
+import { planWallCurveSplit } from '../src/wall/wall-junctions.js'
+
+test('B8-4 弧身切点按原墙方向排序，首段保留身份并记录每段的弧长区间', /** 反向存储同步反转弓高，覆盖中点和非中点 */ () => {
+  for (const reverse of [false, true]) {
+    const wall = {
+      ...createWallNode({
+        parentId: 'level', height: 3, thickness: 0.3,
+        start: reverse ? [4, 0] : [0, 0], end: reverse ? [0, 0] : [4, 0],
+        curveOffset: reverse ? -1 : 1,
+      }),
+      custom: { label: 'keep' },
+    }
+    const original = getWallCurveGeometry(wall, wall.curveOffset)!
+    const cut = [1, -0.7912878474779199] as const
+    const middle = [2, -1] as const
+    const split = planWallCurveSplit(wall, [middle, cut], new Map())
+    if (split.kind !== 'ready') throw new Error(split.reason)
+    expect(split.segments).toHaveLength(3)
+    expect(split.segments[0]!.end).toBe(split.segments[1]!.start)
+    expect(split.segments[0]!.end[0]).toBeCloseTo(reverse ? 2 : 1, 12)
+    const changes = createWallPolygonChanges('level', 4, { segments: [], splits: [split] })
+    const parts = [...changes.replacements, ...changes.additions]
+    expect(parts[0]).toMatchObject({ id: wall.id, custom: wall.custom, start: wall.start })
+    expect(parts[2]!.end).toEqual(wall.end)
+    expect(new Set(parts.map(/** 每段有独立身份 */ (part) => part.id)).size).toBe(3)
+    let distance = 0
+    for (const [i, part] of parts.entries()) {
+      expect(part).toMatchObject({ height: 3, thickness: 0.3, parentId: 'level' })
+      expect(part).not.toHaveProperty('from')
+      const curve = getWallCurveGeometry(part, part.curveOffset)!
+      expect(curve.arc!.radius).toBeCloseTo(original.arc!.radius, 11)
+      expect(curve.arc!.center[0]).toBeCloseTo(original.arc!.center[0], 11)
+      expect(curve.arc!.center[1]).toBeCloseTo(original.arc!.center[1], 11)
+      for (const t of [0, 0.5, 1]) {
+        const frame = getWallCurveFrame(curve, t)!
+        const source = getWallCurveFrame(original, (distance + t * curve.length) / original.length)!
+        for (const axis of [0, 1] as const) {
+          expect(frame.point[axis]).toBeCloseTo(source.point[axis], 11)
+          expect(frame.tangent[axis]).toBeCloseTo(source.tangent[axis], 11)
+        }
+      }
+      const interval = changes.curveRanges?.[i]
+      expect(interval).toMatchObject({ sourceId: wall.id, wallId: part.id })
+      expect(interval!.from).toBeCloseTo(distance, 11)
+      distance += curve.length
+      expect(interval!.to).toBeCloseTo(distance, 11)
+    }
+    expect(distance).toBeCloseTo(original.length, 11)
+  }
+})
+
+test('B8-4 极浅弧与空弦的距离小于接点容差时仍按真弧分段', /** 直接计算 1-cos 会把此处的子弓高舍入为零 */ () => {
+  const wall = createWallNode({ parentId: 'level', height: 3, start: [0, 0], end: [4, 0], curveOffset: 1e-12 })
+  const split = planWallCurveSplit(wall, [[2, -1e-12]], new Map())
+  if (split.kind !== 'ready') throw new Error(split.reason)
+  for (const segment of split.segments) expect(segment.curveOffset).toBeCloseTo(2.5e-13, 23)
+  expect(planWallCurveSplit(wall, [[2, 0]], new Map()).kind).toBe('invalid')
+})
+
+test('B8-4 弧身分段拒绝空弦、端点、过短余段及挂载，不产生局部结果', /** 短段下限沿用绘墙接入的 1 cm */ () => {
+  const wall = createWallNode({ parentId: 'level', height: 3, start: [0, 0], end: [4, 0], curveOffset: 1 })
+  const curve = getWallCurveGeometry(wall, 1)!
+  /** distance 从原弧起点按米量取 */
+  function at(distance: number) {
+    return getWallCurveFrame(curve, distance / curve.length)!.point
+  }
+  for (const points of [[], [[2, 0]], [wall.start], [wall.end], [[NaN, 0]],
+    [at(0.009)], [at(curve.length - 0.009)], [at(1), at(1.009)], [at(1), at(1)]] as const)
+    expect(planWallCurveSplit(wall, points, new Map()).kind).toBe('invalid')
+  expect(planWallCurveSplit(wall, [at(0.01)], new Map()).kind).toBe('ready')
+  const child = { id: 'mounted', type: 'test:attachment', parentId: wall.id }
+  expect(planWallCurveSplit(wall, [at(1)], new Map([[wall.id, [child]]])).kind).toBe('invalid')
+})
 
 /* 已有矩形右边长 4 m，用对角点从右向左追加相邻矩形 */
 test('Rectangle 复用整边和局部墙身，确认时只切开共墙两端', () => {

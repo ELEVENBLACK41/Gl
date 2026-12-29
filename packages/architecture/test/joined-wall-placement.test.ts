@@ -1,5 +1,5 @@
 /** 验证正式墙网接角、文档校验与 Box 摆放轮廓一致 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   checkFloorPlacement,
@@ -524,6 +524,56 @@ test('B3-2 单弧变双弧后原墙同步更新，接缝延伸部分参与摆放
   expect(checkFloorPlacement(block, after, registry).status).toBe('conflict')
   expect(store.updateNode(second!.id, { height: 2 })).toBe(false)
   expect(store.getState()).toBe(after)
+})
+
+test('B8-3 手画短段换向后保留台阶和接缝，远坐标厚度尾差不生成零长边', /** 两个错台方向均在旋转后平移 10 km */ () => {
+  const { snapshot, registry, box } = createCorner()
+  /** x、z 是旋转前的轴端坐标 */
+  function point(x: number, z: number): [number, number] {
+    return [10000 + 0.8 * x - 0.6 * z, 10000 + 0.6 * x + 0.8 * z]
+  }
+  for (const x of [-0.5, 0.5]) {
+    const a = point(0, -3)
+    const b = point(4, -3)
+    const c = point(0, 0)
+    const d = point(4, 0)
+    const g = point(x, 0)
+    const h = point(x, 3)
+    const f = point(4, 3)
+    const edges = [[a, b], [a, c], [b, d], [x > 0 ? g : c, d], [d, f], [g, h], [h, f], [g, c]] as const
+    for (const reverse of [false, true]) {
+      const walls = edges.map(/** 保持物理墙段不变，交换起终点 */ ([from, to]) =>
+        createWallNode({ parentId: box.parentId, height: 3, start: reverse ? to : from, end: reverse ? from : to }))
+      const short = walls.at(-1)!
+      const store = createSceneStore(snapshot, registry)
+      expect(store.addNodes(reverse ? [...walls].reverse() : walls).success).toBe(true)
+      const edit = createWallCurveValidator(short.id, store.getState(), registry)
+      if (edit.status !== 'ready') throw new Error(edit.reason)
+      const curveOffset = reverse ? -0.05 : 0.05
+      expect(edit.validate(curveOffset).status).toBe('clear')
+      expect(store.updateNode(short.id, { curveOffset })).toBe(true)
+      for (const thickness of [0.30, 0.237, 0.2 + Number.EPSILON]) {
+        expect(store.updateNode(short.id, { thickness })).toBe(true)
+        const plans = getFloorContext(store.getState(), registry).footprints
+        const arc = plans.get(short.id)!
+        const shared = plans.get(walls[3]!.id)!.outer
+        expect(arc.arcBand?.ends).toBeDefined()
+        const index = shared.findIndex(/** 找出共墙与真实弧面共用的角点 */ (vertex) => arc.outer.includes(vertex))
+        expect(index).toBeGreaterThanOrEqual(0)
+        if (thickness === 0.2 + Number.EPSILON) {
+          expect(shared).toHaveLength(6)
+          continue
+        }
+        expect(shared).toHaveLength(7)
+        const [x, z] = shared[index]!
+        const lengths = [-1, 1].map(/** 从角点向两侧量取台阶与接缝 */ (offset) => {
+          const [a, b] = shared[(index + offset + shared.length) % shared.length]!
+          return Math.hypot(a - x, b - z)
+        })
+        expect(Math.min(...lengths)).toBeCloseTo((thickness - 0.2) / 2, 9)
+      }
+    }
+  }
 })
 
 test('B8-1 外凸段换向后保留短墙的远端 T 接和两臂邻居', /** 反向存储改变远端分界点的数组位置，弓高随墙向反转 */ () => {

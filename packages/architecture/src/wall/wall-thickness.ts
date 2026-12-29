@@ -1,5 +1,5 @@
 /** 固定直墙轴线或弧墙中心弧对称调厚，按正式墙段复核接角和占用 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -142,7 +142,7 @@ function sharedThicknessGroup(
       !links ||
       plan.continuations ||
       node.height !== wall.height ||
-      (affected && node.curveOffset && (node !== wall || direct.size < 4)) ||
+      (affected && node.curveOffset && (node !== wall || (direct.size < 4 && original.curveBridgeId !== wall.id))) ||
       nodesByLevel.get(id)?.length ||
       (!plan.arcBand && !hasFullFaces(node, plan))
     )
