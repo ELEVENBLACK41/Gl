@@ -327,12 +327,22 @@ test('A10-2 U 形凹口贴合前仍可调厚，贴合和穿透均拒绝', /** �
   expect(store.getState()).toBe(before)
 })
 
-test('A10-2 斜角截短和分支闭环不允许调厚', /** 三角形内角耗尽及矩形边上出现支墙 */ () => {
+test('C4 拒绝斜角截短，允许对边带支墙的矩形独立调厚', /** 三角形内角耗尽仍拒绝，矩形远端支墙保持原接缝 */ () => {
   const triangle = closedScene([[0, 0], [4, 0], [4, 3]])
   expect(triangle.prepare()('A', [0, 2]).status).toBe('invalid')
   const { store, level, registry, wall } = closedScene([[0, 0], [4, 0], [4, 3], [0, 3]])
   expect(store.addNode(createWallNode({ parentId: level, start: [2, 3], end: [2, 5], height: wall.height })).success).toBe(true)
-  expect(createWallThicknessValidator(wall.id, store.getState(), registry).status).toBe('invalid')
+  const before = store.getState()
+  const edit = createWallThicknessValidator(wall.id, before, registry)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  const result = edit.validateValue(0.3)
+  if (result.status !== 'clear') throw new Error(result.status)
+  expect(store.updateNode(wall.id, { thickness: 0.3 })).toBe(true)
+  const after = store.getState()
+  for (const [id, plan] of getFloorContext(after, registry).footprints) {
+    expect(result.footprints?.get(id) ?? getFloorContext(before, registry).footprints.get(id)).toEqual(plan)
+    if (id !== wall.id) expect(after.nodes[id]).toBe(before.nodes[id])
+  }
 })
 
 /** split 指定横墙是否正式分段，cross 指定竖墙接法，offset 为交点到竖墙远端的水平偏移 */

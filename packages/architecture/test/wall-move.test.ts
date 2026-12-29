@@ -12,6 +12,8 @@ import { expect, test } from 'vitest'
 import {
   buildJoinedWallPlans,
   createWallCurveValidator,
+  createWallThicknessValidator,
+  prepareWallActions,
   prepareWallJointMove,
   type WallNode,
   wallDefinition,
@@ -1787,6 +1789,104 @@ test('C3 贯通轴远端再分段不改变伸缩范围，新增占用与越过�
   }
 })
 
+test.each(['支墙调厚', '底边调厚', '滑动'])('C4 分段三角形%s时整圈预览与重算一致', /** action 决定改变支墙厚度、底边厚度或接点位置 */ (action) => {
+  const walls: WallNode[] = [
+    { ...main, id: 'slope', start: [5, 0], end: [0, 3] },
+    { ...main, id: 'left', start: [0, 3], end: [0, 0] },
+  ]
+  for (let i = 0; i < 5; i++) {
+    walls.push({ ...main, id: 'base' + i, start: [i, 0], end: [i + 1, 0] })
+    if (i) walls.push({ ...main, id: 'arm' + i, start: [i, 0], end: [i, -2] })
+  }
+  const nodes = Object.fromEntries(walls.map(/** 以墙 ID 保留原段 */ (node) => [node.id, node]))
+  const snapshot: SceneSnapshot = { schemaVersion: 2, units: 'meters', nodes, rootNodeIds: [] }
+  const original = buildJoinedWallPlans(walls)
+  const id = action === '底边调厚' ? 'base4' : 'arm4'
+  const thickness = createWallThicknessValidator(id, snapshot, registry)
+  if (thickness.status !== 'ready') throw new Error(thickness.reason)
+  const result = action === '滑动'
+    ? prepareWallJointMove(id, 'start', snapshot, registry)!.validate([4.2, 0.1])
+    : thickness.validateValue(0.3)
+  if (result.status !== 'clear') throw new Error(result.status)
+  const changed = 'replacements' in result ? result.replacements : [result.candidate]
+  const latest = buildJoinedWallPlans(walls.map(/** 按实际提交顺序重建 */ (node) =>
+    changed.find(/** replacement 为正式写入项 */ (replacement) => replacement.id === node.id) ?? node))
+  for (const [key, plan] of latest) {
+    const preview = 'changed' in result && !result.changed.has(key) ? undefined : result.footprints?.get(key)
+    expect((preview ?? original.get(key))?.outer, key).toEqual(plan.outer)
+  }
+})
+
+test('C4 旋转与交换选中臂不改变 T 点落位，反向存储仍保留远端', /** 每次从同一物理接点出发，指针偏离轴线半米 */ () => {
+  for (const angle of [0, 0.41, -1.7]) for (const reverse of [false, true]) {
+    /** x 和 z 是旋转前的楼层坐标 */
+    function point(x: number, z: number): WallNode['start'] {
+      return [x * Math.cos(angle) - z * Math.sin(angle), x * Math.sin(angle) + z * Math.cos(angle)]
+    }
+    const arms = [point(-4, 0), point(3, 0), point(0, 3)].map(
+      /** far 为原固定端，i 区分异厚贯通段和支墙 */ (far, i) => ({
+        ...main, id: String(i), thickness: i === 1 ? 0.3 : 0.2,
+        start: reverse ? far : point(0, 0), end: reverse ? point(0, 0) : far,
+      }))
+    const nodes = Object.fromEntries(arms.map(/** 按正式身份建索引 */ (arm) => [arm.id, arm]))
+    const endpoint = reverse ? 'end' : 'start'
+    for (const arm of arms) {
+      const move = prepareWallJointMove(arm.id, endpoint, { schemaVersion: 2, units: 'meters', nodes, rootNodeIds: [] }, registry)!
+      expect(move.validate(point(0, 0.5)).status).toBe('unchanged')
+      expect(move.validate(point(-5, 0)).status).toBe('invalid')
+      const result = move.validate(point(0.4, 0.5))
+      if (result.status !== 'clear') throw new Error(result.status)
+      expect(result.replacements).toHaveLength(3)
+      const joint = result.replacements[0][endpoint]
+      for (const i of [0, 1] as const) expect(joint[i]).toBeCloseTo(point(0.4, 0)[i], 10)
+      for (const node of result.replacements) {
+        expect(node[endpoint]).toBe(joint)
+        expect(node).toEqual({ ...nodes[node.id], [endpoint]: joint })
+      }
+    }
+  }
+})
+
+test('C4 整墙上相邻 T 点各自限位，调厚、滑动均保留另一支墙', /** 贯通墙共三个临时区间，右侧接点不能被跨过 */ () => {
+  const host: WallNode = { ...main, id: 'host', end: [8, 0] }
+  const branch: WallNode = { ...side, id: 'main' }
+  const next: WallNode = { ...side, id: 'next', start: [6, 0], end: [6, -3] }
+  const move = jointMove('start', host, branch, next)!
+  expect(move.owners).toEqual(new Set(['main', 'host']))
+  expect(move.validate([6.5, 0]).status).toBe('invalid')
+  const result = move.validate([4.5, 0.25])
+  if (result.status !== 'clear') throw new Error(result.status)
+  expect(result.replacements).toEqual([{ ...branch, start: [4.5, 0] }])
+  expect(result.footprints.get(host.id)).toEqual(buildJoinedWallPlans([host, ...result.replacements, next]).get(host.id))
+  const snapshot: SceneSnapshot = { schemaVersion: 2, units: 'meters', nodes: { host, main: branch, next }, rootNodeIds: [] }
+  for (const wall of [branch, host]) {
+    const edit = createWallThicknessValidator(wall.id, snapshot, registry)
+    if (edit.status !== 'ready') throw new Error(edit.reason)
+    const thick = edit.validateValue(0.3)
+    if (thick.status !== 'clear') throw new Error(thick.status)
+    const plans = buildJoinedWallPlans([host, branch, next].map(/** 只替换所选原墙 */ (node) =>
+      node === wall ? thick.candidate : node))
+    expect(thick.footprints?.get(host.id)).toEqual(plans.get(host.id))
+  }
+})
+
+test('C4 T 点回拖解除碰撞，X 点无唯一轴时保持锁定和独立调厚', /** 正式四段与墙身接入共用轴线约束 */ () => {
+  const right: WallNode = { ...main, id: 'right', start: main.end, end: [8, 0] }
+  const upper: WallNode = { ...side, id: 'upper', end: [4, -3] }
+  const block = obstacle(4.5, 1.5)
+  const move = jointMove('end', main, side, right, block)!
+  expect(move.validate([5, 0])).toMatchObject({ status: 'conflict', nodeId: block.id })
+  expect(move.validate([3.5, 0]).status).toBe('clear')
+  expect(jointMove('end', main, side, right, { id: 'door', parentId: right.id, type: 'fixture' })).toBeUndefined()
+  for (const cross of [[side, upper], [{ ...side, start: upper.end }]]) {
+    const nodes = Object.fromEntries([main, right, ...cross].map(/** 以正式墙身份索引 */ (node) => [node.id, node]))
+    const actions = prepareWallActions(main, { schemaVersion: 2, units: 'meters', nodes, rootNodeIds: [] }, registry)
+    expect(actions.joints.end).toBeUndefined()
+    expect(actions.endpointReasons.end).toContain('多条贯通轴')
+    expect(actions.thickness.status).toBe('ready')
+  }
+})
+
 test('C3 连续共墙只重算本地接缝，保留远处墙体的正式碰撞', /** 逐层连接 24 个矩形，上边推移只改变上方三面墙 */ () => {
   const walls: WallNode[] = [main]
   for(let i=0;i<24;i++) {
@@ -1804,4 +1904,9 @@ test('C3 连续共墙只重算本地接缝，保留远处墙体的正式碰撞',
   expect(result.affected.map(/** 仅第一排 */ node=>node.id).sort()).toEqual(['l0','main','r0'])
   expect(result.footprints.size).toBeLessThan(20)
   expect(move.validate(3.1).status).toBe('invalid')
+  const slide = jointMove('start', ...walls.slice(1, 3), ...walls.slice(4), { ...walls[3]!, id: 'main' }, { ...main, id: 'top' })!
+  expect(slide.related.length).toBeLessThan(8)
+  const shifted = slide.validate([0, 3.2])
+  if (shifted.status !== 'clear') throw new Error(shifted.status)
+  expect(shifted.footprints.size).toBeLessThan(20)
 })

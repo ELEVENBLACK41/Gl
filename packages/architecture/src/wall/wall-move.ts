@@ -54,10 +54,10 @@ function fitsCorner(length: number, thickness: number) {
   return length > wallJunctionTolerance && length >= thickness - rounding
 }
 
-/** 核对 wall 的两条纵边，footprint 中被限长截短的斜角不能当成完整墙面，异厚接点也须保持本墙半厚 */
-export function hasFullFaces(wall: WallNode, footprint?: WallFootprint) {
+/** 核对 wall 的两侧纵边，footprint 的纵边数须与原墙 edgeCount 一致，截短斜角不能当成完整墙面 */
+export function hasFullFaces(wall: WallNode, footprint?: WallFootprint, edgeCount = 2) {
   const axis = getWallGeometry(wall)
-  if (!axis || footprint?.sideEdges?.length !== 2) return false
+  if (!axis || footprint?.sideEdges?.length !== edgeCount || edgeCount < 2 || edgeCount % 2) return false
   const [nx, nz] = axis.normal
   const half = axis.halfThickness
   /** point 为纵边角点，joint 是对应轴端，sign 指定墙面 */
@@ -71,12 +71,12 @@ export function hasFullFaces(wall: WallNode, footprint?: WallFootprint) {
     const from = footprint.outer[edge]!
     const to = footprint.outer[edge + 1]!
     /* 接角轮廓先沿 B 面正向走，再沿 A 面反向返回 */
-    const sign = index === 0 ? 1 : -1
+    const sign = index < edgeCount / 2 ? 1 : -1
     const length = sign * ((to[0] - from[0]) * nz - (to[1] - from[1]) * nx)
     if (
       length <= wallJunctionTolerance ||
-      !fitsFace(from, index === 0 ? wall.start : wall.end, sign) ||
-      !fitsFace(to, index === 0 ? wall.end : wall.start, sign)
+      !fitsFace(from, sign === 1 ? wall.start : wall.end, sign) ||
+      !fitsFace(to, sign === 1 ? wall.end : wall.start, sign)
     )
       return false
   }

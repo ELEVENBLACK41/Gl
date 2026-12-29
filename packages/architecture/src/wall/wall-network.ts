@@ -16,7 +16,7 @@ interface Arm {
   readonly toward: FloorPlanPoint
 }
 
-interface Junction {
+export interface Junction {
   point: FloorPlanPoint
   arms: Arm[]
   through: [Arm, Arm][]
@@ -51,6 +51,7 @@ function traceFaces(joints: Iterable<Junction>, twins: Map<Arm, Arm>, bulges: Ma
     }
   }
   const faces = new Map<Arm, Arm>()
+  const triangles = new Map<string, string[][]>()
   for (const first of next.keys()) {
     const ring: Arm[] = []
     const [x, z] = first.toward
@@ -66,9 +67,25 @@ function traceFaces(joints: Iterable<Junction>, twins: Map<Arm, Arm>, bulges: Ma
       arm = following
     } while (arm !== first)
     /* 正向为有界面。保留面身份，伸入面内又原路折返的支墙两侧属于同一面 */
-    if (area > 0) for (const edge of ring) faces.set(edge, first)
+    if (area <= 0) continue
+    for (const edge of ring) faces.set(edge, first)
+    /* 分段三角形的共线分界由整圈内缩决定。改厚可恢复或打破等厚条件，索引只看方向 */
+    if (ring.length <= 3 || ring.some(/** 弧带不参与直墙内缩 */ (edge) => edge.curved)) continue
+    let turns = 0
+    let previous = ring.at(-1)!
+    for (const edge of ring) {
+      if (!opposite(twins.get(previous)!, edge)) turns++
+      previous = edge
+    }
+    if (turns !== 3) continue
+    const ids = ring.map(/** 每个面仅保留一份区间身份 */ (edge) => edge.wallId)
+    for (const id of new Set(ids)) {
+      const loops = triangles.get(id) ?? []
+      loops.push(ids)
+      triangles.set(id, loops)
+    }
   }
-  return faces
+  return { faces, triangles }
 }
 
 /** nodes 来自同一正式快照的楼层索引。按原墙 ID 建一次索引，供本轮不同墙和动作只读查询 */
@@ -150,7 +167,7 @@ export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[]) {
     else straight.push(wall)
   }
   for (const { wall, start, end } of wallJunctionSegments(straight)) append(wall, start, end)
-  const faces = traceFaces(joints.values(), twins, bulges)
+  const { faces, triangles } = traceFaces(joints.values(), twins, bulges)
   for (const [part, arm] of edges) {
     const left = faces.get(arm)
     const right = faces.get(twins.get(arm)!)
@@ -177,6 +194,7 @@ export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[]) {
     }
     return {
       parts: intervals,
+      triangles: triangles.get(wallId),
       affectedIds: [...ids].sort(),
       fixedPoints: Array.from(
         fixed,
@@ -197,4 +215,16 @@ export function inspectConnections(floor: readonly Readonly<BaseNode>[], wallId:
     networks.set(floor, inspect)
   }
   return inspect(wallId)
+}
+
+/** floor 是同一快照的楼层，ids 为本次要重算接缝的墙。补齐共用内缩结果的区间，不扩散到普通矩形链 */
+export function includeTriangleSides(floor: readonly Readonly<BaseNode>[], ids: Set<string>) {
+  const visited = new Set<string[]>()
+  for (const id of ids) {
+    for (const loop of inspectConnections(floor, id)?.triangles ?? []) {
+      if (visited.has(loop)) continue
+      visited.add(loop)
+      for (const side of loop) ids.add(side)
+    }
+  }
 }

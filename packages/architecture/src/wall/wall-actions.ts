@@ -43,10 +43,11 @@ export function prepareWallActions(
     const parts = network?.parts
     const joint = endpoint === 'start' ? parts?.[0]?.start : parts?.at(-1)?.end
     if (!joint) return '无法确定接点'
+    if (joint.through.length > 1) return '接点有多条贯通轴，无法唯一确定滑动方向'
     if (joint.arms.some(/** arm 来自贯通墙的临时分段 */ (arm) => arm.at === 'body'))
-      return '接入邻墙墙身，暂不支持沿墙滑动'
+      return '墙身接点无法保持原接缝，请先检查贯通墙和分段'
     if (joint.arms.length > 2)
-      return joint.through.length ? '贯通轴分支暂不支持滑动' : '多墙转角暂不支持拖动'
+      return joint.through.length ? '无法保留贯通轴和相邻墙的完整接缝' : '多墙转角没有可滑动的贯通轴'
     if (
       joint.through.length &&
       !joint.arms.some(/** 弧端按真实切向，不能视为直墙切点 */ (arm) => arm.curved)

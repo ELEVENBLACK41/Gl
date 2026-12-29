@@ -1883,7 +1883,10 @@ test('A7 整边和局部共墙一次提交，重开反推保留各区间 ID 和�
     expect(shared.end).toEqual([4, 3 - inset])
     expect(shared.id === original.id).toBe(!inset)
     const drag = inspectNode(before.nodes[shared.id]!, levels, operations)!.resize!
-    expect(drag.related?.size).toBe(walls.length - 3)
+    /* 局部共墙端点沿竖轴滑动时，右侧支墙转向，右对边也须接收收口预览 */
+    expect(drag.related?.size).toBe(walls.length - (inset ? 2 : 3))
+    const right = walls.find(/** 仅局部共墙拖角时需要这面固定墙 */ (wall) => wall.start[0] === 8 && wall.end[0] === 8)!
+    expect(drag.related?.has(right.id)).toBe(!!inset)
     const publish = vi.fn()
     const stop = store.subscribe(publish)
     expect(operations.commitWallCornerMove(before, shared.id, 4)).toBe(false)
@@ -4255,7 +4258,7 @@ test('C2 菜单与切割命令共用最小段长，失效快照及切层不能�
   expectHistoryRoundTrip(store, [before, after])
 })
 
-test.each([false, true])('C2 正式分支只锁定 C 端，反向存储 %s', /** reverse 改变端序，物理角 B 仍可拖动 */ (reverse) => {
+test.each([false, true])('C4 正式分支按端点分别滑动和拖角，反向存储 %s', /** reverse 改变端序，物理角 B 仍可拖动 */ (reverse) => {
   const { store, level, registry, operations } = session()
   const segments = [[0, 0, 6, 0], [0, 0, 3, 4], [3, 4, 4.5, 6], [3, 4, 6, 0]] as const
   const walls = segments.map(/** 每个区间保持独立 ID */ ([x, z, u, v]) =>
@@ -4265,12 +4268,12 @@ test.each([false, true])('C2 正式分支只锁定 C 端，反向存储 %s', /**
   expect(store.addNodes(walls).success).toBe(true)
   const before = store.getState()
   const inspect = inspectNode(cb, getSceneLevels(before, registry, level), operations)!
-  const locked = reverse ? 'end' : 'start'
+  const sliding = reverse ? 'end' : 'start'
   const free = reverse ? 'start' : 'end'
   const drag = inspect.resize!
-  expect(drag.startEndpoint(locked, vi.fn())).toBe(false)
-  expect(operations.commitWallJointMove(before, cb.id, locked, [3.15, 4.2])).toBe(false)
-  /* C3 已允许推 CB，仍不能直接拖动贯通轴上的 C 端 */
+  expect(drag.startEndpoint(sliding, drag.end)).toBe(true)
+  drag.cancel()
+  expect(operations.commitWallJointMove(before, cb.id, sliding, [6, 8])).toBe(false)
   expect(drag.start('A', drag.end, 'move')).toBe(true)
   drag.cancel()
   expect(drag.startEndpoint(free, vi.fn())).toBe(true)
@@ -4278,9 +4281,72 @@ test.each([false, true])('C2 正式分支只锁定 C 端，反向存储 %s', /**
   expect(store.getState()).toBe(before)
   expect(operations.commitWallJointMove(before, cb.id, free, [6.5, 0])).toBe(true)
   const after = store.getState()
-  expect(after.nodes[cb.id]![locked]).toEqual([3, 4])
+  expect(after.nodes[cb.id]![sliding]).toEqual([3, 4])
   expect(after.nodes[cb.id]![free]).toEqual([6.5, 0])
   expectHistoryRoundTrip(store, [before, after])
+})
+
+test.each([false, true])('C4 斜墙独立调厚、沿轴拖角和重开，墙身接入 %s', /** body 保留整条 AD，否则联动 AC、CD 两个正式端 */ (body) => {
+  const { store, level, registry, operations } = session()
+  /** id 为正式墙名，start 和 end 保留各墙原始方向 */
+  function segment(id: string, start: WallNode['start'], end: WallNode['end']) {
+    return { ...createWallNode({ parentId: level, start, end, height: 3 }), id }
+  }
+  const cb = segment('CB', [3, 4], [6, 0])
+  const ab = segment('AB', [0, 0], cb.end)
+  const sides = body ? [segment('AD', ab.start, [4.5, 6])]
+    : [segment('AC', ab.start, cb.start), segment('CD', cb.start, [4.5, 6])]
+  expect(store.addNodes([ab, cb, ...sides]).success).toBe(true)
+  const before = store.getState()
+  const notify = vi.fn()
+  const stop = store.subscribe(notify)
+  const resize = inspectNode(cb, getSceneLevels(before, registry, level), operations)!.resize!
+  expect(resize.start('A', resize.end, 'resize')).toBe(true)
+  resize.end(0.05)
+  const thick = store.getState()
+  expect(thick.nodes.CB!.thickness).toBeCloseTo(0.3)
+  expect(operations.commitWallThickness(thick, 'CB', 0.237)).toBe(true)
+  const exact = store.getState()
+  expect(exact.nodes.CB).toEqual({ ...cb, thickness: 0.237 })
+  for (const side of [ab, ...sides]) expect(exact.nodes[side.id]).toBe(before.nodes[side.id])
+  for (const point of [[4.5, 6], [4.499, 5.999], [6, 8], [0, 0], [3.4, 3.7]] as const)
+    expect(operations.commitWallJointMove(exact, 'CB', 'start', point)).toBe(false)
+  expect(notify).toHaveBeenCalledTimes(2)
+  const drag = inspectNode(exact.nodes.CB!, getSceneLevels(exact, registry, level), operations)!.resize!
+  expect(drag.startEndpoint('start', drag.end)).toBe(true)
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', /** callback 模拟两侧共享的预览帧 */ (callback: () => void) => setTimeout(callback, 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  try {
+    drag.moveEndpoint(/** 偏离贯通轴的指针投影到 (3.15,4.2) */ () => [3.55, 3.9], true)
+    vi.advanceTimersByTime(16)
+    expect(store.getState()).toBe(exact)
+    const previews = [drag.getSnapshot(), ...sides.map(/** side 订阅同批候选 */ (side) => drag.related!.get(side.id)!.getSnapshot())]
+    drag.endEndpoint([3.55, 3.9], true)
+    const moved = store.getState()
+    expect(notify).toHaveBeenCalledTimes(3)
+    stop()
+    expect(moved.nodes.CB!.start).toEqual([expect.closeTo(3.15, 10), expect.closeTo(4.2, 10)])
+    expect(moved.nodes.AB).toBe(before.nodes.AB)
+    if (body) expect(moved.nodes.AD).toBe(before.nodes.AD)
+    else {
+      expect(moved.nodes.AC).toEqual({ ...sides[0], end: moved.nodes.CB!.start })
+      expect(moved.nodes.CD).toEqual({ ...sides[1], start: moved.nodes.CB!.start })
+    }
+    for (const preview of previews) {
+      expect(preview.node).toEqual(moved.nodes[preview.node.id])
+      expect('footprint' in preview && preview.footprint).toEqual(getFloorContext(moved, registry).footprints.get(preview.node.id))
+    }
+    expectHistoryRoundTrip(store, [before, thick, exact, moved])
+    const restored = openSceneFile(serializeSceneFile(moved), registry)
+    const commands = createEditorOperations(restored, registry, /** 保留原工作层 */ () => level)
+    expect(commands.commitWallJointMove(restored.getState(), 'CB', 'end', [6.5, 0])).toBe(true)
+    expect(restored.getState().nodes.CB!.start).toEqual(moved.nodes.CB!.start)
+  } finally {
+    stop()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
 })
 
 test('C2 对角线推移受限仍可调厚，提交和历史不改变四条外墙', /** 四周转角锁定，保留独立的厚度与弧度入口 */ () => {
@@ -4442,6 +4508,17 @@ test.each([-0.5, 0, 0.5])('C3 双矩形下方外墙横坐标 %s，固定下方�
     if (x) walls.push(segment('link',[Math.min(0,x),0],[Math.max(0,x),0]))
     expect(store.addNodes(walls).success).toBe(true)
     const before = store.getState()
+    /* C4 两个公共角分别复验，远处弧段和另一端的邻墙不随抓取点偏移 */
+    for (const key of ['start', 'end'] as const) {
+      const point = [key === 'start' ? 0.05 : 4.05, -2.95] as const
+      expect(operations.commitWallJointMove(before, 'AB', key, point)).toBe(true)
+      const moved = store.getState()
+      expect(moved.nodes.AB![key]).toEqual(point)
+      expect(moved.nodes[key === 'start' ? 'AC' : 'BD']!.start).toEqual(point)
+      for (const node of walls.slice(1))
+        if (node.id !== (key === 'start' ? 'AC' : 'BD')) expect(moved.nodes[node.id]).toBe(before.nodes[node.id])
+      expect(store.undo()).toBe(true)
+    }
     for (const distance of [3, 3.5, 2.9]) expect(operations.commitWallCornerMove(before, 'AB', distance)).toBe(false)
     expect(store.getState()).toBe(before)
     expect(operations.commitWallCornerMove(before, 'AB', -0.5)).toBe(true)

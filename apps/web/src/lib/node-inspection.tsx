@@ -417,15 +417,20 @@ function WallPreview({
   return render(useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot))
 }
 
+/* 正式快照不可变，联动墙的属性行在拖动中复用同一份编号 */
+const wallTitles = new WeakMap<SceneSnapshot, Map<string, string>>()
+
 /** 按 snapshot 中墙体的顺序跨楼层编号，wallId 仍是选择、编辑和文件引用的唯一身份 */
 function getWallTitle(snapshot: SceneSnapshot, wallId: string) {
-  let number = 0
-  for (const node of Object.values(snapshot.nodes)) {
-    if (node.type !== WallNodeSchema.shape.type.value) continue
-    number++
-    if (node.id === wallId) return `Wall ${number}`
+  let titles = wallTitles.get(snapshot)
+  if (!titles) {
+    titles = new Map()
+    for (const node of Object.values(snapshot.nodes)) {
+      if (node.type === WallNodeSchema.shape.type.value) titles.set(node.id, `Wall ${titles.size + 1}`)
+    }
+    wallTitles.set(snapshot, titles)
   }
-  return 'Wall'
+  return titles.get(wallId) ?? 'Wall'
 }
 
 /** initial 为正式显示，corner、thickness 和 joints 分别锁定推墙、调厚和公共角，ids 核对接缝，levels 与 operations 负责吸附和提交 */
@@ -511,7 +516,7 @@ function createCornerResize(
       action === 'resize'
         ? thickness!.commit(face, distance)
         : operations.commitWallCornerMove(levels.snapshot, wall.id, distance),
-    /** endpoint 绑定原公共端，拖动时排除两面原墙，不吸回旧角或自动拆墙 */
+    /** endpoint 绑定原公共端，拖动时排除所有活动墙，不吸回旧角或自动拆墙 */
     (endpoint) => {
       const joint = joints[endpoint]!
       /** point 为楼层落点，mode 与 step 取当前档位，free 只关闭吸附 */
@@ -531,12 +536,12 @@ function createCornerResize(
         )
         const target: PlanPoint = [raw[0] + alignment.offset[0], raw[1] + alignment.offset[1]]
         return {
-          /** 同帧发布两条中心线和所有受影响的远端收口 */
+          /** 同帧发布全部活动端和受影响的远端收口 */
           preview() {
             const result = joint.validate(target)
             if (result.status === 'unchanged') return initial
             if (result.status === 'invalid') return { ...initial, reason: result.reason }
-            const [node, peer] = result.replacements
+            const [node, ...peers] = result.replacements
             const footprint = result.footprints.get(node.id)
             const selection = getWallSelection(node, footprint, ids)
             if (!selection) return { ...initial, reason: '无法计算公共角尺寸' }
@@ -544,12 +549,13 @@ function createCornerResize(
             const jointPreview = new Map<string, ReturnType<MeshPreviewSource['getSnapshot']>>()
             for (const other of joint.related) {
               if (!result.changed.has(other.id)) continue
+              const peer = peers.find(/** 按正式身份匹配另一侧的活动端 */ (side) => side.id === other.id)
               /* 固定墙只换显示对象，让渲染器读取候选轮廓，正式节点不参与写入 */
               jointPreview.set(other.id, {
-                node: other.id === peer.id ? peer : { ...other },
+                node: peer ?? { ...other },
                 footprint: result.footprints.get(other.id),
                 stroke:
-                  other.id === peer.id
+                  peer
                     ? conflict
                       ? 'var(--editor-site-invalid)'
                       : 'var(--editor-node-hover)'
@@ -561,10 +567,10 @@ function createCornerResize(
               footprint,
               selection,
               jointPreview,
-              linked: [{ node: peer }],
-              guides: alignment.guides,
-              grid: grid ? { point: target, step } : undefined,
-              snapLabel: grid
+              linked: peers.map(/** side 与主墙共用同一落点 */ (side) => ({ node: side })),
+              guides: joint.sliding ? undefined : alignment.guides,
+              grid: grid && !joint.sliding ? { point: target, step } : undefined,
+              snapLabel: joint.sliding ? '公共角 · 沿贯通轴滑动' : grid
                 ? `公共角 · 网格 ${step} m`
                 : lines
                   ? '公共角 · 对齐线'
@@ -763,7 +769,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
 
   const editableEndpoints = relation.independent
     ? undefined
-    : { start: joints.start?.moving, end: joints.end?.moving }
+    : { start: joints.start?.owners, end: joints.end?.owners }
   /* T/X 接的多面邻墙共用一个接点，按选中时的原 ID 标明动作，避免每帧扫描文档 */
   const linkedWalls =
     corner?.status === 'ready'
@@ -1019,7 +1025,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             }
             branchLabels={
               action === 'endpoint'
-                ? undefined
+                ? linked?.map(/** side 按墙名区分同一接点的两条活动臂 */ (side) => `联动 · ${getWallTitle(levels.snapshot, side.node.id)}`)
                 : action === 'resize' || action === 'number'
                   ? thicknessLabels
                   : (branchLabels ?? thicknessLabels)

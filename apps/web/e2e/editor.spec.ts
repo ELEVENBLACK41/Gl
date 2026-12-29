@@ -1466,7 +1466,9 @@ test('S3-4c 双视口端点共享预览，松手确认并一次撤销接墙', as
   await page.mouse.up()
   await expect(plan.locator('[data-plan-node-id]')).toHaveCount(3)
   await expect(path).not.toHaveAttribute('d', original)
-  await expect(page.locator('[data-edit-endpoint]')).toHaveCount(0)
+  /* C4 墙身接入后保留沿贯通轴滑动的公共起点，另一端仍受连接墙规则约束 */
+  await expect(plan.locator('[data-edit-endpoint="start"]')).toBeVisible()
+  await expect(plan.locator('[data-edit-endpoint="end"]')).toHaveCount(0)
   await undo.click()
   await expect(plan.locator('[data-plan-node-id]')).toHaveCount(2)
   await expect(path).toHaveAttribute('d', original)
@@ -1687,6 +1689,42 @@ test('S3-B4 多弧组再次改弯与拉直共享预览，失焦和 Esc 不写历
   await expect(paths.nth(1)).toHaveAttribute('d', shallow)
   await redo.click()
   await expect(paths.first()).toHaveAttribute('d', single!)
+})
+
+/** page 在整墙 AD 上拖动支墙 CB，核对两侧抓点、接缝和最终写入的原墙身份 */
+test('S3-C4 墙身接入后双视口沿轴滑动，整墙只更新收口', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    AB: { start: [-3, -3], end: [3, -3] },
+    AD: { start: [-3, -3], end: [1.5, 3] },
+    CB: { start: [0, 1], end: [3, -3] },
+  })
+  const scene = page.getByLabel('3D 视图')
+  const host = plan.locator('[data-plan-node-id="AD"] path')
+  const original = await host.getAttribute('d')
+  await plan.locator('[data-plan-node-id="CB"] path').click()
+  for (const view of [plan, scene]) {
+    const grip = view.locator('[data-edit-endpoint="start"]')
+    await expect(grip).toBeVisible()
+    await grip.hover()
+    const box = (await grip.boundingBox())!
+    await page.keyboard.down('Alt')
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2 + 17, { steps: 4 })
+    await expect(page.getByRole('status').filter({ hasText: '沿贯通轴滑动' })).toContainText('松手确认')
+    await expect(host).not.toHaveAttribute('d', original!)
+    const draft = await host.getAttribute('d')
+    if (view === plan) await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await page.keyboard.up('Alt')
+    await expect(host).toHaveAttribute('d', (view === plan ? original : draft)!)
+  }
+  const saved = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 JSON' }).click()
+  const { AD, CB } = JSON.parse(await readFile(await (await saved).path(), 'utf8')).nodes
+  expect(AD).toMatchObject({ start: [-3, -3], end: [1.5, 3] })
+  expect(CB.start).not.toEqual([0, 1])
+  expect(CB.start[0] * 4).toBeCloseTo((CB.start[1] - 1) * 3, 10)
+  expect(CB.end).toEqual([3, -3])
 })
 
 /** page 用同一弧弧角复验平面拖动、三维墙底抓点、取消、正式提交与历史 */
@@ -2294,7 +2332,8 @@ test('S3-B8-1 外凸段只联动两个近端，拉直后可以越过共墙端点
   await expect(plan.locator('[data-plan-node-id="GC"]')).toHaveCount(0)
   await expect(walls).toHaveCount(8)
   await expect(panel).toBeVisible()
-  await expect(plan.locator('[data-edit-endpoint="end"]')).toHaveCount(0)
+  /* 跨点生成的 T 接允许沿横墙滑动 */
+  await expect(plan.locator('[data-edit-endpoint="end"]')).toBeVisible()
   await expect(plan.locator('[data-edit-endpoint="start"]')).toHaveCount(1)
   await page.getByRole('button', { name: '撤销', exact: true }).click()
   await expect.poll(outlines).toEqual(before)
