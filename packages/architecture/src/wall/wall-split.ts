@@ -1,5 +1,5 @@
 /** 规划正式直墙的手动切割，预览只派生沿墙距离与分段，不生成正式 ID */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, getFloorContext, getSimpleRingWinding, type NodeRegistry, type SceneSnapshot } from '@gl/core'
 import { getWallGeometry } from './geometry.js'
@@ -7,22 +7,91 @@ import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
 import { createWallPolygonChanges } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 import { getWallIndependence, wallJunctionSegments, wallJunctionTolerance } from './wall-junctions.js'
+import { inspectConnections } from './wall-network.js'
 
 const minLength = 0.05
 const maxCuts = 32
 
+type FloorContext = ReturnType<typeof getFloorContext>
+type Relation = ReturnType<typeof getWallIndependence>
+
 /** wallId 绑定初始墙，snapshot 和 registry 提供原接缝及同层端点，确认时仍需核对快照身份 */
 export function prepareWallSplit(wallId: string, snapshot: SceneSnapshot, registry: NodeRegistry) {
   const source = snapshot.nodes[wallId]
-  if (source?.type !== WallNodeSchema.shape.type.value || source.curveOffset) return
+  if (source?.type !== WallNodeSchema.shape.type.value) return
   const wall = source as WallNode
+  const context = getFloorContext(snapshot, registry)
+  const relation = getWallIndependence(wall, context.nodesByLevel, context.footprints)
+  return getWallSplitAction(wall, snapshot, context, relation).prepare?.()
+}
+
+/** wall 是 snapshot 的原墙，context 和 relation 提供同层接缝，菜单与工具共用限制 */
+export function getWallSplitAction(
+  wall: WallNode, snapshot: SceneSnapshot, context: FloorContext, relation: Relation,
+) {
+  if (wall.curveOffset) return { reason: '弧墙暂不支持切割' }
+  if (relation.curveWallId) return { reason: '暂不支持切割直弧接角墙组' }
+  if (relation.hasAttachments) return { reason: '带挂载的墙暂不支持切割' }
   const axis = getWallGeometry(wall)
-  const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
-  if (!axis || nodesByLevel.get(wall.id)?.length) return
+  if (!axis || axis.length < 2 * (minLength - wallJunctionTolerance))
+    return { reason: '墙长不足 10 cm，无法切出两段' }
+
+  const { length } = axis
+  const { connectedWallIds } = relation
+  /** 普通墙进入工具后才收集吸附点，短墙预检和本次切割共用同一份规划 */
+  const prepare = () => createSplitPlan(wall, axis, snapshot, context, connectedWallIds)
+  if (!connectedWallIds.length) return { prepare }
+  /* 每个直邻墙最多提供一个墙身点。即使两端都按最厚邻墙预留，仍能放下切点时跳过墙网查询 */
+  let margin = minLength
+  for (const id of connectedWallIds)
+    margin = Math.max(margin, (snapshot.nodes[id] as WallNode).thickness)
+  if (length > 2 * (margin + minLength * connectedWallIds.length)) return { prepare }
+
+  const network = inspectConnections(context.nodesByLevel.get(wall.parentId)!, wall.id)
+  if (!network) return { reason: '无法确定墙段的切割范围' }
+  const { parts } = network
+  /** endpoint 取原墙端序，span 为到下一接点的距离。直角内缩最多占半段，切后仍须保留原内角 */
+  function clearance(endpoint: 'start' | 'end', span: number) {
+    const joint = endpoint === 'start' ? parts[0]!.start : parts.at(-1)!.end
+    const minimum = minLength - wallJunctionTolerance
+    if (joint.arms.length !== 2) return minimum
+    const [a, b] = joint.arms
+    if (!a || !b || a.curved || b.curved) return minimum
+    const [x, z] = a.direction
+    if (Math.abs(x * b.direction[0] + z * b.direction[1]) > 1e-10) return minimum
+    const neighbor = snapshot.nodes[a.wallId === wall.id ? b.wallId : a.wallId] as WallNode
+    if (neighbor.height !== wall.height) return minimum
+    return Math.max(minimum, Math.min(neighbor.thickness, span) - 2 * wallJunctionTolerance)
+  }
+
+  let previous = 0
+  for (const [index, part] of parts.entries()) {
+    const last = index === parts.length - 1
+    const station = last ? length : Math.hypot(
+      part.end.point[0] - wall.start[0], part.end.point[1] - wall.start[1],
+    )
+    const span = station - previous
+    const from = previous + (index ? minLength : clearance('start', span))
+    const to = station - (last ? clearance('end', span) : minLength)
+    previous = station
+    if (from > to) continue
+    if (to - from > 4 * wallJunctionTolerance) return { prepare }
+    /* 临界位置复用正式切缝检查，单个失败区间不影响其他区间 */
+    const edit = prepare()
+    if (edit.plan([(from + to) / 2]).split)
+      return { prepare: /** 复用本次临界切点的规划 */ () => edit }
+  }
+  return { reason: '接点或墙角占用切割位置，无法保留两段至少 5 cm 的墙' }
+}
+
+/** wall 和 axis 给出切割方向，snapshot、context 及 connectedWallIds 锁定需复核的原墙网 */
+function createSplitPlan(
+  wall: WallNode, axis: NonNullable<ReturnType<typeof getWallGeometry>>,
+  snapshot: SceneSnapshot, { nodesByLevel, footprints }: FloorContext, connectedWallIds: readonly string[],
+) {
+  const wallId = wall.id
   const { length, normal, center } = axis
   const [nx, nz] = normal
-  const { connectedWallIds, curveWallId } = getWallIndependence(wall, nodesByLevel, footprints)
-  if (curveWallId) return
   /* 直接邻墙的远端可能触发三角闭环内缩，沿正式接缝收集整组，避免遗漏被分段的斜边 */
   const related = new Set(connectedWallIds)
   for (const id of related) {
@@ -44,7 +113,7 @@ export function prepareWallSplit(wallId: string, snapshot: SceneSnapshot, regist
   }
   const joints: number[] = []
   if (neighbors.length) {
-    for (const part of wallJunctionSegments([wall, ...neighbors])) {
+    for (const part of wallJunctionSegments([wall, ...neighbors.filter(/** 弧墙不能按空弦切分 */ side => !side.curveOffset)])) {
       if (part.wall.id === wall.id && station(part.end) < length - wallJunctionTolerance)
         joints.push(station(part.end))
     }

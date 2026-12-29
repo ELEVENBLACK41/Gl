@@ -496,7 +496,7 @@ function EditableSite({
         feedback={
           wallMerge
             ? (actionError ?? wallMerge.feedback)
-            : resizing ? inspection?.feedback : meshMenu ? null : toolSession.feedback
+            : resizing ? inspection?.feedback : meshMenu ? null : (toolSession.feedback ?? (inspection?.wallMove && actionError))
         }
         feedbackInInspector={editingCurve}
         snapping={

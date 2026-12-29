@@ -321,10 +321,16 @@ export function createEditorOperations(
     )
   }
 
+  /** snapshot 和 wallId 必须仍对应当前工作层的正式墙，旧菜单不能接管新场景 */
+  function currentWall(snapshot: SceneSnapshot, wallId: string) {
+    return snapshot === sceneStore.getState() && snapshot.nodes[wallId]?.parentId === getActiveLevelId()
+  }
+
   /** snapshot 和 wallId 锁定菜单原件，单刀与滚轮等分共用一个纯几何规划 */
   function prepareSplit(snapshot: SceneSnapshot, wallId: string) {
+    if (!currentWall(snapshot, wallId)) return
     const split = prepareWallSplit(wallId, snapshot, registry)
-    if (!split || split.wall.parentId !== getActiveLevelId()) return
+    if (!split) return
     const { wall, center, plan, distances } = split
     const node: PlacementNode = { ...wall, position: [center[0], 0, center[1]] }
     const volume = wallDefinition.getFloorPlacementVolume(wall, undefined)!
@@ -380,6 +386,7 @@ export function createEditorOperations(
 
   /** snapshot 和 wallId 锁定菜单目标，取点限位与精确输入共用领域校验 */
   function prepareWallCurve(snapshot: SceneSnapshot, wallId: string) {
+    if (!currentWall(snapshot, wallId)) return
     const validator = createWallCurveValidator(wallId, snapshot, registry)
     if (validator.status !== 'ready') return
     const { validate, constrainOffset } = validator
@@ -464,6 +471,7 @@ export function createEditorOperations(
 
   /** snapshot 和 wallId 固定手势来源，position 只作为摆放工具的临时墙心锚点 */
   function prepareWallMove(snapshot: SceneSnapshot, wallId: string) {
+    if (!currentWall(snapshot, wallId)) return
     const validator = createWallMoveValidator(wallId, snapshot, registry)
     if (validator.status !== 'ready') return
     const [x, z] = validator.center

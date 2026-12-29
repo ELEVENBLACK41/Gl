@@ -1,5 +1,5 @@
 /** Web 宿主安装通用移动、墙体与 Block 操作，按编辑器会话隔离注册表 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { wallDefinition } from '@gl/architecture'
 import { WallPlanSelection, WallSceneSelection, WallSplitPreview } from '@gl/architecture/render'
@@ -180,13 +180,17 @@ const wallActions: EditorNodeActionPlugin = {
       ]
     }
     if (!wallMove) return []
+    /** 菜单显示后快照或楼层可能改变，未能接管时保留选择并提示重新操作 */
+    function unavailable() {
+      toolSession.selection.setActionError('墙体或工作楼层已变化，请重新选择墙体')
+    }
     return [
       moveAction(
         /** 只在进入工具时准备一次墙网，沿用通用摆放会话 */
         () => {
           const move = operations.prepareWallMove(wallMove.snapshot, node.id)
-          if (move)
-            toolSession.startPlacement(move.node, move.commit, { evaluateMove: move.evaluateMove })
+          if (!move) return unavailable()
+          toolSession.startPlacement(move.node, move.commit, { evaluateMove: move.evaluateMove })
         },
         wallMove.disabledReason,
       ),
@@ -202,7 +206,8 @@ const wallActions: EditorNodeActionPlugin = {
         /** 两侧视口共享一次弯曲预览，确认时由宿主复核 */
         run() {
           const curve = operations.prepareWallCurve(wallMove.snapshot, node.id)
-          if (curve) toolSession.startPlacement(curve.node, curve.commit, { shape: curve.shape })
+          if (!curve) return unavailable()
+          toolSession.startPlacement(curve.node, curve.commit, { shape: curve.shape })
         },
       },
       {
@@ -217,7 +222,7 @@ const wallActions: EditorNodeActionPlugin = {
         /** 只在进入切割时准备一次接角与吸附端点，双视口共享同一候选 */
         run() {
           const edit = operations.prepareSplit(wallMove.snapshot, node.id)
-          if (!edit) return
+          if (!edit) return unavailable()
           const { wall, maxCuts, evaluate } = edit
           const theme = getComputedStyle(document.documentElement)
           const invalidColor = theme.getPropertyValue('--editor-site-invalid').trim()

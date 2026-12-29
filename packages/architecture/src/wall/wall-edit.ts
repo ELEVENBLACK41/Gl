@@ -144,6 +144,10 @@ export function prepareWallCornerCurve(
   )
   if (corner.status !== 'ready') return corner
   const { links, opposite, step, tee, section, main } = corner
+  /* 普通直角接入时，邻墙内侧面必须在弦中点之前与偏移弧相交，沿用接角的半弧上限 */
+  if (!wall.curveOffset && !step && !tee && !section && !adjacentArc &&
+      links.some(/** 直邻墙半厚不能占满主墙半弦 */ ({ neighbor }) => neighbor.thickness >= main.length))
+    return { status: 'invalid' as const, reason: '邻墙半厚已占满半弦，无法保留改弯接缝' }
 
   /** curveOffset 为有符号弓高，每次都从原弦计算，不吸附或截断精确输入 */
   function plan(curveOffset: number) {

@@ -185,3 +185,16 @@ export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[]) {
     }
   }
 }
+
+/* 楼层数组由 getFloorContext 按快照和注册表派生，换快照后不沿用旧接点 */
+const networks = new WeakMap<readonly Readonly<BaseNode>[], ReturnType<typeof buildWallNetwork>>()
+
+/** floor 为同一快照的楼层节点，wallId 为选中墙。仅在需要复核局部接点时建立墙网 */
+export function inspectConnections(floor: readonly Readonly<BaseNode>[], wallId: string) {
+  let inspect = networks.get(floor)
+  if (!inspect) {
+    inspect = buildWallNetwork(floor)
+    networks.set(floor, inspect)
+  }
+  return inspect(wallId)
+}

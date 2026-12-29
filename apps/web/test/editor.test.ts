@@ -4224,3 +4224,146 @@ test('S2-11 整件变换、L 形凹口、JSON 重开和逐次发布', () => {
     expect(store.getState().nodes[block.id]).toEqual(saved)
   }
 })
+
+test('C2 菜单与切割命令共用最小段长，失效快照及切层不能再启动工具', /** 9 cm 无法切成两段，10 cm 可从中点切开 */ () => {
+  const { store, registry, level, operations, selection, upper } = session()
+  const short = createWallNode({ parentId: level, start: [0, 0], end: [0.09, 0], height: 3 })
+  const exact = createWallNode({ parentId: level, start: [0, 2], end: [0.1, 2], height: 3 })
+  expect(store.addNodes([short, exact]).success).toBe(true)
+  const before = store.getState()
+  const levels = getSceneLevels(before, registry, level)
+  expect(inspectNode(short, levels, operations)!.wallMove?.splitDisabledReason).toContain('10 cm')
+  expect(operations.prepareSplit(before, short.id)).toBeUndefined()
+  expect(inspectNode(exact, levels, operations)!.wallMove?.splitDisabledReason).toBeUndefined()
+  const split = operations.prepareSplit(before, exact.id)!
+  const middle = split.evaluate([0.05, 2], { mode: 'off', step: 0.5 }, 1)
+  expect(middle.result.status).toBe('clear')
+  /** 过期的菜单不得接管新会话 */
+  function expectBlocked() {
+    expect(operations.prepareWallMove(before, exact.id)).toBeUndefined()
+    expect(operations.prepareWallCurve(before, exact.id)).toBeUndefined()
+    expect(operations.prepareSplit(before, exact.id)).toBeUndefined()
+    expect(split.commit(middle.candidate)).not.toBeNull()
+  }
+  selection.level = upper
+  expectBlocked()
+  selection.level = level
+  expect(split.commit(middle.candidate)).toBeNull()
+  const after = store.getState()
+  expectBlocked()
+  expect(store.getState()).toBe(after)
+  expectHistoryRoundTrip(store, [before, after])
+})
+
+test.each([false, true])('C2 正式分支只锁定 C 端，反向存储 %s', /** reverse 改变端序，物理角 B 仍可拖动 */ (reverse) => {
+  const { store, level, registry, operations } = session()
+  const segments = [[0, 0, 6, 0], [0, 0, 3, 4], [3, 4, 4.5, 6], [3, 4, 6, 0]] as const
+  const walls = segments.map(/** 每个区间保持独立 ID */ ([x, z, u, v]) =>
+    createWallNode({ parentId: level, start: [x, z], end: [u, v], height: 3 }))
+  const cb = walls[3]!
+  if (reverse) [cb.start, cb.end] = [cb.end, cb.start]
+  expect(store.addNodes(walls).success).toBe(true)
+  const before = store.getState()
+  const inspect = inspectNode(cb, getSceneLevels(before, registry, level), operations)!
+  const locked = reverse ? 'end' : 'start'
+  const free = reverse ? 'start' : 'end'
+  const drag = inspect.resize!
+  expect(drag.startEndpoint(locked, vi.fn())).toBe(false)
+  expect(operations.commitWallJointMove(before, cb.id, locked, [3.15, 4.2])).toBe(false)
+  expect(drag.start('A', vi.fn(), 'move')).toBe(false)
+  expect(drag.startEndpoint(free, vi.fn())).toBe(true)
+  drag.endEndpoint(null, false)
+  expect(store.getState()).toBe(before)
+  expect(operations.commitWallJointMove(before, cb.id, free, [6.5, 0])).toBe(true)
+  const after = store.getState()
+  expect(after.nodes[cb.id]![locked]).toEqual([3, 4])
+  expect(after.nodes[cb.id]![free]).toEqual([6.5, 0])
+  expectHistoryRoundTrip(store, [before, after])
+})
+
+test('C2 对角线推移受限仍可调厚，提交和历史不改变四条外墙', /** 四周转角锁定，保留独立的厚度与弧度入口 */ () => {
+  const { store, level, registry, operations } = session()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [6, 4])).toBeNull()
+  const diagonal = createWallNode({ parentId: level, start: [0, 0], end: [6, 4], height: 4 })
+  expect(store.addNode(diagonal).success).toBe(true)
+  const before = store.getState()
+  const id = diagonal.id
+  const inspect = inspectNode(before.nodes[id]!, getSceneLevels(before, registry, level), operations)!
+  expect(inspect.wallMove?.disabledReason).toContain('转角锁定')
+  expect(inspect.resize!.start('A', vi.fn(), 'move')).toBe(false)
+  expect(operations.commitWallCornerMove(before, id, 0.24)).toBe(false)
+  expect(operations.prepareWallMove(before, id)).toBeUndefined()
+  expect(inspect.wallMove?.curveDisabledReason).toBeUndefined()
+  expect(operations.prepareWallCurve(before, id)).toBeDefined()
+  expect(inspect.resize!.start('A', vi.fn())).toBe(true)
+  inspect.resize!.end()
+  expect(store.getState()).toBe(before)
+  expect(operations.commitWallThickness(before, id, 0.237)).toBe(true)
+  const after = store.getState()
+  expect(after.nodes[id]!.thickness).toBe(0.237)
+  for (const other of Object.keys(before.nodes))
+    if (other !== id) expect(after.nodes[other]).toBe(before.nodes[other])
+  expectHistoryRoundTrip(store, [before, after])
+})
+
+test.each([
+  [0.1, 0.05, 0.02],
+  [0.16, 0.08, 0.02],
+  [0.1, 0, 0.2],
+  [0.15, 0, 0.2],
+  [0.23, 0, 0.2],
+])('C2 长 %s m 墙在 %s m 接墙后无有效切点', /** length 是原墙长度，x 是接点位置，thickness 为两墙厚度 */ (length, x, thickness) => {
+  const { store, registry, level, operations } = session()
+  const main = createWallNode({ parentId: level, start: [0, 0], end: [length, 0], height: 3, thickness })
+  const side = createWallNode({ parentId: level, start: [x, 0], end: [x, 1], height: 3, thickness })
+  expect(store.addNodes([main, side]).success).toBe(true)
+  const before = store.getState()
+  const info = inspectNode(main, getSceneLevels(before, registry, level), operations)!
+  expect(info.wallMove?.splitDisabledReason).toBeTruthy()
+  expect(operations.prepareSplit(before, main.id)).toBeUndefined()
+  expect(store.getState()).toBe(before)
+})
+
+test('C2 中点被墙身接点占用时保留其他合法切点', /** 同侧剩余区间足够，不能只用中点试切 */ () => {
+  const { store, registry, level, operations } = session()
+  const main = createWallNode({ parentId: level, start: [0, 0], end: [2, 0], height: 3 })
+  const side = createWallNode({ parentId: level, start: [1, 0], end: [1, 1], height: 3 })
+  expect(store.addNodes([main, side]).success).toBe(true)
+  const before = store.getState()
+  const info = inspectNode(main, getSceneLevels(before, registry, level), operations)!
+  expect(info.wallMove?.splitDisabledReason).toBeUndefined()
+  const edit = operations.prepareSplit(before, main.id)!
+  expect(edit.evaluate([1, 0], { mode: 'off', step: 0.5 }, 1).result.status).toBe('invalid')
+  expect(edit.evaluate([0.5, 0], { mode: 'off', step: 0.5 }, 1).result.status).toBe('clear')
+})
+
+test('C2 垂直接角占满半弦时不开放改弯，较长相邻墙仍可改弯', /** 只限制接缝无法留在近半弧的短墙 */ () => {
+  const { store, registry, level, operations } = session()
+  const short = createWallNode({ parentId: level, start: [0, 0], end: [0.1, 0], height: 3 })
+  const long = createWallNode({ parentId: level, start: [0, 0], end: [0, 1], height: 3 })
+  expect(store.addNodes([short, long]).success).toBe(true)
+  const before = store.getState()
+  const levels = getSceneLevels(before, registry, level)
+  const info = inspectNode(short, levels, operations)!
+  expect(info.wallMove?.curveDisabledReason).toContain('半弦')
+  expect(info.editor).toBeUndefined()
+  expect(operations.prepareWallCurve(before, short.id)).toBeUndefined()
+  expect(operations.commitWallCurve(before, short.id, 0.01)).toBe(false)
+  expect(operations.prepareWallCurve(before, long.id)).toBeDefined()
+  expect(store.getState()).toBe(before)
+})
+
+test('C2 直角短墙允许偏心切割，切后墙角保留原位置', /** 26 cm 的墙在远端保留 5 cm，靠接角端保留 21 cm */ () => {
+  const { store, registry, level, operations } = session()
+  const main = createWallNode({ parentId: level, start: [0, 0], end: [0.26, 0], height: 3 })
+  const side = createWallNode({ parentId: level, start: [0, 0], end: [0, 1], height: 3 })
+  expect(store.addNodes([main, side]).success).toBe(true)
+  const before = store.getState()
+  expect(inspectNode(main, getSceneLevels(before, registry, level), operations)!.wallMove?.splitDisabledReason).toBeUndefined()
+  const edit = operations.prepareSplit(before, main.id)!
+  expect(edit.evaluate([0.13, 0], { mode: 'off', step: 0.5 }, 1).result.status).toBe('invalid')
+  const allowed = edit.evaluate([0.21, 0], { mode: 'off', step: 0.5 }, 1)
+  expect(allowed.result.status).toBe('clear')
+  expect(edit.commit(allowed.candidate)).toBeNull()
+  expectHistoryRoundTrip(store, [before, store.getState()])
+})

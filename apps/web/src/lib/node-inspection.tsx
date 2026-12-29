@@ -3,13 +3,13 @@
 
 import {
   collectWallSnapTargets,
-  createWallCurveValidator,
   createWallEndpointValidator,
   createWallMoveValidator,
-  createWallThicknessValidator,
-  getWallIndependence,
-  prepareWallCornerMove,
-  prepareWallJointMove,
+  type createWallThicknessValidator,
+  type getWallIndependence,
+  prepareWallActions,
+  type prepareWallCornerMove,
+  type prepareWallJointMove,
   type WallNode,
   WallNodeSchema,
 } from '@gl/architecture'
@@ -58,7 +58,7 @@ type Palette = NonNullable<ReturnType<typeof useSitePalette>>
 
 type InspectorTools = Pick<
   ReturnType<typeof useToolSession>,
-  'placement' | 'startPlacement' | 'feedback'
+  'placement' | 'startPlacement' | 'feedback' | 'selection'
 >
 
 interface NodeInspection {
@@ -304,7 +304,10 @@ function WallCurveEditor({
   function editCurve(text: string, confirm = false) {
     if (!numeric) {
       const curve = prepare()
-      if (!curve) return
+      if (!curve) {
+        tools.selection.setActionError('墙体或工作楼层已变化，请重新选择墙体')
+        return
+      }
       tools.startPlacement(curve.node, curve.commit, { shape: curve.shape })
     }
     updateNumber(text, confirm)
@@ -646,7 +649,8 @@ function wallHandleCenter(selection: WallDisplay['selection']): PlanPoint {
 export const inspectWall: InspectNode = (node, levels, operations) => {
   const wall = WallNodeSchema.parse(node)
   const footprint = levels.footprints.get(wall.id)
-  const relation = getWallIndependence(wall, levels.nodesByLevel, levels.footprints)
+  const { relation, corner, joints, bend, thickness: validator, splitDisabledReason, endpointReasons } =
+    prepareWallActions(wall, levels.snapshot, levels.registry)
   const selection = getWallSelection(wall, footprint, relation.connectedWallIds)
   if (!selection) return
   const initial: WallDisplay = { node, selection, footprint }
@@ -666,10 +670,8 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       return /** distance 沿 A 面法向为正 */ (distance: number) =>
         validator.status === 'ready' ? validator.validate(distance) : validator
     }
-    const checker =
-      validator ?? createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
     return /** distance 投影回楼层坐标 */ (distance: number) =>
-      checker.status === 'ready' ? checker.validate(face, thicknessDelta(distance)) : checker
+      validator.status === 'ready' ? validator.validate(face, thicknessDelta(distance)) : validator
   }
 
   /** result 是同层校验后的候选，几何无效时保留原墙，能绘制的冲突墙仍显示实际位置 */
@@ -748,15 +750,8 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     }
   }
 
-  const bend = relation.connected
-    ? createWallCurveValidator(node.id, levels.snapshot, levels.registry)
-    : undefined
-  const canBend = relation.independent || bend?.status === 'ready'
-  const validator =
-    relation.connected || relation.independent
-      ? createWallThicknessValidator(node.id, levels.snapshot, levels.registry)
-      : undefined
-  const settings = validator && prepareThickness(validator)
+  const canBend = bend.status === 'ready'
+  const settings = prepareThickness(validator)
   const thickness = relation.connected ? settings : undefined
   const anchor = thickness ? wallHandleCenter(selection) : selection.center
   /** center 是当前墙心，推墙时跟随平移，调厚时沿用原墙面位置，避免净长变化导致手柄跳臂 */
@@ -766,18 +761,6 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     return [center[0] + (anchor[0] - origin[0]), center[1] + (anchor[1] - origin[1])]
   }
 
-  const corner =
-    relation.connected && (!relation.curveWallId || wall.curveOffset || relation.curveBridgeId)
-      ? prepareWallCornerMove(node.id, levels.snapshot, levels.registry)
-      : undefined
-  const joints = {
-    start: relation.startConnected
-      ? prepareWallJointMove(node.id, 'start', levels.snapshot, levels.registry)
-      : undefined,
-    end: relation.endConnected
-      ? prepareWallJointMove(node.id, 'end', levels.snapshot, levels.registry)
-      : undefined,
-  }
   const editableEndpoints = relation.independent
     ? undefined
     : { start: joints.start?.moving, end: joints.end?.moving }
@@ -812,9 +795,20 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         : '墙体平移'
   const segmentIssue =
     corner?.status === 'invalid' && 'blockedId' in corner ? corner.reason : undefined
-  /* 可改弯的外墙也需显示异厚短墙的回齐限制 */
-  const segmentNotice = segmentIssue && (
-    <p className="break-all border-t border-border p-3 text-muted-foreground">{segmentIssue}</p>
+  /* 弯曲输入和普通属性栏共用同一份限制，合并两端相同的原因 */
+  const { start, end } = endpointReasons
+  const endpointIssue = start && start === end
+    ? `两端 · ${start}`
+    : [start && `起点 · ${start}`, end && `终点 · ${end}`].filter(Boolean).join('；')
+  const thicknessIssue = validator.status === 'invalid' && !relation.hasAttachments
+    ? validator.reason
+    : undefined
+  const restrictions = (segmentIssue || thicknessIssue || endpointIssue) && (
+    <div className="space-y-1 break-all border-t border-border p-3 text-muted-foreground">
+      {segmentIssue && <p>{segmentIssue}</p>}
+      {thicknessIssue && <p>{thicknessIssue}</p>}
+      {endpointIssue && <p data-wall-endpoint-reason>{endpointIssue}</p>}
+    </div>
   )
   const branchLabels =
     segment && corner.middle
@@ -960,12 +954,12 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
     editor: canBend
       ? /** tools 提供当前编辑会话 */ (tools) => (
           <>
-            {segmentNotice}
+            {!tools.placement.numeric && restrictions}
             {/* 独立墙和固定端墙组共用精确弓高编辑 */}
             <WallCurveEditor
               selection={selection}
               relation={relation}
-              linked={bend?.status === 'ready' ? bend.neighbors : linkedWalls}
+              linked={bend.neighbors ?? linkedWalls}
               movement={roles && linkedWalls && branchLabels ? { neighbors: linkedWalls, labels: branchLabels } : undefined}
               thicknessField={thicknessField}
               tools={tools}
@@ -981,20 +975,8 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       snapshot: levels.snapshot,
       selection,
       relation,
-      curveDisabledReason: canBend
-        ? undefined
-        : bend?.status === 'invalid'
-          ? bend.reason
-          : '当前墙体不支持弯曲',
-      splitDisabledReason: relation.curveWallId
-        ? '暂不支持切割直弧接角墙组'
-        : wall.curveOffset
-          ? '弧墙暂不支持切割'
-          : relation.hasAttachments
-            ? '带挂载的墙暂不支持切割'
-            : selection.length < 0.1
-              ? '墙长不足 10 cm，无法切出两段'
-              : undefined,
+      curveDisabledReason: bend.status === 'invalid' ? bend.reason : undefined,
+      splitDisabledReason,
       disabledReason:
         segmentIssue ??
         (relation.independent
@@ -1025,10 +1007,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               弓高 {(selection.wall.curveOffset ?? 0).toFixed(3)} m · {reason ?? '松手确认'}
             </p>
           )}
-          {segmentNotice}
-          {validator?.status === 'invalid' && !relation.hasAttachments && !segmentIssue && (
-            <p className="border-t border-border p-3 text-muted-foreground">{validator.reason}</p>
-          )}
+          {!action && restrictions}
           {/* 墙体专属尺寸和限制 */}
           <WallSelectionInfo
             selection={selection}

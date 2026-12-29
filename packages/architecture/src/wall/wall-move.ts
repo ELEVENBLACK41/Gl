@@ -267,6 +267,9 @@ export function prepareWallCornerMove(
   const originalPlan: WallFootprint | undefined = footprints.get(wall.id)
   const curved = !!wall.curveOffset
   const bridge = originalPlan?.curveBridgeId
+  /* 直墙参与弧墙收口时不能套用纯直墙推移，短连接段仍由下方规则检查 */
+  if (!curved && originalPlan?.curveWallId && !bridge)
+    return { status: 'invalid' as const, reason: '当前直弧接角暂不支持单独推移直墙' }
   if (bridge && bridge !== wall.id)
     return { status: 'invalid' as const, blockedId: bridge, reason: `连接墙 ${bridge} 仍为弧墙，请先拉直再推移` }
   /* 弧墙只移动正式弦端，不参与共线合段、补墙和回齐删段 */
