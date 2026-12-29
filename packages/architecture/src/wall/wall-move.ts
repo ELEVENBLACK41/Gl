@@ -33,6 +33,7 @@ import {
   wallOutlinesTouch,
 } from './wall-junctions.js'
 import { endPart, prepareWallMoveRuns } from './wall-move-runs.js'
+import { inspectConnections } from './wall-network.js'
 import {
   hasSegmentJoins,
   prepareSharedWallMove,
@@ -82,11 +83,101 @@ export function hasFullFaces(wall: WallNode, footprint?: WallFootprint) {
   return true
 }
 
-/** wall 是主墙，corner 包含单端或双端邻墙，footprints 用于检查原接角 */
+/** 从原快照的接点准备闭环外边。wall 两端各沿一根邻墙轴滑动，固定墙只参与复核 */
+function closedWallGuides(
+  wall: WallNode,
+  snapshot: SceneSnapshot,
+  { nodesByLevel, footprints }: ReturnType<typeof getFloorContext>,
+) {
+  const floor = nodesByLevel.get(wall.parentId)!
+  const selected = inspectConnections(floor, wall.id)
+  const part = selected?.parts[0]
+  /* 不替代整轴共墙、补墙收段或开口分支的专用规划 */
+  if (!part || part.closedSides !== 1 || selected.parts.length !== 1) return
+  /* 两端各有两条外臂时需按共墙核验两侧完整闭环，不能退化成单侧围合 */
+  if (part.start.arms.length === 3 && part.end.arms.length === 3) return
+  const links: EndLink[] = []
+  const roles = new Map<string, 'stretch' | 'fixed'>()
+  const affected = new Set([wall.id])
+  for (const endpoint of ['start', 'end'] as const) {
+    const { arms, through } = part[endpoint]
+    const sides = arms.filter(/** 只取主墙另一侧的入射臂 */ (arm) => arm.wallId !== wall.id)
+    /* 两面邻墙必须是同一条贯通轴，不能任选一面或移动锁定的外墙转角 */
+    if (
+      sides.length !== 1 &&
+      !(
+        sides.length === 2 &&
+        through.length === 1 &&
+        through[0]!.every(/** 贯通轴不能包含主墙 */ (arm) => arm.wallId !== wall.id)
+      )
+    )
+      return
+    for (const arm of sides) {
+      const neighbor = snapshot.nodes[arm.wallId] as WallNode
+      if (neighbor.curveOffset || neighbor.cutBridge) return
+      const body = arm.at === 'body'
+      if (body && (sides.length !== 2 || sides[0]!.wallId !== sides[1]!.wallId)) return
+      if (affected.has(neighbor.id) && !body) return
+      affected.add(neighbor.id)
+      roles.set(neighbor.id, body ? 'fixed' : 'stretch')
+      links.push({ neighbor, endpoint, neighborEndpoint: arm.at, fixed: arm.toward })
+    }
+  }
+
+  /* 只复核活动墙及其直接邻墙。再取两圈作为固定接缝的方向与斜接限长依据 */
+  const fixed: WallNode[] = []
+  const support: WallNode[] = []
+  const seen = new Set(affected)
+  let frontier = [...affected]
+  let branched = false
+  for (let depth = 0; depth <= 2; depth++) {
+    const next: string[] = []
+    for (const id of frontier) {
+      const source = snapshot.nodes[id] as WallNode
+      const plan: WallFootprint | undefined = footprints.get(id)
+      if (!plan?.joinedWallIds) return
+      if (depth === 0) branched ||= plan.joinedWallIds.size > 2 || roles.get(id) === 'fixed'
+      if (depth <= 1) {
+        if (source.height !== wall.height || nodesByLevel.get(id)?.length) return
+        if (roles.get(id) === 'fixed') {
+          if (plan.sideEdges?.length !== 4) return
+        } else if (!plan.arcBand && !hasFullFaces(source, plan)) return
+      }
+      for (const adjacent of plan.joinedWallIds) {
+        if (seen.has(adjacent)) continue
+        seen.add(adjacent)
+        next.push(adjacent)
+        const other = snapshot.nodes[adjacent] as WallNode
+        if (depth === 0) fixed.push(other)
+        else support.push(other)
+      }
+    }
+    if (!branched) return
+    frontier = next
+  }
+  return { links, fixed, roles, support }
+}
+
+type EndLink = {
+  neighbor: WallNode
+  endpoint: 'start' | 'end'
+  neighborEndpoint: 'start' | 'end' | 'body'
+  fixed: FloorPlanPoint
+}
+
+/** wall 是主墙，corner 提供邻墙与固定点，footprints 用于检查原接角，network 表示允许沿贯通轴滑动 */
 function prepareEndMove(
   wall: WallNode,
-  corner: NonNullable<ReturnType<typeof getWallCorner>>,
+  corner: {
+    links: EndLink[]
+    opposite?: WallNode
+    chain?: WallNode[]
+    concave?: boolean
+    branched?: boolean
+    forward?: boolean
+  },
   footprints: ReadonlyMap<string, FloorPlanPolygon>,
+  network = false,
 ) {
   const { links, opposite } = corner
   const main = getWallGeometry(wall)
@@ -95,7 +186,9 @@ function prepareEndMove(
 
   const [nx, nz] = main.normal
   const length = main.length
-  const neighbors = links.map(/** 每个连接端只对应一面邻墙 */ ({ neighbor }) => neighbor)
+  const neighbors = [
+    ...new Set(links.map(/** 墙身两臂只订阅同一面原墙 */ ({ neighbor }) => neighbor)),
+  ]
   const guides: Array<
     (typeof links)[number] & {
       right: boolean
@@ -107,7 +200,7 @@ function prepareEndMove(
     }
   > = []
   /* 主墙两端即使都是直角，固定链仍可能含斜接，须复核完整墙面 */
-  let oblique = !!corner.chain
+  let oblique = network || !!corner.chain
   for (const link of links) {
     const { neighbor, endpoint, fixed } = link
     const side = getWallGeometry(neighbor)
@@ -120,7 +213,7 @@ function prepareEndMove(
     if (Math.abs(depth) / side.length < 0.1 - directionTolerance)
       return { status: 'invalid' as const, reason: '主墙与邻墙近乎平行，无法稳定推墙' }
     const sign = Math.sign(depth)
-    if (!corner.concave && guides.length && sign !== guides[0]!.sign)
+    if (!network && !corner.concave && guides.length && sign !== guides[0]!.sign)
       return { status: 'invalid' as const, reason: '两侧邻墙须朝同一侧延伸' }
     const right = isRightAngle(main.normal, side.normal)
     const farRight = !!back && isRightAngle(back.normal, side.normal)
@@ -160,7 +253,7 @@ function prepareEndMove(
   )
   if (!oblique && links.length === 2 && length - width <= wallJunctionTolerance)
     return { status: 'invalid' as const, reason: '两侧邻墙之间没有净宽' }
-  if (oblique) {
+  if (oblique && !network) {
     const local = [wall, ...neighbors, ...(corner.chain ?? (opposite ? [opposite] : []))]
     for (const original of local) {
       if (!original.curveOffset && !hasFullFaces(original, footprints.get(original.id)))
@@ -177,7 +270,11 @@ function prepareEndMove(
       start: [wall.start[0] + dx, wall.start[1] + dz],
       end: [wall.end[0] + dx, wall.end[1] + dz],
     }
+    /* 同一贯通轴的两臂共享一次求交结果，避免各自计算引入微缝 */
+    let previous: EndLink['endpoint'] | undefined
     for (const { endpoint, dx, dz } of guides) {
+      if (previous === endpoint) continue
+      previous = endpoint
       const joint = wall[endpoint]
       moved[endpoint] = [joint[0] + dx * distance, joint[1] + dz * distance]
     }
@@ -220,6 +317,10 @@ function prepareEndMove(
         remaining <= (wall.thickness + opposite.thickness) / 2 + wallJunctionTolerance
       )
         return { status: 'invalid' as const, reason: '推墙后矩形没有净深' }
+      if (network && hasShortPart([{ start: next, end: fixed }], true))
+        return { status: 'invalid' as const, reason: '推移后邻墙余段不足 1 厘米' }
+      /* 未切开的贯通墙只移动临时接点，不修改原墙的两个端点 */
+      if (neighborEndpoint === 'body') continue
       const linked = { ...neighbor, [neighborEndpoint]: next }
       const b = getWallGeometry(linked)
       if (
@@ -271,7 +372,11 @@ export function prepareWallCornerMove(
   if (!curved && originalPlan?.curveWallId && !bridge)
     return { status: 'invalid' as const, reason: '当前直弧接角暂不支持单独推移直墙' }
   if (bridge && bridge !== wall.id)
-    return { status: 'invalid' as const, blockedId: bridge, reason: `连接墙 ${bridge} 仍为弧墙，请先拉直再推移` }
+    return {
+      status: 'invalid' as const,
+      blockedId: bridge,
+      reason: `连接墙 ${bridge} 仍为弧墙，请先拉直再推移`,
+    }
   /* 弧墙只移动正式弦端，不参与共线合段、补墙和回齐删段 */
   if (curved && !originalPlan?.curveWallId)
     return { status: 'invalid' as const, reason: '未找到完整的弧墙接角' }
@@ -288,23 +393,49 @@ export function prepareWallCornerMove(
   const sharedCurve = curved && (originalPlan?.joinedWallIds?.size ?? 0) >= 4
   if (curved && !sharedCurve && (!corner || corner.step || corner.branched || corner.chain))
     return { status: 'invalid' as const, reason: '推弧墙仅支持无挂载、无分支的双墙角或凸四边形' }
-  const prepared =
+  const primary =
     corner && !corner.step
       ? prepareEndMove(wall, corner, plans)
       : (prepareSharedWallMove(wall, network, groups, plans) ??
         prepareWallSegmentMove(wall, network, groups, plans, corner?.step) ??
         prepareWallBranchMove(wall, groups, plans))
+  /* 既有分段和补墙保护优先。远端有分支的闭环不要求完整借用矩形整边 */
+  const branch = 'branchId' in primary && primary.branchId
+    ? inspectConnections(nodesByLevel.get(wall.parentId)!, primary.branchId)
+    : undefined
+  /* 只有两侧均围合的正式共墙才可替代收段方案，带分支的短连接墙仍保留原拒绝原因 */
+  const canKeep = primary.status !== 'ready' &&
+    (!('blockedId' in primary) || (branch?.parts.length === 1 && branch.parts[0]!.closedSides === 2))
+  const closed =
+    !cut &&
+    !curved &&
+    (originalPlan?.joinedWallIds?.size ?? 0) >= 2 &&
+    (corner?.branched || (canKeep && (!corner || corner.step)))
+      ? closedWallGuides(wall, snapshot, context)
+      : undefined
+  const prepared = closed ? prepareEndMove(wall, closed, footprints, true) : primary
   if (prepared.status !== 'ready') return cut ? { ...prepared, blockedId: wall.id } : prepared
   const { plan: generate } = prepared
   const neighbors = [...prepared.neighbors]
+  /* 仅更新显示的贯通墙排在真实伸缩臂之后，与 affected 顺序保持一致 */
+  const previewWalls = closed
+    ? neighbors.filter(/** side 是轴端固定的原墙 */ (side) => closed.roles.get(side.id) === 'fixed')
+    : []
+  if (previewWalls.length) {
+    for (const side of previewWalls) neighbors.splice(neighbors.indexOf(side), 1)
+    neighbors.push(...previewWalls)
+  }
   if (cut) neighbors.push(...cut.aligned, ...cut.shorts)
-  const roles = 'roles' in prepared ? prepared.roles : undefined
+  const roles = closed?.roles ?? ('roles' in prepared ? prepared.roles : undefined)
   const passive = 'passive' in prepared ? prepared.passive : undefined
   const oblique = 'oblique' in prepared && prepared.oblique
   /* 固定邻段和等长平移的端段必须能容纳新直角，斜角活动端按实际求交后的长度判断 */
   if (
     cut &&
-    (cut.aligned.some(/** 固定邻段也要容纳新墙角 */ (side) => !fitsCorner(getWallGeometry(side)!.length, wall.thickness)) ||
+    (cut.aligned.some(
+      /** 固定邻段也要容纳新墙角 */ (side) =>
+        !fitsCorner(getWallGeometry(side)!.length, wall.thickness),
+    ) ||
       (!oblique && !fitsCorner(getWallGeometry(wall)!.length, wall.thickness)))
   )
     return {
@@ -315,6 +446,7 @@ export function prepareWallCornerMove(
   const shared = 'fixed' in prepared
   const segment = !!cut || 'segment' in prepared
   let fixed =
+    closed?.fixed ??
     cut?.fixed ??
     (shared ? prepared.fixed : (corner?.chain ?? (corner?.opposite ? [corner.opposite] : [])))
   /* 弧形邻臂伸缩后远端切向改变，对边只刷新接缝，不写入替换列表 */
@@ -326,7 +458,7 @@ export function prepareWallCornerMove(
     neighbors.push(previewBack)
     fixed = []
   }
-  const sharedWall = corner?.branched ? corner.opposite : undefined
+  const sharedWall = !closed && corner?.branched ? corner.opposite : undefined
   if (sharedWall) {
     /* 只在按下时核对两侧闭环，预览保留共墙和所有固定墙参与收口 */
     const group = prepareSharedWallMove(sharedWall, network, groups, plans)
@@ -344,7 +476,7 @@ export function prepareWallCornerMove(
     string,
     NonNullable<ReturnType<typeof endPart>> & { endpoint: 'start' | 'end' }
   >()
-  if (edges?.runs) {
+  if (!closed && edges?.runs) {
     if (passive) return { status: 'invalid' as const, reason: '分段推移需要完整闭环' }
     const runs = edges.runs
     fixed = fixed.flatMap(/** 整条固定边保留所有原段 */ (edge) => runs.get(edge.id) ?? [edge])
@@ -400,6 +532,14 @@ export function prepareWallCornerMove(
     if (Math.abs(distance) < 1e-6) return { status: 'unchanged' as const }
     const result: ReturnType<typeof plan> = generate(distance)
     if (result.status !== 'candidate') return result
+    if (closed) {
+      if (hasShortPart(result.replacements, true))
+        return { status: 'invalid', reason: '推移后墙段不足 1 厘米' }
+      if (previewWalls.length)
+        result.previewOnly = previewWalls.map(
+          /** 保留原 ID 和端点，预览使用独立对象 */ (side) => ({ ...side }),
+        )
+    }
     if (previewBack) result.previewOnly = [{ ...previewBack }]
     if (cut) {
       const moved = result.replacements[0]
@@ -407,7 +547,8 @@ export function prepareWallCornerMove(
       if (resolved.reason !== undefined) return { status: 'invalid', reason: resolved.reason }
       const { additions, deletionIds, stretched, flush, offset } = resolved
       /* 同侧伸缩保持原有起点臂、终点臂顺序，不能因某一臂可收段而交换身份 */
-      if (stretched.length) result.replacements.splice(resolved.startsAtCut ? 1 : 2, 0, ...stretched)
+      if (stretched.length)
+        result.replacements.splice(resolved.startsAtCut ? 1 : 2, 0, ...stretched)
       if (
         hasShortPart([...additions, ...result.replacements]) ||
         (!flush && !fitsCorner(Math.abs(offset), wall.thickness)) ||
@@ -475,7 +616,16 @@ export function prepareWallCornerMove(
     const deletionIds = result.deletionIds ?? (deletionId ? [deletionId] : [])
     const candidates = additions.length ? [...affected, ...additions] : affected
     const local = fixed.length ? [...candidates, ...fixed] : candidates
-    const joined = buildJoinedWallPlans(local)
+    const joined = buildJoinedWallPlans(
+      closed?.support.length ? [...local, ...closed.support] : local,
+    )
+    /* 支撑墙的外侧接缝可能不完整，不能覆盖其正式轮廓或排除其碰撞 */
+    if (closed)
+      for (const side of closed.support) {
+        const original = footprints.get(side.id)
+        if (original) joined.set(side.id, original)
+        else joined.delete(side.id)
+      }
     /* 冲突预览也必须保留所有接角，包括邻墙固定端与对边的接缝 */
     for (const candidate of local) {
       const footprint = joined.get(candidate.id)
@@ -488,9 +638,15 @@ export function prepareWallCornerMove(
           : !footprint.arcBand && getSimpleRingWinding(footprint.outer) !== 1)
       )
         return { status: 'invalid' as const, reason: '无法生成有效的接角轮廓' }
-      if (oblique && !footprint.arcBand && !hasFullFaces(candidate, footprint))
+      if (
+        oblique &&
+        !footprint.arcBand &&
+        (closed?.roles.get(candidate.id) === 'fixed'
+          ? footprint.sideEdges?.length !== 4 || !hasBranchOutline(footprint)
+          : !hasFullFaces(candidate, footprint))
+      )
         return { status: 'invalid' as const, reason: '墙面净长不足，无法保持完整斜接' }
-      if (curved || sharedJoins || corner?.chain) {
+      if (closed || curved || sharedJoins || corner?.chain) {
         /* 补墙改变了原 T 接，按候选的精确端点复核实际接缝，未动的远端继续核对原轮廓 */
         if (segment && (moving.has(candidate.id) || additions.includes(candidate))) {
           if (
@@ -529,12 +685,20 @@ export function prepareWallCornerMove(
 
     occupancy ??= collectObstacles()
     const { obstacles, planarArcs } = occupancy
-    const preview = { replacements, affected, addition, additions, deletionId, deletionIds, footprints: joined }
+    const preview = {
+      replacements,
+      affected,
+      addition,
+      additions,
+      deletionId,
+      deletionIds,
+      footprints: joined,
+    }
     const groupBounds = []
     for (const candidate of candidates) {
       const footprint = joined.get(candidate.id)!
       /* 凹闭环或共墙任一侧非邻边贴合都会切断通道或合死凹口 */
-      if (cut || corner?.concave || sharedWall || (shared && prepared.whole)) {
+      if (closed || cut || corner?.concave || sharedWall || (shared && prepared.whole)) {
         for (const other of local) {
           if (other.id === candidate.id || footprint.joinedWallIds?.has(other.id)) continue
           if (wallOutlinesTouch(footprint.outer, joined.get(other.id)!.outer))
@@ -579,7 +743,8 @@ export function prepareWallCornerMove(
             arc,
           )
         }
-        if (!contact && !overlapsFloorVolumes(arc ? planar : bounds, arc ?? obstacle.bounds)) continue
+        if (!contact && !overlapsFloorVolumes(arc ? planar : bounds, arc ?? obstacle.bounds))
+          continue
         /* 仅被动伸缩的邻墙沿用绘墙规则，旧占地内未扩大的历史穿透不阻塞其他编辑 */
         if (
           candidate.id !== wall.id &&

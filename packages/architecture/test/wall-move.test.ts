@@ -1,5 +1,5 @@
 /** 核对直墙和弧墙推移与直弧、弧弧公共角拖动的端点联动、真实接角与整组占用 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   getAxisAlignedBounds,
@@ -1750,4 +1750,58 @@ test('A5 梯形斜边固定对边，开口两臂延长至交叉前就须保留�
     if (extra.length)
       expect(result.footprints.get(c.id)).toEqual(buildJoinedWallPlans([main, a, b, c]).get(c.id))
   }
+})
+
+test('C3 墙身预览长度按邻墙身份配对，不把固定 AD 写回文档', /** 正向和反向的伸缩臂及固定墙顺序必须与预览订阅一致 */ () => {
+  const ab: WallNode = { ...main, id: 'AB', end: [6, 0] }
+  const ad: WallNode = { ...main, id: 'AD', end: [4.5, 6] }
+  for (const reverse of [false, true]) {
+    const cb: WallNode = { ...main, start: reverse ? [6, 0] : [3, 4], end: reverse ? [3, 4] : [6, 0] }
+    const move = prepare(cb, ad, ab)
+    if (move.status !== 'ready') throw new Error(move.reason)
+    const result = move.validate(reverse ? -0.24 : 0.24)
+    if (result.status !== 'clear') throw new Error(result.status)
+    expect(result.affected.slice(1).map(/** 预览行 ID */ node => node.id))
+      .toEqual(move.neighbors.map(/** 原属性栏行 ID */ node => node.id))
+    expect(result.replacements.map(/** 只提交真实变化的墙 */ node => node.id)).toEqual(['main', 'AB'])
+    expect(result.affected.find(/** AD 只刷新接缝 */ node => node.id === 'AD')).toEqual(ad)
+  }
+})
+
+test('C3 贯通轴远端再分段不改变伸缩范围，新增占用与越过原接点均拒绝', /** 延长 CD 至 E，D 仍为固定点 */ () => {
+  const cb: WallNode = { ...main, start: [3,4], end: [6,0] }
+  const ab: WallNode = { ...main, id: 'AB', end: cb.end }
+  const ac: WallNode = { ...main, id: 'AC', end: cb.start }
+  const cd: WallNode = { ...main, id: 'CD', start: cb.start, end: [4.5,6] }
+  const de: WallNode = { ...main, id: 'DE', start: cd.end, end: [6,8] }
+  const block = obstacle(4.5 + 0.8 * 0.5, 2 + 0.6 * 0.5)
+  const move = prepare(cb, ab, ac, cd, de, block)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  expect(move.validate(0.5)).toMatchObject({ status: 'conflict', nodeId: block.id })
+  expect(move.validate(2.5).status).toBe('invalid')
+  for (const d of [0.24,-0.24]) {
+    const result = move.validate(d)
+    if (result.status !== 'clear') throw new Error(result.status)
+    expect(result.replacements).toHaveLength(4)
+    expect(result.replacements.find(/** 只检查 CD 的原始远端 */ node => node.id === 'CD')!.end).toEqual(cd.end)
+  }
+})
+
+test('C3 连续共墙只重算本地接缝，保留远处墙体的正式碰撞', /** 逐层连接 24 个矩形，上边推移只改变上方三面墙 */ () => {
+  const walls: WallNode[] = [main]
+  for(let i=0;i<24;i++) {
+    const z = i*3
+    walls.push(
+      {...main, id:'l'+i, start:[0,z], end:[0,z+3]},
+      {...main, id:'r'+i, start:[4,z], end:[4,z+3]},
+      {...main, id:'b'+i, start:[0,z+3], end:[4,z+3]},
+    )
+  }
+  const move=prepare(...walls)
+  if(move.status!=='ready') throw new Error(move.reason)
+  const result=move.validate(0.2)
+  if(result.status!=='clear') throw new Error(result.status)
+  expect(result.affected.map(/** 仅第一排 */ node=>node.id).sort()).toEqual(['l0','main','r0'])
+  expect(result.footprints.size).toBeLessThan(20)
+  expect(move.validate(3.1).status).toBe('invalid')
 })

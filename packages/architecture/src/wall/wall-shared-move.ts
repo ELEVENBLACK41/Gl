@@ -1,5 +1,5 @@
 /** 识别整边共墙两侧的多边形及已分段的矩形闭环，按原墙身份规划整组推移 */
-/* 最后修改时间：2026-12-28；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -303,7 +303,13 @@ export function prepareWallSegmentMove(
     /* 连接段与共墙都可能有四个邻居，闭环未确认时不能靠枚举顺序排除任一侧 */
     if (branches.length) {
       const blockedId = branches.sort().join('、')
-      return { status: 'invalid' as const, blockedId, reason: `墙段 ${blockedId} 的分支关系不明确，不能自动收段` }
+      /* 只交给推墙入口复核唯一分支的共墙身份，不自动删除该段 */
+      return {
+        status: 'invalid' as const,
+        blockedId,
+        branchId: branches.length === 1 ? branches[0] : undefined,
+        reason: `墙段 ${blockedId} 的分支关系不明确，不能自动收段`,
+      }
     }
     return
   }

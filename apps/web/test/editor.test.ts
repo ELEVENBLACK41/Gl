@@ -4270,7 +4270,9 @@ test.each([false, true])('C2 正式分支只锁定 C 端，反向存储 %s', /**
   const drag = inspect.resize!
   expect(drag.startEndpoint(locked, vi.fn())).toBe(false)
   expect(operations.commitWallJointMove(before, cb.id, locked, [3.15, 4.2])).toBe(false)
-  expect(drag.start('A', vi.fn(), 'move')).toBe(false)
+  /* C3 已允许推 CB，仍不能直接拖动贯通轴上的 C 端 */
+  expect(drag.start('A', drag.end, 'move')).toBe(true)
+  drag.cancel()
   expect(drag.startEndpoint(free, vi.fn())).toBe(true)
   drag.endEndpoint(null, false)
   expect(store.getState()).toBe(before)
@@ -4366,4 +4368,96 @@ test('C2 直角短墙允许偏心切割，切后墙角保留原位置', /** 26 c
   expect(allowed.result.status).toBe('clear')
   expect(edit.commit(allowed.candidate)).toBeNull()
   expectHistoryRoundTrip(store, [before, store.getState()])
+})
+
+test.each([false, true])('C3 斜墙沿贯通轴推移，墙身接入 %s', /** body 区分临时墙身接点与两个正式 ID */ (body) => {
+  for (const angle of [0, 0.41]) for (const reverse of [false, true]) {
+    const { store, level, registry, operations } = session()
+    /** x、z 为原始楼层坐标，整体旋转后平移到场地中部 */
+    function point(x: number, z: number): [number, number] {
+      return [x * Math.cos(angle) - z * Math.sin(angle) - 3, x * Math.sin(angle) + z * Math.cos(angle) - 3]
+    }
+    /** id 为正式墙名，from、to 是未反向的首尾端 */
+    function segment(id: string, from: WallNode['start'], to: WallNode['end']) {
+      return { ...createWallNode({ parentId: level, start: reverse ? to : from, end: reverse ? from : to, height: 3 }), id }
+    }
+    const a = point(0, 0), b = point(6, 0), c = point(3, 4), d = point(4.5, 6)
+    const sides = body ? [segment('AD', a, d)] : [segment('AC', a, c), segment('CD', c, d)]
+    const walls = [segment('CB', c, b), segment('AB', a, b), ...sides]
+    expect(store.addNodes(reverse ? walls.reverse() : walls).success).toBe(true)
+    const before = store.getState()
+    const notify = vi.fn()
+    const stop = store.subscribe(notify)
+    const drag = inspectNode(before.nodes.CB!, getSceneLevels(before, registry, level), operations)!.resize!
+    expect(drag.start('A', drag.end, 'move')).toBe(true)
+    drag.cancel()
+    const sign = reverse ? -1 : 1
+    for (const distance of [0, -4.8, 2.399, 2.4, 2.5, -5]) {
+      expect(operations.commitWallCornerMove(before, 'CB', sign * distance)).toBe(false)
+      expect(store.getState()).toBe(before)
+    }
+    expect(notify).not.toHaveBeenCalled()
+    expect(operations.commitWallCornerMove(before, 'CB', 0.24 * sign)).toBe(true)
+    expect(notify).toHaveBeenCalledTimes(1)
+    stop()
+    const after = store.getState()
+    const start = reverse ? 'end' : 'start', end = reverse ? 'start' : 'end'
+    const cb = after.nodes.CB as WallNode
+    const ab = after.nodes.AB as WallNode
+    expect(Object.keys(after.nodes)).toEqual(Object.keys(before.nodes))
+    expect(ab[start]).toEqual(a)
+    expect(ab[end]).toEqual(cb[end])
+    for (const axis of [0, 1] as const) {
+      expect(cb[start][axis]).toBeCloseTo(point(3.15, 4.2)[axis], 10)
+      expect(cb[end][axis]).toBeCloseTo(point(6.3, 0)[axis], 10)
+    }
+    if (body) expect(after.nodes.AD).toBe(before.nodes.AD)
+    else {
+      expect(after.nodes.AC![start]).toEqual(a)
+      expect(after.nodes.AC![end]).toEqual(cb[start])
+      expect(after.nodes.CD![start]).toEqual(cb[start])
+      expect(after.nodes.CD![end]).toEqual(d)
+    }
+    expectHistoryRoundTrip(store, [before, after])
+    const restored = openSceneFile(serializeSceneFile(after), registry)
+    const commands = createEditorOperations(restored, registry, /** 仍在原楼层 */ () => level)
+    expect(commands.commitWallCornerMove(restored.getState(), 'CB', -0.24 * sign)).toBe(true)
+    for (const axis of [0, 1] as const)
+      expect((restored.getState().nodes.CB as WallNode)[start][axis]).toBeCloseTo(c[axis], 10)
+  }
+})
+
+test.each([-0.5, 0, 0.5])('C3 双矩形下方外墙横坐标 %s，固定下方直墙或弧墙', /** x 取外凸、齐平和内收 */ (x) => {
+  for (const curveOffset of [0, 0.4]) {
+    const { store, level, operations } = session()
+    /** id 为原墙身份，start、end 为楼层轴端，弓高只属于 GH */
+    function segment(id: string, start: WallNode['start'], end: WallNode['end']) {
+      return { ...createWallNode({ parentId: level, height: 3, start, end, curveOffset: id === 'GH' ? curveOffset : 0 }), id }
+    }
+    const walls = [
+      segment('AB',[0,-3],[4,-3]),segment('AC',[0,-3],[0,0]),segment('BD',[4,-3],[4,0]),
+      segment('CD',[Math.max(0,x),0],[4,0]),segment('GH',[x,0],[x,3]),
+      segment('DF',[4,0],[4,3]),segment('HF',[x,3],[4,3]),
+    ]
+    if (x) walls.push(segment('link',[Math.min(0,x),0],[Math.max(0,x),0]))
+    expect(store.addNodes(walls).success).toBe(true)
+    const before = store.getState()
+    for (const distance of [3, 3.5, 2.9]) expect(operations.commitWallCornerMove(before, 'AB', distance)).toBe(false)
+    expect(store.getState()).toBe(before)
+    expect(operations.commitWallCornerMove(before, 'AB', -0.5)).toBe(true)
+    const after = store.getState()
+    expect(after.nodes.AB).toMatchObject({ start: [0,-3.5], end: [4,-3.5] })
+    expect(after.nodes.AC).toMatchObject({ start: [0,-3.5], end: [0,0] })
+    expect(after.nodes.BD).toMatchObject({ start: [4,-3.5], end: [4,0] })
+    for (const side of walls.slice(3)) expect(after.nodes[side.id]).toBe(before.nodes[side.id])
+    expectHistoryRoundTrip(store,[before,after])
+    expect(operations.commitWallCornerMove(after,'AB',1)).toBe(true)
+    if (x !== 0) {
+      const current = store.getState()
+      /* 错台保留短墙时，滑动 C 不改变固定的 G，也不应受 GH 弓高影响 */
+      expect(operations.commitWallCornerMove(current, 'AC', 0.15)).toBe(true)
+      expect(store.getState().nodes.GH).toBe(current.nodes.GH)
+      expect(store.getState().nodes.link).toBeDefined()
+    }
+  }
 })
