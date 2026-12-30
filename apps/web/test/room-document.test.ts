@@ -1,7 +1,13 @@
 /** 用编辑器真实注册表核对 v3 房间加载、旧档迁移和提交失败的隔离 */
 /* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
-import { createWallNode, type RoomNode, RoomNodeSchema, roomDefinition } from '@gl/architecture'
+import {
+  createWallNode,
+  planRoomAdditions,
+  type RoomNode,
+  RoomNodeSchema,
+  roomDefinition,
+} from '@gl/architecture'
 import { type FloorPlanPoint, validateSceneDocument } from '@gl/core'
 import { createDefaultScene, levelDefinition } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
@@ -263,3 +269,50 @@ test.each([1, 2] as const)(
     )
   },
 )
+
+test('M5-2b 补墙和新房一次发布，失败不占号，撤销重做与 v3 重开保留身份', /** 旧档保留一圈无主墙 */ () => {
+  const { document, room, wall } = fixture()
+  const level = room.parentId
+  const store = loadSceneDocument({ ...document, schemaVersion: 2 }, registry)
+  const sides = [
+    wall('EF', [10, 0], [16, 0]),
+    wall('GF', [16, 6], [16, 0]),
+    wall('GH', [16, 6], [10, 6]),
+  ]
+  expect(store.addNodes(sides).success).toBe(true)
+  const before = store.getState()
+  const history = store.getHistoryState()
+  const publish = vi.fn()
+  store.subscribe(publish)
+  const last = wall('HE', [10, 6], [10, 0])
+  /** 每次确认均从当前快照和待补墙重新规划，不提前占号 */
+  function plan() {
+    const additions = planRoomAdditions(level, 4, Object.values(store.getState().nodes), [last])
+    expect(additions).toHaveLength(1)
+    return additions[0]!
+  }
+  const rejected = plan()
+  expect(rejected.number).toBe(1)
+  const invalid = { ...rejected, ceiling: { height: 3 } }
+  expect(store.applyNodeChanges([last, invalid], []).success).toBe(false)
+  expect(store.getState()).toBe(before)
+  expect(store.getHistoryState()).toBe(history)
+  expect(publish).not.toHaveBeenCalled()
+
+  const created = plan()
+  expect(created.number).toBe(1)
+  expect(store.applyNodeChanges([last, created], []).success).toBe(true)
+  expect(publish).toHaveBeenCalledTimes(1)
+  const after = store.getState()
+  expect(after.nodes[created.id]).toEqual(created)
+  expect(after.nodes.HE).toEqual(last)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(after)
+  const reopened = openSceneFile(serializeSceneFile(after), registry).getState()
+  expect(reopened).toEqual(after)
+  const nodes = Object.values(reopened.nodes)
+  expect(planRoomAdditions(level, 4, nodes, [last])).toEqual([])
+  expect(planRoomAdditions(level, 4, nodes, [wall('far', [20, 0], [22, 0])])).toEqual([])
+})

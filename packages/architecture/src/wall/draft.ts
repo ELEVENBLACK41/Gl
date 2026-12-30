@@ -1,5 +1,5 @@
 /** 将绘制取点转换为有序墙段，派生双视口共用的预览尺寸 */
-/* 最后修改时间：2026-12-09；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import { getWallGeometry, type WallSegment } from './geometry.js'
@@ -34,8 +34,8 @@ interface WallPreviewPart {
   opening?: readonly [length: number, depth: number]
 }
 
-/* 检查 segments 是否构成正交闭环，角度判断容纳旋转后的浮点误差 */
-function isRectangle(segments: readonly WallSegment[]) {
+/** 检查 segments 是否构成正交闭环，角度判断容纳旋转后的浮点误差 */
+export function isRectangle(segments: readonly WallSegment[]) {
   let previous = segments.at(-1)
   if (segments.length !== 4 || !previous) return false
   for (const segment of segments) {

@@ -2,6 +2,7 @@
 /* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 export { roomDefinition } from './room/definition.js'
+export { planRoomAdditions } from './room/room-creation.js'
 export { type RoomNode, RoomNodeSchema } from './room/schema.js'
 export { validateRoomDocument } from './room/validate-room-document.js'
 export { type CreateWallNodeInput, createWallNode } from './wall/create.js'

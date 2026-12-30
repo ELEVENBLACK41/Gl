@@ -203,12 +203,14 @@ function interferesWithRoom(
   )
 }
 
-/** walls 来自同一快照，plans 可复用该快照的接角墙带。一个有向环对应一个结果，失败时保留原边界和原因 */
+/** walls 来自同一快照，plans 可复用该快照的接角墙带。include 只筛选待量测的环，不裁剪参与净区扣减的墙 */
 export function getRoomInteriors(
   walls: readonly WallNode[],
   plans?: ReadonlyMap<string, WallFootprint>,
+  include?: (boundary: RoomBoundary) => boolean,
 ): RoomInterior[] {
-  const boundaries = getRoomBoundaries(walls)
+  const rings = getRoomBoundaries(walls)
+  const boundaries = include ? rings.filter(include) : rings
   if (!boundaries.length) return []
   const joined = plans ?? buildJoinedWallPlans(walls)
   const byId = new Map<string, WallNode>()

@@ -1,0 +1,123 @@
+/** 规划本次新增直墙闭合出的独立矩形房间，不写入文档或历史 */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+
+import type { FloorPlanPoint } from '@gl/core'
+import type { BaseNode } from '@gl/core/schema'
+import { isRectangle } from '../wall/draft.js'
+import { getWallGeometry } from '../wall/geometry.js'
+import { type WallNode, WallNodeSchema } from '../wall/schema.js'
+import type { RoomBoundary } from './room-boundary.js'
+import { getRoomInteriors } from './room-interior.js'
+import { type RoomNode, RoomNodeSchema } from './schema.js'
+
+/** a、b 为相邻原墙的单位法向。简单环不会共线折返，沿用逻辑边校验的方向容差 */
+function parallel(a: FloorPlanPoint, b: FloorPlanPoint) {
+  return Math.abs(a[0] * b[1] - a[1] * b[0]) <= 1e-10
+}
+
+/** boundary 为无分支直墙环，walls 按正式 ID 索引。由最小转角起步，避免环首把同一直边截成两条 */
+function rectangleSides(boundary: RoomBoundary, walls: ReadonlyMap<string, WallNode>) {
+  const parts = boundary.spans.map(
+    /** span 按环向使用整面墙，原墙端序不影响行进方向 */ (span) => {
+      const wall = walls.get(span.wallId)!
+      const { start, end } = wall
+      const { normal } = getWallGeometry(wall)!
+      return span.from < span.to
+        ? { start, end, normal, spans: [span] }
+        : { start: end, end: start, normal, spans: [span] }
+    },
+  )
+  let first = -1
+  for (const [i, part] of parts.entries()) {
+    /* 分段点可能因投影舍入比两端更靠左，不能作为矩形的起始转角 */
+    if (parallel(parts.at(i - 1)!.normal, part.normal)) continue
+    const [x, z] = part.start
+    const head = parts[first]?.start
+    if (!head || x < head[0] || (x === head[0] && z < head[1])) first = i
+  }
+  if (first < 0) return
+  const sides: typeof parts = []
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[(first + i) % parts.length]!
+    const last = sides.at(-1)
+    if (last && parallel(last.normal, part.normal)) {
+      last.end = part.end
+      last.spans.push(...part.spans)
+    } else sides.push(part)
+  }
+  return isRectangle(sides) ? sides : undefined
+}
+
+/**
+ * nodes 是编辑前的正式节点，additions 只含本次新建的墙，不含切割或替换
+ * levelId 限定目标层，levelHeight 是该层解析高度。返回值与新增墙一起交给 Store 校验并发布
+ */
+export function planRoomAdditions(
+  levelId: string,
+  levelHeight: number,
+  nodes: Iterable<Readonly<BaseNode>>,
+  additions: readonly WallNode[],
+): RoomNode[] {
+  const walls = new Map<string, WallNode>()
+  const used = new Set<number>()
+  for (const node of nodes) {
+    if (node.parentId !== levelId) continue
+    if (node.type === WallNodeSchema.shape.type.value) walls.set(node.id, node as WallNode)
+    if (node.type === RoomNodeSchema.shape.type.value) used.add((node as RoomNode).number)
+  }
+  const added = new Set<string>()
+  for (const wall of additions) {
+    if (wall.parentId !== levelId || walls.has(wall.id)) continue
+    walls.set(wall.id, wall)
+    added.add(wall.id)
+  }
+  if (!added.size) return []
+
+  /* 只增墙时，新独立环必含至少一段新墙。旧环即使从未建房也不参与本次分配 */
+  const interiors = getRoomInteriors(
+    [...walls.values()],
+    undefined,
+    /** walk 仅存在于分支墙网，分室和共墙引用留给后续变更规划 */
+    ({ walk, spans }) =>
+      !walk && spans.some(/** 匹配本次墙网差集 */ (span) => added.has(span.wallId)),
+  )
+  const candidates = []
+  for (const { status, boundary } of interiors) {
+    if (status !== 'ready') continue
+    if (
+      boundary.spans.some(
+        /** 旧墙也须齐顶 */ (span) => walls.get(span.wallId)!.height !== levelHeight,
+      )
+    )
+      continue
+    const sides = rectangleSides(boundary, walls)
+    if (!sides) continue
+    const [x, z] = sides[0]!.start
+    candidates.push({ x, z, key: sides[0]!.spans[0]!.wallId, sides })
+  }
+  candidates.sort(
+    /** a、b 先按楼层局部位置，再按规范环首的原墙身份排列 */
+    (a, b) => a.x - b.x || a.z - b.z || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+  )
+  let number = 1
+  return candidates.map(
+    /** sides 已按环序排列，编号游标仅在本次规划内前进 */ ({ sides }): RoomNode => {
+      while (used.has(number)) number++
+      return {
+        id: `room_${globalThis.crypto.randomUUID()}`,
+        type: RoomNodeSchema.shape.type.value,
+        parentId: levelId,
+        number: number++,
+        enclosureStatus: 'enclosed',
+        edges: sides.map(
+          /** spans 保留正式墙的方向和区间，边身份独立于墙 ID */ ({ spans }) => ({
+            edgeId: `edge_${globalThis.crypto.randomUUID()}`,
+            spans,
+          }),
+        ),
+        floor: { elevation: 0 },
+        ceiling: { height: levelHeight },
+      }
+    },
+  )
+}
