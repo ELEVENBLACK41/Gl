@@ -10,6 +10,8 @@ import { wallJunctionSegments } from './wall-junctions.js'
 
 interface Arm {
   readonly wallId: string
+  /** 沿原墙方向的临时分段序号，两侧共用，与接角墙带的纵边顺序一致 */
+  readonly partIndex: number
   readonly at: 'start' | 'end' | 'body'
   readonly curved: boolean
   readonly direction: FloorPlanPoint
@@ -36,8 +38,10 @@ function opposite(a: Arm, b: Arm) {
   return x * u + z * v < 0 && Math.abs(x * v - z * u) <= 1e-10
 }
 
-/** ring 按面在左的方向行进，area 为中心线围合面积，isolated 表示各接点均无分支 */
-type WallFaceVisitor = (ring: readonly Arm[], area: number, isolated: boolean) => void
+/** ring 按面在左的方向行进，area 为中心线围合面积，isolated 表示无分支，isSpur 判断区间是否在本面往返 */
+type WallFaceVisitor = (
+  ring: readonly Arm[], area: number, isolated: boolean, isSpur: (edge: Arm) => boolean,
+) => void
 
 /**
  * joints 按接角使用的逆时针方向排列。twins 配对同一区间的两臂，bulges 为弧与弦间的有向二倍面积
@@ -85,6 +89,8 @@ function traceFaces(
       ring,
       area / 2,
       ring.every(/** edge 的终点仅有本环的来向和去向 */ (edge) => destinations.get(edge)!.arms.length === 2),
+      /** edge 反向也在本面时，该段只占用空间，不分隔两个房间 */
+      (edge) => faces.get(twins.get(edge)!) === first,
     )
     /* 分段三角形的共线分界由整圈内缩决定。改厚可恢复或打破等厚条件，索引只看方向 */
     if (ring.length <= 3 || ring.some(/** 弧带不参与直墙内缩 */ (edge) => edge.curved)) continue
@@ -136,8 +142,10 @@ export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[], visitFace
     if (!geometry) return
     const { arc, tangent } = geometry
     const [dx, dz] = arc ? getWallCurveFrame(geometry, 1)!.tangent : tangent
+    const intervals = parts.get(wall.id) ?? []
     const from: Arm = {
       wallId: wall.id,
+      partIndex: intervals.length,
       at: start === wall.start ? 'start' : 'body',
       curved: !!arc,
       toward: end,
@@ -145,6 +153,7 @@ export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[], visitFace
     }
     const to: Arm = {
       wallId: wall.id,
+      partIndex: intervals.length,
       at: end === wall.end ? 'end' : 'body',
       curved: !!arc,
       toward: start,
@@ -173,7 +182,6 @@ export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[], visitFace
       bulges.set(from, area)
       bulges.set(to, -area)
     }
-    const intervals = parts.get(wall.id) ?? []
     intervals.push(part)
     parts.set(wall.id, intervals)
   }

@@ -96,9 +96,16 @@ test('M5-1a 开口、跨层、悬臂和共线折返均不能产生有界面', /*
   ).toEqual([])
 })
 
-test('M5-1a 暂不将分支、交叉和弧墙视为独立直墙环', /** 不能以弦代弧或忽略分支 */ () => {
-  expect(getRoomBoundaries([...rectangle, wall('branch', a, [-1, -1])])).toEqual([])
-  expect(getRoomBoundaries([...rectangle, wall('cross', [2, -1], [2, 5])])).toEqual([])
+test('M5-1c 外伸支墙不分室，穿越两边的墙分室，弧墙仍不按弦闭合', /** 原 M5-1a 限制随分支识别解除 */ () => {
+  const outside = getRoomBoundaries([...rectangle, wall('branch', a, [-1, -1])])
+  expect(outside).toHaveLength(1)
+  expect(outside[0]!.spans).toHaveLength(4)
+  const divided = getRoomBoundaries([...rectangle, wall('cross', [2, -1], [2, 5])])
+  expect(divided).toHaveLength(2)
+  for (const room of divided) {
+    const span = room.spans.find(/** 交叉墙两端各有一米在房外 */ (span) => span.wallId === 'cross')!
+    expect([span.from, span.to].sort()).toEqual([1, 5])
+  }
   expect(getRoomBoundaries([{ ...rectangle[0]!, curveOffset: 1 }, ...rectangle.slice(1)])).toEqual(
     [],
   )
