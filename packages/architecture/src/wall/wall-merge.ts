@@ -1,17 +1,19 @@
 /** 规划连续直墙或同圆子弧的显式合并，保留首选墙身份和朝向，返回变更与原墙的有向区间 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
   getFloorContext,
-  getSimpleRingWinding,
   type NodeRegistry,
   type SceneSnapshot,
 } from '@gl/core'
+import { getRoomWallEdit } from '../room/room-wall-edit.js'
+import { planRoomWallRanges } from '../room/room-wall-ranges.js'
 import { checkCurveNeighbors } from './definition.js'
 import { getWallGeometry } from './geometry.js'
 import { buildJoinedWallPlans, isWallCurveContinuation, type WallFootprint } from './joins.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
+import { hasBranchOutline } from './wall-branch-move.js'
 import { getWallCurveFootprint, projectToWallCurve } from './wall-curve.js'
 import { getWallIndependence, wallJunctionTolerance } from './wall-junctions.js'
 import { collectSeamNeighbors, inspectConnections } from './wall-network.js'
@@ -120,8 +122,11 @@ export function planWallMerge(
   if (!axis) return invalid('合并后的墙端不能重合')
   let footprint: WallFootprint | undefined
   /** point 为原墙端点，距离以保留墙合并后的起点为零，逆向段的起点距离大于终点距离 */
-  let station = (point: FloorPlanPoint) =>
-    (point[0] - merged.start[0]) * axis.normal[1] - (point[1] - merged.start[1]) * axis.normal[0]
+  let station = (point: FloorPlanPoint) => {
+    if (point === merged.start) return 0
+    if (point === merged.end) return axis.length
+    return (point[0] - merged.start[0]) * axis.normal[1] - (point[1] - merged.start[1]) * axis.normal[0]
+  }
   if (original?.arc) {
     if (angle > Math.PI + 1e-10) return invalid('合并后的弧墙不能超过半圆')
     /* 由总扫角和新弦反算弓高，按首选墙朝向保留符号，半圆舍入后仍在 Schema 范围内 */
@@ -150,8 +155,13 @@ export function planWallMerge(
     if (!Number.isFinite(from) || !Number.isFinite(to)) return invalid('合并会改变原弧墙中心线')
     ranges.push({ sourceId, wallId: keepId, from, to })
   }
+  const rooms = getRoomWallEdit(floor)
+  const mapped = rooms && ranges.some(/** 包括起点变化的保留段 */ (range) => rooms.owners.has(range.sourceId))
+    ? planRoomWallRanges(rooms, { additions: [], replacements: [merged], ranges, deletionIds }, footprints)
+    : undefined
+  if (mapped && !mapped.rooms) return invalid(mapped.reason)
   for (const id of deletionIds) {
-    const issue = segmentRemovalIssue(snapshot.nodes[id] as WallNode, keep, snapshot, '合并')
+    const issue = segmentRemovalIssue(snapshot.nodes[id] as WallNode, keep, snapshot, '合并', mapped?.rooms)
     if (issue) return invalid(issue)
   }
 
@@ -165,8 +175,7 @@ export function planWallMerge(
     }
     const after = buildJoinedWallPlans(walls)
     footprint = after.get(keepId)
-    const outline = footprint?.outer
-    if (outline && !original && getSimpleRingWinding(outline) !== 1) return invalid('合并后的墙面轮廓无效')
+    if (footprint && !original && !hasBranchOutline(footprint)) return invalid('合并后的墙面轮廓无效')
     if ((original || footprint?.curveWallId) && checkCurveNeighbors(walls, nodesByLevel, after))
       return invalid('合并后无法保留原弧墙接缝或净空')
     for (const { id } of walls) {
@@ -186,6 +195,7 @@ export function planWallMerge(
   return {
     status: 'clear' as const,
     replacements: [merged],
+    ...(mapped && { roomReplacements: [...mapped.rooms.values()] }),
     deletionIds,
     ranges,
     footprint,

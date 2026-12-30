@@ -1,5 +1,5 @@
 /** 按正式墙带显示多选范围和分段标注，为合并菜单提供资格与整组锚点 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   planWallMerge,
@@ -186,6 +186,7 @@ function mergeHandleBounds(
   /* 在候选墙网上复用推墙和公共角资格，选择变化时计算一次，缩放与旋转不再重建 */
   const { snapshot, registry } = levels
   const nodes = { ...snapshot.nodes, [wall.id]: wall }
+  for (const room of plan.roomReplacements ?? []) nodes[room.id] = room
   for (const id of plan.deletionIds) delete nodes[id]
   const candidate = { ...snapshot, nodes }
   const hideFaces = prepareWallCornerMove(wall.id, candidate, registry).status !== 'ready'

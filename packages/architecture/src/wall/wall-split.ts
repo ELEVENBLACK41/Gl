@@ -1,12 +1,14 @@
 /** 沿直墙或圆弧的真实中心线规划手动切割，预览只派生距离与分段，不生成正式 ID */
 /* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
-import { type FloorPlanPoint, getFloorContext, getSimpleRingWinding, type NodeRegistry, type SceneSnapshot } from '@gl/core'
+import { type FloorPlanPoint, getFloorContext, type NodeRegistry, type SceneSnapshot } from '@gl/core'
 import { getRoomWallEdit } from '../room/room-wall-edit.js'
+import { bindRoomWalls, planRoomWallRanges } from '../room/room-wall-ranges.js'
 import { checkCurveNeighbors } from './definition.js'
 import { buildJoinedWallPlans } from './joins.js'
 import { createWallPolygonChanges } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
+import { hasBranchOutline } from './wall-branch-move.js'
 import { getWallCurveFrame, getWallCurveGeometry, projectToWallCurve } from './wall-curve.js'
 import { getWallIndependence, planWallCurveSplit, wallJunctionTolerance } from './wall-junctions.js'
 import { collectSeamNeighbors, inspectConnections } from './wall-network.js'
@@ -32,8 +34,6 @@ export function getWallSplitAction(
   wall: WallNode, snapshot: SceneSnapshot, context: FloorContext, relation: Relation,
 ) {
   if (relation.hasAttachments) return { reason: '带挂载的墙暂不支持切割' }
-  if (getRoomWallEdit(context.nodesByLevel.get(wall.parentId)!)?.owners.has(wall.id))
-    return { reason: '房间边界暂不支持切割' }
   if (wall.cutBridge) return { reason: '推墙产生的连接段须先回齐，不能直接切割' }
   const axis = getWallCurveGeometry(wall, wall.curveOffset)
   if (!axis || axis.length < 2 * (minLength - wallJunctionTolerance))
@@ -97,6 +97,7 @@ function createSplitPlan(
   const [nx, nz] = normal
   /* 直接邻墙的远端可能触发三角闭环内缩，沿正式接缝收集整组，避免遗漏被分段的斜边 */
   const floor = nodesByLevel.get(wall.parentId)!
+  const rooms = getRoomWallEdit(floor)
   const related = collectSeamNeighbors(floor, footprints, new Set([wallId]), connectedWallIds)
   const neighbors = Array.from(related, /** 同层接墙按原 ID 查找 */ (id) => snapshot.nodes[id] as WallNode)
 
@@ -154,11 +155,15 @@ function createSplitPlan(
         return { reason: '切点不能重复，每段至少 5 cm' } as const
       if (joints.some(/** 已有墙身接点不能再切出微小余段 */ (joint) => Math.abs(joint - d) < minLength))
         return { reason: '切点过于靠近已有接点' } as const
-      points.push(getWallCurveFrame(axis, d / length)!.point)
+      /* 直墙从站距原点直接取点，避免经中点和比例换算后切点与房间引用发生偏移 */
+      points.push(axis.arc
+        ? getWallCurveFrame(axis, d / length)!.point
+        : [wall.start[0] + nz * d, wall.start[1] - nx * d])
       previous = d
     }
     const division = axis.arc ? planWallCurveSplit(wall, points.slice(1), nodesByLevel) : {
-      wall, stations: [0, ...cuts, length],
+      /* 远坐标下相加后会舍入，后续合并也按实际切点投影，不能继续用输入距离 */
+      wall, stations: [0, ...points.slice(1).map(station), length],
       segments: points.map(/** start 为区间起点，下一段沿用同一切点 */ (start, i) => ({ start, end: points[i + 1] ?? wall.end })),
     }
     if ('kind' in division && division.kind === 'invalid') return { reason: division.reason } as const
@@ -180,7 +185,8 @@ function createSplitPlan(
       if (hasCurves && checkCurveNeighbors(local, nodesByLevel, after))
         return { reason: '切割后弧墙接缝不完整或墙面穿插，请调整切点' } as const
       for (const [i, part] of parts.entries()) {
-        const outline = after.get(part.id)?.outer
+        const footprint = after.get(part.id)
+        const outline = footprint?.outer
         /* 弧带按左右采样对校验，邻段之间必须形成真实接缝，不能退回未收口的独立弧带 */
         if (axis.arc) {
           const previous = parts[i - 1]
@@ -189,14 +195,15 @@ function createSplitPlan(
             return { reason: '子弧无法保持连续接缝，请调整切点' } as const
           continue
         }
-        if (!outline) continue
-        if (getSimpleRingWinding(outline) !== 1)
+        if (!footprint) continue
+        /* 长墙还可能穿过原来的十字接点，两臂仅在交点相接，须分别验环 */
+        if (!hasBranchOutline(footprint))
           return { reason: '切割后墙面无效，请远离接角' } as const
         /* 三角形内缩可能把共线切缝拉成折线，两个新端盖都要与预览垂直切面一致 */
         for (const end of [i > 0 && part.start, i < cuts.length && part.end]) {
           if (!end) continue
           for (const offset of [-wall.thickness / 2, wall.thickness / 2]) {
-            if (!outline.some(/** 外环必须包含切线两端 */ ([x, z]) =>
+            if (!footprint.outer.some(/** 外环必须包含切线两端 */ ([x, z]) =>
               Math.hypot(x - end[0] - nx * offset, z - end[1] - nz * offset) <= wallJunctionTolerance,
             )) return { reason: '原接角会改变切缝位置，请调整切点' } as const
           }
@@ -208,6 +215,11 @@ function createSplitPlan(
         if (a?.length !== b?.length || a?.some(/** 同序顶点容纳浮点误差 */ ([x, z], i) =>
           Math.hypot(x - b![i]![0], z - b![i]![1]) > wallJunctionTolerance,
         )) return { reason: '切点过于靠近墙角，请向墙内移动' } as const
+      }
+      if (rooms?.owners.has(wallId)) {
+        const mapped = planRoomWallRanges(rooms, changes, footprints)
+        if (!mapped.rooms) return { reason: mapped.reason } as const
+        return { split: { ...split, resolveRooms: bindRoomWalls(mapped.rooms, changes.additions) } } as const
       }
     }
     return { split } as const

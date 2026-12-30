@@ -19,7 +19,7 @@ type FaceIndex = Map<string, { ring: Span[]; referenceArea: number; reason?: str
 const faceCache = new WeakMap<WallNode, { walls: WallNode[]; faces: FaceIndex }>()
 
 /** a、b 是同一有向环上的相邻区间，只有同墙、同向且接续的区间才可在比较时合并 */
-function continuous(a: Span, b: Span) {
+export function continuous(a: Span, b: Span) {
   return (
     a.wallId === b.wallId &&
     a.to === b.from &&
@@ -69,7 +69,7 @@ export function sameRing(a: readonly Span[], b: readonly Span[]) {
 function validateEdges(
   room: RoomNode,
   walls: ReadonlyMap<string, WallNode>,
-  context: z.RefinementCtx,
+  context: Pick<z.RefinementCtx, 'addIssue'>,
 ) {
   const ids = new Set<string>()
   const spans: Span[] = []
@@ -162,10 +162,10 @@ function indexFaces(walls: WallNode[]) {
 }
 
 /** rooms 是同层闭合房间，walls 提供该层全部墙，context 只接收正式认领失败的错误，未认领闭环保持自由 */
-function validateEnclosures(
+export function validateEnclosures(
   rooms: RoomNode[],
   walls: Map<string, WallNode>,
-  context: z.RefinementCtx,
+  context: Pick<z.RefinementCtx, 'addIssue'>,
 ) {
   const faces = indexFaces([...walls.values()])
   const claimed = new Map<RoomBoundary, RoomNode>()

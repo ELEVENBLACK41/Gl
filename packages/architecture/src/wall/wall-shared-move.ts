@@ -8,6 +8,7 @@ import {
   type SceneSnapshot,
 } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
+import { type RoomNode, RoomNodeSchema } from '../room/schema.js'
 import { getWallGeometry } from './geometry.js'
 import type { WallFootprint } from './joins.js'
 import type { WallNode } from './schema.js'
@@ -248,12 +249,13 @@ function referencesSegment(value: unknown, id: string): boolean {
   return Object.values(value).some(/** item 可能是嵌套列表或关联字段 */ (item) => referencesSegment(item, id))
 }
 
-/** 删除 short 前对比保留墙 source 并查找 snapshot 中的引用，action 区分手动合并与自动收段 */
+/** 删除 short 前对比保留墙 source，按 rooms 覆盖 snapshot 中已迁移的房间，action 区分合并与自动收段 */
 export function segmentRemovalIssue(
   short: WallNode,
   source: WallNode,
   snapshot: SceneSnapshot,
   action: '自动收段' | '合并' = '自动收段',
+  rooms?: ReadonlyMap<string, RoomNode>,
 ) {
   if (
     Object.keys(short).some(/** 未识别的扩展字段不能静默丢弃 */ (key) =>
@@ -264,10 +266,24 @@ export function segmentRemovalIssue(
       JSON.stringify('finish' in source ? source.finish : undefined)
   ) return `连接墙 ${short.id} 有独立属性或饰面，不能${action}`
   if (Object.values(snapshot.nodes).some(
-    /** 排除被删墙自身，节点顶层字段名不计为引用 */ (node) =>
-      node.id !== short.id && Object.values(node).some(
+    /** 原房间只检查迁移后的真实边界，名称和编号不是墙引用，未知扩展仍按值和字典键检查 */
+    (original) => {
+      if (original.id === short.id) return false
+      const node = rooms?.get(original.id) ?? original
+      if (node.type === RoomNodeSchema.shape.type.value) {
+        const room = node as RoomNode
+        for (const edge of room.edges) {
+          for (const span of edge.spans) if (span.wallId === short.id) return true
+        }
+        for (const [key, value] of Object.entries(room)) {
+          if (!Object.hasOwn(RoomNodeSchema.shape, key) && referencesSegment(value, short.id)) return true
+        }
+        return false
+      }
+      return Object.values(node).some(
         /** value 可能为直接引用或按 ID 索引的扩展字典 */ (value) => referencesSegment(value, short.id),
-      ),
+      )
+    },
   )) return `连接墙 ${short.id} 仍被引用，不能${action}`
   return null
 }

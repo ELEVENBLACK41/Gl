@@ -267,7 +267,10 @@ export function createEditorOperations(
     const rooms = replacements.length
       ? []
       : planRoomAdditions(levelId, levelHeight, levelNodes, additions)
-    const result = sceneStore.applyNodeChanges([...additions, ...rooms], replacements)
+    const result = sceneStore.applyNodeChanges(
+      [...additions, ...rooms],
+      [...replacements, ...changes.roomReplacements],
+    )
     return result.success ? null : (result.error.issues[0]?.message ?? '无法创建墙体')
   }
 
@@ -318,18 +321,18 @@ export function createEditorOperations(
     if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
     const validator = createWallThicknessValidator(wallId, current, registry)
     if (validator.status !== 'ready') return false
-    const result = input.length === 1
-      ? validator.validateValue?.(input[0])
-      : validator.validate(input[0], input[1])
-    return (
-      result?.status === 'clear' &&
-      sceneStore.applyNodeChanges([], [result.candidate]).success
-    )
+    const result =
+      input.length === 1
+        ? validator.validateValue?.(input[0])
+        : validator.validate(input[0], input[1])
+    return result?.status === 'clear' && sceneStore.applyNodeChanges([], [result.candidate]).success
   }
 
   /** snapshot 和 wallId 必须仍对应当前工作层的正式墙，旧菜单不能接管新场景 */
   function currentWall(snapshot: SceneSnapshot, wallId: string) {
-    return snapshot === sceneStore.getState() && snapshot.nodes[wallId]?.parentId === getActiveLevelId()
+    return (
+      snapshot === sceneStore.getState() && snapshot.nodes[wallId]?.parentId === getActiveLevelId()
+    )
   }
 
   /** snapshot 和 wallId 锁定菜单原件，单刀与滚轮等分共用一个纯几何规划 */
@@ -341,7 +344,9 @@ export function createEditorOperations(
     const node: PlacementNode = { ...wall, position: [center[0], 0, center[1]] }
     const volume = wallDefinition.getFloorPlacementVolume(wall, undefined)!
     /* 指针在同一档位内移动时复用接角计算，提交仍需按最终切点独立复核 */
-    let previous: { candidate: typeof node & { cuts: number[] }; result: FloorPlacementResult } | undefined
+    let previous:
+      | { candidate: typeof node & { cuts: number[] }; result: FloorPlacementResult }
+      | undefined
     return {
       node,
       wall,
@@ -349,8 +354,11 @@ export function createEditorOperations(
       /** point 为目标表面命中，mode、step 来自本次吸附档位，count 是切线数 */
       evaluate(point: PlanPoint, { mode, step }: { mode: string; step: number }, count: number) {
         const cuts = distances(point, count, mode === 'grid' ? step : undefined, mode === 'lines')
-        if (previous && previous.candidate.cuts.length === cuts.length &&
-            cuts.every(/** d 按同一有向距离与上帧比较 */ (d, i) => d === previous!.candidate.cuts[i]))
+        if (
+          previous &&
+          previous.candidate.cuts.length === cuts.length &&
+          cuts.every(/** d 按同一有向距离与上帧比较 */ (d, i) => d === previous!.candidate.cuts[i])
+        )
           return previous
         const candidate = { ...node, cuts }
         const checked = plan(cuts)
@@ -366,14 +374,13 @@ export function createEditorOperations(
           return '墙体或工作楼层已变化，请重新切割'
         const checked = plan(candidate.cuts as number[])
         if (!checked.split) return checked.reason
-        const changes = createWallPolygonChanges(wall.parentId, wall.height, checked.split,
-          /** input 沿用原墙方向与尺寸，只复制饰面，不复制引用和独立标识 */ (input) => ({
-            ...createWallNode(input),
-            ...('finish' in wall ? { finish: wall.finish } : {}),
-          }),
-        )
-        return sceneStore.applyNodeChanges(changes.additions, changes.replacements).success
-          ? null : '切割后的墙段未通过文档校验'
+        const changes = createWallPolygonChanges(wall.parentId, wall.height, checked.split)
+        return sceneStore.applyNodeChanges(changes.additions, [
+          ...changes.replacements,
+          ...changes.roomReplacements,
+        ]).success
+          ? null
+          : '切割后的墙段未通过文档校验'
       },
     }
   }
@@ -386,7 +393,11 @@ export function createEditorOperations(
       return '墙体或工作楼层已变化，请重新选择'
     const plan = planWallMerge(keepId, removeIds, current, registry)
     if (plan.status === 'invalid') return plan.reason
-    const result = sceneStore.applyNodeChanges([], plan.replacements, plan.deletionIds)
+    const result = sceneStore.applyNodeChanges(
+      [],
+      [...plan.replacements, ...(plan.roomReplacements ?? [])],
+      plan.deletionIds,
+    )
     return result.success ? null : '合并后的墙体未通过文档校验'
   }
 
@@ -399,24 +410,42 @@ export function createEditorOperations(
     const source = snapshot.nodes[wallId]!
     const [x, z] = validator.center
     const node: PlacementNode = { ...source, position: [x, 0, z] }
-    const sides = validator.neighbors?.map(/** side 保留正式 ID，仅替换双视口使用的显示引用 */ (side) => ({ ...side }))
+    const sides = validator.neighbors?.map(
+      /** side 保留正式 ID，仅替换双视口使用的显示引用 */ (side) => ({ ...side }),
+    )
     const original = sides && getFloorContext(snapshot, registry).footprints.get(wallId)
 
     /** offset 为请求弓高，point 存在时按指针限位，精确输入不改写用户给定值 */
     function evaluateOffset(offset: number, point?: PlanPoint) {
       const result = point ? constrainOffset(offset) : validate(offset)
       if (original && (result.status === 'unchanged' || result.status === 'invalid')) {
-        const volume = { footprint: original, levelId: source.parentId!, minY: 0, maxY: Number(source.height) }
-        return { candidate: node, result: result.status === 'invalid' ? { ...result, volume } : { status: 'clear' as const, volume } }
+        const volume = {
+          footprint: original,
+          levelId: source.parentId!,
+          minY: 0,
+          maxY: Number(source.height),
+        }
+        return {
+          candidate: node,
+          result:
+            result.status === 'invalid'
+              ? { ...result, volume }
+              : { status: 'clear' as const, volume },
+        }
       }
       if (result.status === 'unchanged')
-        return { candidate: node, result: checkFloorPlacement(source, snapshot, registry, { movingNodeId: wallId }) }
+        return {
+          candidate: node,
+          result: checkFloorPlacement(source, snapshot, registry, { movingNodeId: wallId }),
+        }
       if (result.status === 'invalid') return { candidate: node, result }
       const position: PlacementNode['position'] = point ? [point[0], 0, point[1]] : node.position
-      const related = sides?.map(/** side 与主墙同帧取接角轮廓 */ (side) => ({
-        node: side,
-        footprint: result.footprints?.get(side.id),
-      }))
+      const related = sides?.map(
+        /** side 与主墙同帧取接角轮廓 */ (side) => ({
+          node: side,
+          footprint: result.footprints?.get(side.id),
+        }),
+      )
       return { candidate: { ...result.candidate, position }, result, related }
     }
 
@@ -487,17 +516,24 @@ export function createEditorOperations(
     /** result 与当前候选共用接角墙带。复制邻墙显示引用，让两侧使用候选轮廓 */
     function linkedWalls(result: ReturnType<typeof constrainAt>) {
       if (result.status !== 'clear' || !result.hosts) return
-      return Array.from(result.hosts, /** id 为本次闭合的承接墙 */ (id) => ({
-        node: { ...snapshot.nodes[id]! },
-        footprint: result.footprints?.get(id),
-      }))
+      return Array.from(
+        result.hosts,
+        /** id 为本次闭合的承接墙 */ (id) => ({
+          node: { ...snapshot.nodes[id]! },
+          footprint: result.footprints?.get(id),
+        }),
+      )
     }
     let linked: ReturnType<typeof linkedWalls>
     let hosts: ReadonlySet<string> | undefined
     return {
       node,
       /** point 已按网格模式处理，alignmentMode 决定普通对齐，snapPoint 用于识别附近的完整缺口 */
-      evaluateMove(point: PlanPoint, alignmentMode?: FloorAlignmentMode, snapPoint: PlanPoint | null = point) {
+      evaluateMove(
+        point: PlanPoint,
+        alignmentMode?: FloorAlignmentMode,
+        snapPoint: PlanPoint | null = point,
+      ) {
         const result = constrainAt(point, alignmentMode, snapPoint)
         const candidate: PlacementNode = {
           ...result.candidate,
@@ -525,7 +561,12 @@ export function createEditorOperations(
   /** snapshot 和 wallId 锁定原墙，target 是法向位移或楼层墙心落点，两个端点只发布一次 */
   function commitWallMove(snapshot: SceneSnapshot, wallId: string, target: number | PlanPoint) {
     if (!currentWall(snapshot, wallId)) return false
-    return applyWallMove(snapshot, wallId, target, createWallMoveValidator(wallId, snapshot, registry))
+    return applyWallMove(
+      snapshot,
+      wallId,
+      target,
+      createWallMoveValidator(wallId, snapshot, registry),
+    )
   }
 
   /** snapshot 和 wallId 锁定原墙，validator 沿菜单实际绕行路径或手柄法向复核最终目标 target */
@@ -536,9 +577,10 @@ export function createEditorOperations(
     validator: ReturnType<typeof createWallMoveValidator>,
   ) {
     if (validator.status !== 'ready') return false
-    const { result, blocked } = typeof target === 'number'
-      ? validator.constrain(target)
-      : { result: validator.constrainAt(target), blocked: undefined }
+    const { result, blocked } =
+      typeof target === 'number'
+        ? validator.constrain(target)
+        : { result: validator.constrainAt(target), blocked: undefined }
     if (blocked || result.status !== 'clear') return false
     if (result.candidate === snapshot.nodes[wallId]) return true
     if (result.createRoom)
@@ -557,7 +599,9 @@ export function createEditorOperations(
     const current = sceneStore.getState()
     if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
     const result = prepareWallJointMove(wallId, endpoint, current, registry)?.validate(point)
-    return result?.status === 'clear' && sceneStore.applyNodeChanges([], result.replacements).success
+    return (
+      result?.status === 'clear' && sceneStore.applyNodeChanges([], result.replacements).success
+    )
   }
 
   /** snapshot 和 wallId 锁定按下时的墙组，distance 为松手时沿主墙法向的总位移 */
@@ -572,10 +616,13 @@ export function createEditorOperations(
     const { deletionIds, replacements } = result
     const additions = result.additions.map(
       /** 每面连接墙保留其方向与饰面，只替换临时身份 */ (addition) => ({
-        ...addition, id: createWallNode(addition).id,
+        ...addition,
+        id: createWallNode(addition).id,
       }),
     )
-    const changes = result.roomReplacement ? [...replacements, result.roomReplacement] : replacements
+    const changes = result.roomReplacement
+      ? [...replacements, result.roomReplacement]
+      : replacements
     return sceneStore.applyNodeChanges(additions, changes, deletionIds).success
   }
 

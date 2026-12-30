@@ -115,6 +115,25 @@ export function indexRoomWalls(floor: Floor) {
   }
 
   let nearby: ReturnType<typeof indexRanges> | undefined
+  /** 在 candidates 的范围内检查 known 之外的墙带，footprints 与可选的 room 原环来自原快照 */
+  function hasOtherWalls(
+    candidates: Iterable<WallNode>,
+    known: ReadonlyMap<string, WallNode>,
+    footprints: ReadonlyMap<string, FloorPlanPolygon>,
+    room?: RoomNode,
+  ) {
+    if (walls.size === known.size) return false
+    nearby ??= indexRanges(walls.values(), footprints)
+    const points = room ? [...outlines.get(room)!] : []
+    for (const wall of candidates) points.push(wall.start, wall.end)
+    const { x, z } = getAxisAlignedBounds({ footprint: { outer: points }, minY: 0, maxY: 1 })
+    const range = { start: [x[0], z[0]], end: [x[1], z[1]] } as const
+    return nearby(range, wallJunctionTolerance).some(
+      /** other 按另一轴进一步排除无关墙带 */ (other) =>
+        !known.has(other.id) && wallRangesOverlap(range, other),
+    )
+  }
+
   /** replacements 已通过接角与碰撞复核，footprints 为原快照墙带。新增 additions 或收掉 deletionIds 需另行迁移引用 */
   function update(
     replacements: readonly WallNode[],
@@ -152,23 +171,11 @@ export function indexRoomWalls(floor: Floor) {
     )
     /* 只在新旧围护范围没有任何其他墙时独立求解。遇到支墙、共墙或室内孤墙，回到整层拓扑确认 */
     let candidates = [...next.values()]
-    if (walls.size > next.size) {
-      nearby ??= indexRanges(walls.values(), footprints)
-      const points = [...outlines.get(room)!]
-      for (const wall of candidates) points.push(wall.start, wall.end)
-      const { x, z } = getAxisAlignedBounds({ footprint: { outer: points }, minY: 0, maxY: 1 })
-      const range = { start: [x[0], z[0]], end: [x[1], z[1]] } as const
-      if (
-        nearby(range, wallJunctionTolerance).some(
-          /** other 按另一轴进一步排除无关墙带 */ (other) =>
-            !next.has(other.id) && wallRangesOverlap(range, other),
-        )
+    if (hasOtherWalls(candidates, next, footprints, room))
+      candidates = Array.from(
+        walls.values(),
+        /** wall 仅按本次变更覆盖 */ (wall) => next.get(wall.id) ?? wall,
       )
-        candidates = Array.from(
-          walls.values(),
-          /** wall 仅按本次变更覆盖 */ (wall) => next.get(wall.id) ?? wall,
-        )
-    }
     const [interior] = getRoomInteriors(
       candidates,
       undefined,
@@ -183,7 +190,7 @@ export function indexRoomWalls(floor: Floor) {
     if (interior.status === 'invalid') return { reason: interior.reason }
     return { roomArea: interior.area, roomReplacement: changed ? { ...room, edges } : undefined }
   }
-  return { owners, intrusion, update }
+  return { owners, intrusion, update, rooms, walls, hasOtherWalls }
 }
 
 /** floor 来自 getFloorContext 的同层分组，换快照后重建，避免手柄逐帧收集房间 */

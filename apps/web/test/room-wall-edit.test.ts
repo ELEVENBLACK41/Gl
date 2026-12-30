@@ -7,6 +7,7 @@ import {
   createWallPolygonValidator,
   createWallThicknessValidator,
   planRoomAdditions,
+  planWallMerge,
   prepareWallCornerMove,
   prepareWallJointMove,
   type RoomNode,
@@ -354,7 +355,7 @@ test('M5-2c 旧档未写入逻辑边的室内支墙也不能预览改弯', /** �
   expect(store.getState()).toBe(before)
 })
 
-test('M5-2c 已认领矩形拒绝拖斜、改弯、切割与绘制接入，失败保留重做', /** 对照相同快照的预览和确认 */ () => {
+test('M5-2c 已认领矩形拒绝拖斜、改弯、贯通分室和室内孤墙，失败保留重做', /** 对照相同快照的预览和确认 */ () => {
   const { store, registry, operations, level, publish } = fixture()
   expect(operations.commitWallThickness(store.getState(), 'AB', 0.3)).toBe(true)
   expect(store.undo()).toBe(true)
@@ -366,19 +367,19 @@ test('M5-2c 已认领矩形拒绝拖斜、改弯、切割与绘制接入，失�
   expect(operations.commitWallJointMove(before, 'AB', 'start', [0.5, 0])).toBe(false)
   expect(operations.prepareWallCurve(before, 'AB')).toBeUndefined()
   expect(operations.commitWallCurve(before, 'AB', 0.5)).toBe(false)
-  expect(operations.prepareSplit(before, 'AB')).toBeUndefined()
   const validate = createWallPolygonValidator(Object.values(before.nodes), level, {
     registry,
     height: 4,
+    nodesByLevel: getFloorContext(before, registry).nodesByLevel,
   })
   for (const [a, b] of [
     [
       [3, 0],
-      [3, -2],
+      [3, 4],
     ],
     [
       [0, 0],
-      [-2, 0],
+      [6, 4],
     ],
     [
       [1, 1],
@@ -487,8 +488,8 @@ test.each(['Wall', 'Polygon', 'Rectangle'])(
       expect(['AB', 'CB', 'CD', 'DA']).not.toContain(id)
     }
     expect(confirm()).toBeTruthy()
-    /* 本轮尚未迁移房间边界引用，紧贴新房再画相邻矩形应整笔拒绝 */
-    expect(draw(rectangleTool, level, [16, 0], [20, 6])).toContain('接入房间')
+    /* 贯通分室尚未开放，原房间不可被半笔变更破坏 */
+    expect(draw(wallTool, level, [13, 0], [13, 6])).toBeTruthy()
     expect(store.getState()).toBe(after)
     expect(publish).toHaveBeenCalledTimes(1)
     expect(store.undo()).toBe(true)
@@ -498,3 +499,137 @@ test.each(['Wall', 'Polygon', 'Rectangle'])(
     expect(openSceneFile(serializeSceneFile(after), registry).getState()).toEqual(after)
   },
 )
+
+test('M5-2e 反向围护连续切割与合并，房间和墙段共用一步历史', /** CB 的环序与墙轴相反，先选末段合回 */ () => {
+  const { store, operations, registry, publish, selection, upper, level } = fixture()
+  let id = 'CB'
+  for (let i = 0; i < 3; i++) {
+    const before = store.getState()
+    const split = operations.prepareSplit(before, id)!
+    const preview = split.evaluate([6, 3], { mode: 'grid', step: 0.25 }, 1)
+    expect(preview.result.status).toBe('clear')
+    selection.level = upper
+    expect(split.commit(preview.candidate)).toBeTruthy()
+    selection.level = level
+    publish.mockClear()
+    expect(split.commit(preview.candidate)).toBeNull()
+    expect(split.commit(preview.candidate)).toBeTruthy()
+    const cut = store.getState()
+    const tail = Object.keys(cut.nodes).find(/** 仅尾段有新身份 */ (key) => !before.nodes[key])!
+    const room = structuredClone(before.nodes.living as RoomNode)
+    room.edges[0]!.spans = [{ wallId: tail, from: 3, to: 0 }, { wallId: id, from: 1, to: 0 }]
+    expect(cut.nodes.living).toEqual(room)
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(operations.commitWallMerge(cut, [tail, id])).toBeNull()
+    room.edges[0]!.spans = [{ wallId: tail, from: 4, to: 0 }]
+    const merged = store.getState()
+    expect(merged.nodes.living).toEqual(room)
+    expect(publish).toHaveBeenCalledTimes(2)
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(cut)
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(before)
+    expect(store.redo()).toBe(true)
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(merged)
+    expect(openSceneFile(serializeSceneFile(merged), registry).getState()).toEqual(merged)
+    id = tail
+  }
+})
+
+test('M5-2e 绘墙接入缺少 stations 的旧墙时覆盖全部子段，贯通失败不发布', /** 先向外接墙，再向内伸入一段 */ () => {
+  const { store, registry, level, operations, publish, rooms } = fixture()
+  const before = store.getState()
+  const { nodesByLevel, footprints } = getFloorContext(before, registry)
+  const validate = createWallPolygonValidator(nodesByLevel.get(level)!, level, {
+    registry, height: 4, nodesByLevel, footprints,
+  })
+  const plan = validate([[2, 0]], [2, -2], 'line')
+  if (plan.kind !== 'close') throw new Error('应允许接入原墙')
+  expect(plan.splits[0]).not.toHaveProperty('stations')
+  expect(publish).not.toHaveBeenCalled()
+  const draw = operations.commitTwoPointDrawing
+  expect(draw(wallTool, level, [2, 0], [2, -2])).toBeNull()
+  const after = store.getState()
+  const spans = (after.nodes.living as RoomNode).edges[3]!.spans
+  expect(spans).toEqual([
+    { wallId: 'AB', from: 0, to: 2 },
+    { wallId: expect.any(String), from: 0, to: 4 },
+  ])
+  expect(after.nodes[spans[1]!.wallId]).toMatchObject({ start: [2, 0], end: [6, 0] })
+  expect(draw(wallTool, level, [4, 0], [4, 2])).toBeNull()
+  expect(rooms()).toHaveLength(1)
+  const inside = store.getState()
+  expect((inside.nodes.living as RoomNode).edges[3]!.spans).toHaveLength(3)
+  expect(draw(wallTool, level, [4, 2], [4, 4])).toBeTruthy()
+  expect(store.getState()).toBe(inside)
+  expect(publish).toHaveBeenCalledTimes(2)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(after)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
+})
+
+test('M5-2e 合并按首选墙反向换算，名称不算墙引用，未知扩展仍阻止删除', /** 旧 AB 被反向的 EB 末段接替 */ () => {
+  const { store, registry, operations, wall, room, publish } = fixture('legacy')
+  const head = wall('AB', [0, 0], [2, 0])
+  const tail = wall('EB', [6, 0], [2, 0])
+  room.name = 'AB'
+  room.edges[3]!.spans = [{ wallId: 'AB', from: 0, to: 2 }, { wallId: 'EB', from: 4, to: 0 }]
+  expect(store.applyNodeChanges([tail, room], [head]).success).toBe(true)
+  for (const extra of [{ key: 'AB' }, { AB: { value: 1 } }]) {
+    expect(store.updateNode('living', { extra })).toBe(true)
+    const current = store.getState()
+    expect(planWallMerge('EB', 'AB', current, registry).status).toBe('invalid')
+    expect(operations.commitWallMerge(current, ['EB', 'AB'])).toContain('引用')
+    expect(store.getState()).toBe(current)
+    store.undo()
+  }
+  const before = store.getState()
+  publish.mockClear()
+  expect(planWallMerge('EB', 'AB', before, registry).status).toBe('clear')
+  expect(operations.commitWallMerge(before, ['EB', 'AB'])).toBeNull()
+  room.edges[3]!.spans = [{ wallId: 'EB', from: 6, to: 0 }]
+  expect(store.getState().nodes.living).toEqual(room)
+  expect(publish).toHaveBeenCalledTimes(1)
+})
+
+test.each([0, 10000])('M5-2e 十米墙两侧各认领六米，原点 %s 处反复分合不漂移', /** x 为墙轴起点的楼层坐标 */ (x) => {
+  const { store, operations, wall, room, publish } = fixture('legacy')
+  const upper = { ...room, id: 'upper', number: 17, edges: [
+    { edgeId: 'shared', spans: [{ wallId: 'AB', from: 6, to: 0 }] },
+    { edgeId: 'west', spans: [{ wallId: 'AE', from: 0, to: 3 }] },
+    { edgeId: 'north', spans: [{ wallId: 'EF', from: 0, to: 6 }] },
+    { edgeId: 'east', spans: [{ wallId: 'FB', from: 0, to: 3 }] },
+  ] }
+  expect(store.applyNodeChanges([
+    wall('AE', [x, 0], [x, -3]), wall('EF', [x, -3], [x + 6, -3]), wall('FB', [x + 6, -3], [x + 6, 0]),
+    room, upper,
+  ], [
+    wall('AB', [x, 0], [x + 10, 0]), wall('CB', [x + 6, 4], [x + 6, 0]),
+    wall('CD', [x + 6, 4], [x, 4]), wall('DA', [x, 4], [x, 0]),
+  ]).success).toBe(true)
+  for (const at of [4, 8, 0.95, 0.95, 0.95]) {
+    const before = store.getState()
+    const split = operations.prepareSplit(before, 'AB')!
+    publish.mockClear()
+    expect(split.commit({ ...split.node, cuts: [at] })).toBeNull()
+    const cut = store.getState()
+    const id = Object.keys(cut.nodes).find(/** 切割只新增一面墙 */ (key) => !before.nodes[key])!
+    const a = (cut.nodes.living as RoomNode).edges[3]!
+    const b = (cut.nodes.upper as RoomNode).edges[0]!
+    if (at < 6) {
+      const distance = x + at - x
+      expect(a.spans).toEqual([{ wallId: 'AB', from: 0, to: distance }, { wallId: id, from: 0, to: 6 - distance }])
+      expect(b.spans).toEqual([{ wallId: id, from: 6 - distance, to: 0 }, { wallId: 'AB', from: distance, to: 0 }])
+    } else {
+      expect(a).toEqual(room.edges[3])
+      expect(b).toEqual(upper.edges[0])
+      expect(cut.nodes.living).toBe(before.nodes.living)
+      expect(cut.nodes.upper).toBe(before.nodes.upper)
+    }
+    expect(operations.commitWallMerge(cut, ['AB', id])).toBeNull()
+    expect(store.getState()).toEqual(before)
+    expect(publish).toHaveBeenCalledTimes(2)
+  }
+})
