@@ -19,7 +19,7 @@ pascal_reference_commit: "16b7d23b6a68b6dddf096eb9d58e29de2d412535"
 >
 > 目标从家具与建筑编辑逐步延伸到园区多楼栋、多楼层，以及水电等机电系统的展示、编辑和连接追踪。以一年为持续迭代目标，不设固定阶段工期。
 >
-> **当前状态**　墙体创建与拾取、Block 网格编辑和 H1–H2 撤销重做已接入。H5、S3 墙体主线与 C7 联合复验已通过。[M5-0 房间架构](./decisions/0006-room-model-and-boundaries.md)设计已完成，下一轮只验证独立矩形的有向边界，详见[文档索引](./README.md)
+> **当前状态**　墙体创建与拾取、Block 网格编辑和 H1–H2 撤销重做已接入。H5、S3 墙体主线与 C7 联合复验已通过。[M5-0 房间架构](./decisions/0006-room-model-and-boundaries.md)设计及 M5-1a 独立矩形有向边界验证已完成，下一轮验证净区、面积和内部锚点，详见[文档索引](./README.md)
 >
 > **架构依据**　包职责与领域关系沿用 [ADR 0003](./decisions/0003-campus-editor-architecture.md)
 >
@@ -590,7 +590,7 @@ flowchart TD
 
 **前置**　S3 独立墙和连接墙扩展 A、B、C 的主线验收通过，能用 H5 文件复现墙网。M4 真实资产、V0、H6 和 H7 均后置
 
-**M5-0 已完成**　[ADR 0006](./decisions/0006-room-model-and-boundaries.md) 确定房间身份、边界与派生规则。[实施计划](./plans/M5%20房间模型与空间边界实施计划（正在进行）.md)含四房日夜样例、分轮文件范围及验收方法。功能待实现
+**M5-1a 已完成**　[ADR 0006](./decisions/0006-room-model-and-boundaries.md) 确定房间身份、边界与派生规则。[实施计划](./plans/M5%20房间模型与空间边界实施计划（正在进行）.md)含四房日夜样例、分轮文件范围及验收方法。已通过独立直墙环只读识别，正式 Room 与显示功能待实现
 
 **建议拆分：**
 

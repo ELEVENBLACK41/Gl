@@ -1,5 +1,5 @@
 /** 从正式墙段派生局部编辑范围，临时交点和围合关系只属于本次墙网 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -36,8 +36,20 @@ function opposite(a: Arm, b: Arm) {
   return x * u + z * v < 0 && Math.abs(x * v - z * u) <= 1e-10
 }
 
-/** joints 按接角使用的逆时针方向排列。twins 配对同一区间的两臂，bulges 为弧与弦间的有向二倍面积 */
-function traceFaces(joints: Iterable<Junction>, twins: Map<Arm, Arm>, bulges: Map<Arm, number>) {
+/** ring 按面在左的方向行进，area 为中心线围合面积，isolated 表示各接点均无分支 */
+type WallFaceVisitor = (ring: readonly Arm[], area: number, isolated: boolean) => void
+
+/**
+ * joints 按接角使用的逆时针方向排列。twins 配对同一区间的两臂，bulges 为弧与弦间的有向二倍面积
+ * 仅当 visitFace 需要读取有界面时，通过 destinations 核对每条臂到达的接点
+ */
+function traceFaces(
+  joints: Iterable<Junction>,
+  twins: Map<Arm, Arm>,
+  bulges: Map<Arm, number>,
+  destinations: Map<Arm, Junction>,
+  visitFace?: WallFaceVisitor,
+) {
   const next = new Map<Arm, Arm>()
   for (const { arms, through } of joints) {
     arms.sort(
@@ -69,6 +81,11 @@ function traceFaces(joints: Iterable<Junction>, twins: Map<Arm, Arm>, bulges: Ma
     /* 正向为有界面。保留面身份，伸入面内又原路折返的支墙两侧属于同一面 */
     if (area <= 0) continue
     for (const edge of ring) faces.set(edge, first)
+    visitFace?.(
+      ring,
+      area / 2,
+      ring.every(/** edge 的终点仅有本环的来向和去向 */ (edge) => destinations.get(edge)!.arms.length === 2),
+    )
     /* 分段三角形的共线分界由整圈内缩决定。改厚可恢复或打破等厚条件，索引只看方向 */
     if (ring.length <= 3 || ring.some(/** 弧带不参与直墙内缩 */ (edge) => edge.curved)) continue
     let turns = 0
@@ -88,8 +105,11 @@ function traceFaces(joints: Iterable<Junction>, twins: Map<Arm, Arm>, bulges: Ma
   return { faces, triangles }
 }
 
-/** nodes 来自同一正式快照的楼层索引。按原墙 ID 建一次索引，供本轮不同墙和动作只读查询 */
-export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[]) {
+/**
+ * nodes 来自同一正式快照的楼层索引。按原墙 ID 建一次索引，供本轮不同墙和动作只读查询
+ * visitFace 可在追面时同步读取环序，普通墙体编辑无需额外保留边界
+ */
+export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[], visitFace?: WallFaceVisitor) {
   const joints = new Map<string, Junction>()
   const parts = new Map<string, Part[]>()
   const twins = new Map<Arm, Arm>()
@@ -170,7 +190,7 @@ export function buildWallNetwork(nodes: readonly Readonly<BaseNode>[]) {
     } else straight.push(wall)
   }
   for (const { wall, start, end } of wallJunctionSegments(straight, curves)) append(wall, start, end)
-  const { faces, triangles } = traceFaces(joints.values(), twins, bulges)
+  const { faces, triangles } = traceFaces(joints.values(), twins, bulges, destinations, visitFace)
   for (const [part, arm] of edges) {
     const left = faces.get(arm)
     const right = faces.get(twins.get(arm)!)
