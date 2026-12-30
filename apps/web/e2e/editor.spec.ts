@@ -420,6 +420,16 @@ async function openMergeScene(
   return plan
 }
 
+/** page 导入只有四面墙的旧场景，两个对角 [x, z]、[u, v] 按楼层米制坐标给出，继续验证自由墙编辑 */
+async function openLegacyRectangle(page: Page, [x, z]: [number, number], [u, v]: [number, number]) {
+  return openMergeScene(page, {
+    wall_AB: { start: [x, z], end: [u, z], height: 4 },
+    wall_BC: { start: [u, z], end: [u, v], height: 4 },
+    wall_CD: { start: [u, v], end: [x, v], height: 4 },
+    wall_DA: { start: [x, v], end: [x, z], height: 4 },
+  })
+}
+
 /** page 通过真实弧带拾取，检查双视口切线、取消、分段多选与合并历史 */
 test('S3-C6 圆弧滚轮三等分，在三维合并后撤销并继续切割', async ({ page }) => {
   const plan = await openMergeScene(page, {
@@ -567,14 +577,12 @@ test('S3-A9-7c 旋转楼栋内斜墙的合并菜单和单选菜单保持相同�
 
 /** page 模拟旧主题缺少切割色，双矩形底边从非法切点恢复到十一等分时两侧应同步恢复 */
 test('S3-A9-6 旧主题下切线从错误状态恢复为有效色', async ({ page }) => {
-  await page.goto('/editor')
-  await page.getByRole('button', { name: 'Split' }).click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
+  const plan = await openLegacyRectangle(page, [-3, -3], [2.5, 0])
   const scene = page.getByLabel('3D 视图')
   const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
   if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
   await tool.click()
-  for (const [x, y] of [[141, 343], [336, 450], [141, 450], [336, 521]] as const)
+  for (const [x, y] of [[141, 450], [336, 521]] as const)
     await plan.click({ position: { x, y } })
   await page.keyboard.press('Escape')
   const paths = plan.locator('[data-plan-node-id] path')
@@ -1540,16 +1548,8 @@ test('S3-4c 双视口端点共享预览，松手确认并一次撤销接墙', as
 
 /** page 在真实分屏里从菜单和属性栏弯墙，核对同步接角、取消、单步历史与文件重开 */
 test('S3-B2 矩形单边弯曲保留两侧接角和原墙身份', async ({ page }) => {
-  await page.goto('/editor')
-  await page.getByRole('button', { name: 'Split' }).click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
+  const plan = await openLegacyRectangle(page, [-3, 0], [3, 4])
   const scene = page.getByLabel('3D 视图')
-  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
-  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
-  await tool.click()
-  await plan.click({ position: { x: 140, y: 450 } })
-  await plan.click({ position: { x: 355, y: 592 } })
-  await page.keyboard.press('Escape')
   const paths = plan.locator('[data-plan-node-id] path')
   await expect(paths).toHaveCount(4)
   /** 按原始墙序核对主墙和两侧邻墙，固定对墙不得移动 */
@@ -1603,17 +1603,9 @@ test('S3-B2 矩形单边弯曲保留两侧接角和原墙身份', async ({ page 
 
 /** page 在矩形相邻边上分别用菜单和精确输入取点，撤销与文件重开核对整组轮廓 */
 test('S3-B3-3 相邻第二面改弯共享双视口预览与一步历史', async ({ page }) => {
-  await page.goto('/editor')
+  const plan = await openLegacyRectangle(page, [-3, 0], [3, 4])
   const split = page.getByRole('button', { name: 'Split' })
-  await split.click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
   const scene = page.getByLabel('3D 视图')
-  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
-  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
-  await tool.click()
-  await plan.click({ position: { x: 140, y: 450 } })
-  await plan.click({ position: { x: 355, y: 592 } })
-  await page.keyboard.press('Escape')
   const paths = plan.locator('[data-plan-node-id] path')
   const panel = scene.locator('[data-inspector-node-id]')
   const field = panel.getByRole('button', { name: /^弓高/ })
@@ -1681,16 +1673,8 @@ test('S3-B3-3 相邻第二面改弯共享双视口预览与一步历史', async 
 
 /** page 在相邻两边弯曲后继续编辑第二面，核对取消、精确反向、拉直和原墙身份 */
 test('S3-B4 多弧组再次改弯与拉直共享预览，失焦和 Esc 不写历史', async ({ page }) => {
-  await page.goto('/editor')
-  await page.getByRole('button', { name: 'Split' }).click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
+  const plan = await openLegacyRectangle(page, [-3, 0], [3, 4])
   const panel = page.getByLabel('3D 视图').locator('[data-inspector-node-id]')
-  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
-  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
-  await tool.click()
-  await plan.click({ position: { x: 140, y: 450 } })
-  await plan.click({ position: { x: 355, y: 592 } })
-  await page.keyboard.press('Escape')
   const paths = plan.locator('[data-plan-node-id] path')
   const field = panel.getByRole('button', { name: /^弓高/ })
   const input = panel.getByRole('textbox', { name: '弓高 (m)' })
@@ -2340,7 +2324,8 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle', 'Pentagon', 'L'] as const)
     await expect(lengths).toHaveCount(2)
     const originalLength = triangle ? '5.000 m' : '4.000 m'
     await expect(lengths).toContainText([originalLength, originalLength])
-    await expect(page.locator('[data-edit-endpoint]')).toHaveCount(4)
+    /* 正式矩形房间允许推墙和调厚，拖角会破坏矩形，两个视口均不提供端点手柄 */
+    await expect(page.locator('[data-edit-endpoint]')).toHaveCount(closed ? 0 : 4)
     await expect(page.locator('[data-curve-offset-handle]')).toHaveCount(0)
     await expect(page.locator('[data-resize-face]')).toHaveCount(4)
     const undo = page.getByRole('button', { name: '撤销', exact: true })
@@ -2396,14 +2381,12 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle', 'Pentagon', 'L'] as const)
 
 /** page 从齐平七墙分别在两侧推移，临时连接墙只在确认后进入正式拾取 */
 test('S3-A9-4 单段推移双向补墙，取消与历史不残留草稿', async ({ page }) => {
-  await page.goto('/editor')
-  await page.getByRole('button', { name: 'Split' }).click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
+  const plan = await openLegacyRectangle(page, [-2, -3], [2, 0])
   const scene = page.getByLabel('3D 视图')
   const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
   if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
   await tool.click()
-  for (const [x, y] of [[177, 343], [319, 450], [177, 450], [319, 557]] as const)
+  for (const [x, y] of [[177, 450], [319, 557]] as const)
     await plan.click({ position: { x, y } })
   await page.keyboard.press('Escape')
   const paths = plan.locator('[data-plan-node-id] path')
@@ -2792,14 +2775,12 @@ test('S3-B8-4 子段独立改弯、调厚、拉直后重开仍可弯曲', async 
 
 /** page 从外凸半米开始，反复跨点时只切换临时墙，取消与一次撤销都恢复原墙 ID */
 test('S3-A9-5 双视口回齐收墙与跨点换墙只提交一次', async ({ page }) => {
-  await page.goto('/editor')
-  await page.getByRole('button', { name: 'Split' }).click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
+  const plan = await openLegacyRectangle(page, [-2, -3], [2, 0])
   const scene = page.getByLabel('3D 视图')
   const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
   if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
   await tool.click()
-  for (const [x, y] of [[177, 343], [319, 450], [159, 450], [319, 557]] as const)
+  for (const [x, y] of [[159, 450], [319, 557]] as const)
     await plan.click({ position: { x, y } })
   await page.keyboard.press('Escape')
   const walls = plan.locator('[data-plan-node-id]')
@@ -2841,14 +2822,12 @@ test('S3-A9-5 双视口回齐收墙与跨点换墙只提交一次', async ({ pag
 
 /** page 画出左凸错台，平面取消后从三维确认，核对原八面墙及一步撤销 */
 test('S3-A9-2 已有错台双视口推墙只改三面', async ({ page }) => {
-  await page.goto('/editor')
-  await page.getByRole('button', { name: 'Split' }).click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
+  const plan = await openLegacyRectangle(page, [-2, -3], [2, 0])
   const scene = page.getByLabel('3D 视图')
   const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
   if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
   await tool.click()
-  for (const [x, y] of [[177, 343], [319, 450], [159, 450], [319, 557]] as const)
+  for (const [x, y] of [[159, 450], [319, 557]] as const)
     await plan.click({ position: { x, y } })
   await page.keyboard.press('Escape')
   const paths = plan.locator('[data-plan-node-id] path')
@@ -2885,14 +2864,12 @@ test('S3-A9-2 已有错台双视口推墙只改三面', async ({ page }) => {
 
 /** page 重建上下相邻矩形，在平面取消并从三维确认外角，核对两侧共享接缝与历史 */
 test('S3-A9 相邻矩形外角双视口拖动，远端接缝同步且一次撤销', async ({ page }) => {
-  await page.goto('/editor')
-  await page.getByRole('button', { name: 'Split' }).click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
+  const plan = await openLegacyRectangle(page, [-3, -2.5], [3, 0.5])
   const scene = page.getByLabel('3D 视图')
   const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
   if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
   await tool.click()
-  for (const [x, y] of [[140, 361], [355, 468], [140, 468], [355, 575]] as const)
+  for (const [x, y] of [[140, 468], [355, 575]] as const)
     await plan.click({ position: { x, y } })
   await page.keyboard.press('Escape')
   const paths = plan.locator('[data-plan-node-id] path')
@@ -2957,15 +2934,12 @@ test('S3-A9 相邻矩形外角双视口拖动，远端接缝同步且一次撤�
 
 /** page 用四条外墙和对角线形成两个三角形，转角锁定时双视口都不提供推墙手柄 */
 test('S3-A8-3 矩形对角线说明转角约束', async ({ page }) => {
-  await page.goto('/editor')
-  await page.getByRole('button', { name: 'Split' }).click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
+  const plan = await openLegacyRectangle(page, [-3, 0], [3, 4])
   const tool = page.getByRole('button', { name: 'Wall', exact: true })
   if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
   await tool.click()
-  for (const [x, y] of [[140, 450], [355, 450], [355, 450], [355, 592], [355, 592],
-    [140, 592], [140, 592], [140, 450], [140, 450], [355, 592]] as const)
-    await plan.click({ position: { x, y } })
+  await plan.click({ position: { x: 140, y: 450 } })
+  await plan.click({ position: { x: 355, y: 592 } })
   await page.keyboard.press('Escape')
   await expect(plan.locator('[data-plan-node-id] path')).toHaveCount(5)
   await plan.click({ position: { x: 248, y: 521 } })
@@ -2983,19 +2957,21 @@ for (const shape of ['T', 'X', '整边共墙', '局部共墙', '五边形共墙'
   const inset = shape === '局部共墙' ? 35 : 0
   /** page 分别画两轴或相邻闭环，按原 ID 核对分段、两侧预览和历史 */
   test(`S3-${polygon ? 'A8-3' : shared ? 'A7' : 'A6'} ${shape} 推墙保留分段、同步预览与一步撤销`, async ({ page }) => {
-    await page.goto('/editor')
-    await page.getByRole('button', { name: 'Split' }).click()
+    if (shared) await openLegacyRectangle(page, [-4, -2.5], [0, 2.5])
+    else {
+      await page.goto('/editor')
+      await page.getByRole('button', { name: 'Split' }).click()
+    }
     const plan = page.getByRole('group', { name: '场地平面图' })
     const scene = page.getByLabel('3D 视图')
     const tool = page.getByRole('button', { name: shared && !polygon ? 'Rectangle' : 'Wall', exact: true })
     if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
     await tool.click()
     const points = polygon
-      ? [[106, 361], [248, 361], [248, 361], [248, 538], [248, 538], [106, 538],
-         [106, 538], [106, 361], [248, 361], [389, 361], [389, 361], [425, 450],
+      ? [[248, 361], [389, 361], [389, 361], [425, 450],
          [425, 450], [389, 538], [389, 538], [248, 538]] as const
       : shared
-        ? [[106, 361], [248, 538], [248, 361 + inset], [389, 538 - inset]] as const
+        ? [[248, 361 + inset], [389, 538 - inset]] as const
         : [[140, 450], [355, 450], [247, shape === 'T' ? 450 : 343], [247, 557]] as const
     for (const [x, y] of points) await plan.click({ position: { x, y } })
     await page.keyboard.press('Escape')
@@ -3566,13 +3542,11 @@ test('S3-A10-4 共墙双侧调厚，七个 ID 保持不变', async ({ page }) =>
 
 /** page 先画外凸 0.5 m 的双矩形，短墙加厚后再选 GH 检查回齐保护 */
 test('S3-A10-4 短墙可以独立调厚，异厚时保留短墙并说明原因', async ({ page }) => {
-  await page.goto('/editor')
-  await page.getByRole('button', { name: 'Split' }).click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
+  const plan = await openLegacyRectangle(page, [-2, -3], [2, 0])
   const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
   if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
   await tool.click()
-  for (const [x, y] of [[177, 343], [319, 450], [159, 450], [319, 557]] as const)
+  for (const [x, y] of [[159, 450], [319, 557]] as const)
     await plan.click({ position: { x, y } })
   await page.keyboard.press('Escape')
   await plan.click({ position: { x: 168, y: 450 } })
@@ -3848,24 +3822,72 @@ test('S3-1a 直角墙按真实内外角标注，中心线保持 3 m', async ({ p
   await expect(labels.filter({ hasText: '3.20 m' })).not.toBeInViewport()
 })
 
-/* page 在同一个分屏平面图内绘制外框与两条对角线，分别命中交点两侧 */
-test('交叉的对角墙可逐段选中，另一半不跟随高亮', async ({ page }) => {
+/** page 在分屏两侧交替取点，导出正式场景检查取消、闭合和历史回放 */
+test('M5-2d 三维矩形与平面逐墙、多边形闭合同步建房', async ({ page }) => {
   await page.goto('/editor')
   await page.getByRole('button', { name: 'Split' }).click()
   const plan = page.getByRole('group', { name: '场地平面图' })
+  const canvas = page.getByLabel('3D 视图').locator('canvas').first()
+  const walls = plan.locator('[data-plan-node-id^="wall_"]')
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
+  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
+  /** 只从用户导出的 v3 文件读取房间 */
+  async function rooms() {
+    const download = page.waitForEvent('download')
+    await page.getByRole('button', { name: '导出 JSON' }).click()
+    const data = JSON.parse(await readFile(await (await download).path(), 'utf8'))
+    return Object.values<{ type: string }>(data.nodes).filter(
+      /** node 为正式节点 */ (node) => node.type === 'architecture:room',
+    )
+  }
+  await tool.click()
+  await canvas.click({ position: { x: 160, y: 380 } })
+  await canvas.hover({ position: { x: 320, y: 530 } })
+  await page.keyboard.press('Escape')
+  await expect(undo).toBeDisabled()
+  await expect(walls).toHaveCount(0)
+  await canvas.click({ position: { x: 160, y: 380 } })
+  await canvas.click({ position: { x: 320, y: 530 } })
+  await expect(walls).toHaveCount(4)
+  await page.keyboard.press('Escape')
+  const first = await rooms()
+  expect(first).toMatchObject([{ number: 1, enclosureStatus: 'enclosed' }])
+  await undo.click()
+  await expect(walls).toHaveCount(0)
+  expect(await rooms()).toEqual([])
+  await page.getByRole('button', { name: '重做', exact: true }).click()
+  expect(await rooms()).toEqual(first)
+  await undo.click()
+  for (const name of ['Polygon', 'Wall']) {
+    await page.getByRole('button', { name, exact: true }).click()
+    const points = [[141, 344], [354, 344], [354, 556], [141, 556], [141, 344]] as const
+    for (const [i, [x, y]] of points.entries()) {
+      await plan.click({ position: { x, y } })
+      if (name === 'Wall' && i > 0 && i < 4) await plan.click({ position: { x, y } })
+    }
+    await page.keyboard.press('Escape')
+    await expect(walls).toHaveCount(4)
+    expect(await rooms()).toMatchObject([{ number: 1, enclosureStatus: 'enclosed' }])
+    await undo.click()
+    await expect(walls).toHaveCount(name === 'Wall' ? 3 : 0)
+    expect(await rooms()).toEqual([])
+  }
+})
+
+/* page 在同一个分屏平面图内借用旧外框绘制两条对角线，分别命中交点两侧 */
+test('交叉的对角墙可逐段选中，另一半不跟随高亮', async ({ page }) => {
+  const plan = await openLegacyRectangle(page, [-3, -3], [3, 3])
   const walls = plan.locator('[data-plan-node-id]')
-  const rectangle = page.getByRole('button', { name: 'Rectangle', exact: true })
-  if (!(await rectangle.isVisible()))
+  const tool = page.getByRole('button', { name: 'Wall', exact: true })
+  if (!(await tool.isVisible()))
     await page.getByRole('button', { name: 'Build', exact: true }).click()
   /* x、y 为固定测试视口内相对平面图左上角的落点 */
   async function pick(x: number, y: number) {
     await plan.click({ position: { x, y } })
   }
-  await rectangle.click()
-  await pick(141, 344)
-  await pick(354, 556)
   await expect(walls).toHaveCount(4)
-  await page.getByRole('button', { name: 'Wall', exact: true }).click()
+  await tool.click()
   await pick(141, 344)
   await pick(354, 556)
   await expect(walls).toHaveCount(5)
@@ -3894,9 +3916,7 @@ test('交叉的对角墙可逐段选中，另一半不跟随高亮', async ({ pa
 
 /* page 在分屏中从既有墙的两个角点追加相邻矩形，重复确认不得叠墙 */
 test('Rectangle 相邻绘制只补三面墙，共墙只选中一个节点', async ({ page }) => {
-  await page.goto('/editor')
-  await page.getByRole('button', { name: 'Split' }).click()
-  const plan = page.getByRole('group', { name: '场地平面图' })
+  const plan = await openLegacyRectangle(page, [-4, -2.5], [0, 2.5])
   const walls = plan.locator('[data-plan-node-id]')
   const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
   if (!(await tool.isVisible()))
@@ -3906,8 +3926,6 @@ test('Rectangle 相邻绘制只补三面墙，共墙只选中一个节点', asyn
   async function pick(x: number, y: number) {
     await plan.click({ position: { x, y } })
   }
-  await pick(106, 361)
-  await pick(248, 538)
   await expect(walls).toHaveCount(4)
   const original = await walls.evaluateAll(
     /* nodes 为第一个矩形的四面墙 */ (nodes) =>

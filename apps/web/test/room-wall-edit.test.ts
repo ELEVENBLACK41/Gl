@@ -15,7 +15,7 @@ import {
 import { getFloorContext, type FloorPlanPoint } from '@gl/core'
 import { createBlockNode, createDefaultScene, levelDefinition } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
-import { wallTool } from '../src/lib/drawing-tools'
+import { rectangleTool, wallTool } from '../src/lib/drawing-tools'
 import { createEditorOperations } from '../src/lib/editor-operations'
 import { loadSceneDocument, openSceneFile, serializeSceneFile } from '../src/lib/scene-file'
 import { createEditorSceneRegistry } from '../src/lib/scene-registry'
@@ -431,3 +431,70 @@ test('M5-2c 已认领的错台不能自动收段，无引用时沿用 S3', /** E
   expect(store.getState()).toBe(before)
   expect(publish).not.toHaveBeenCalled()
 })
+
+test('M5-2d 借用旧墙只在齐顶时建房，异高围护不占号', /** 先补低墙，再补普通层高的独立矩形 */ () => {
+  const { operations, level, store, rooms, wall } = fixture('legacy')
+  const short = { ...wall('short', [10, 0], [16, 0]), height: 3 }
+  const full = wall('full', [20, 0], [26, 0])
+  expect(store.addNodes([short, full]).success).toBe(true)
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [10, 0], [16, 6])).toBeNull()
+  expect(rooms()).toHaveLength(0)
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [20, 0], [26, 6])).toBeNull()
+  expect(rooms()).toHaveLength(1)
+  const room = rooms()[0] as RoomNode
+  expect(room.number).toBe(1)
+  expect(room.edges.flatMap(/** edge 沿房间边界记录正式墙段 */ (edge) => edge.spans))
+    .toContainEqual(expect.objectContaining({ wallId: full.id }))
+})
+
+test.each(['Wall', 'Polygon', 'Rectangle'])(
+  'M5-2d %s 闭合只认领新增矩形，末笔与房间一次发布，历史与重开保留身份',
+  /** tool 在旧档闭环旁用三种画法各画同一个 6 × 6 m 矩形 */
+  (tool) => {
+    const { operations, level, registry, store, rooms, publish, selection, upper } = fixture('legacy')
+    const points = [[10, 0], [16, 0], [16, 6], [10, 6]] as const
+    const [a, , c, d] = points
+    const draw = operations.commitTwoPointDrawing
+    if (tool === 'Wall') {
+      for (let i = 0; i < 3; i++) {
+        expect(draw(wallTool, level, points[i]!, points[i + 1]!)).toBeNull()
+        expect(rooms()).toHaveLength(0)
+      }
+    }
+    /** 复用同一落点，模拟切层后的过期确认和成功后的重复确认 */
+    function confirm() {
+      if (tool === 'Wall') return draw(wallTool, level, d, a)
+      if (tool === 'Polygon') return operations.commitPolygon(level, points, a)
+      return draw(rectangleTool, level, a, c)
+    }
+    publish.mockClear()
+    const before = store.getState()
+    selection.level = upper
+    expect(confirm()).toBeTruthy()
+    expect(store.getState()).toBe(before)
+    selection.level = level
+    expect(confirm()).toBeNull()
+    const after = store.getState()
+    expect(rooms()).toHaveLength(1)
+    const room = rooms()[0] as RoomNode
+    expect(room).toMatchObject({
+      number: 1, enclosureStatus: 'enclosed', floor: { elevation: 0 }, ceiling: { height: 4 },
+    })
+    expect(room.edges).toHaveLength(4)
+    for (const edge of room.edges) {
+      const id = edge.spans[0]!.wallId
+      expect(after.nodes[id]).toBeDefined()
+      expect(['AB', 'CB', 'CD', 'DA']).not.toContain(id)
+    }
+    expect(confirm()).toBeTruthy()
+    /* 本轮尚未迁移房间边界引用，紧贴新房再画相邻矩形应整笔拒绝 */
+    expect(draw(rectangleTool, level, [16, 0], [20, 6])).toContain('接入房间')
+    expect(store.getState()).toBe(after)
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(before)
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(after)
+    expect(openSceneFile(serializeSceneFile(after), registry).getState()).toEqual(after)
+  },
+)

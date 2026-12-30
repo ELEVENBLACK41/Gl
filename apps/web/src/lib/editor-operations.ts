@@ -9,6 +9,7 @@ import {
   createWallPolygonChanges,
   createWallPolygonValidator,
   createWallThicknessValidator,
+  planRoomAdditions,
   planWallMerge,
   prepareWallCornerMove,
   prepareWallJointMove,
@@ -229,7 +230,7 @@ export function createEditorOperations(
     return commitDrawnWalls(polygonTool, levelId, points, point)
   }
 
-  /* 按 tool 画法在最新 levelId 墙网上复核 points 与 point，整组通过后一次发布 */
+  /** 按 tool 画法在最新 levelId 墙网上复核 points 与 point，闭合时将新房间和墙一起发布 */
   function commitDrawnWalls(
     tool: DrawTool,
     levelId: string,
@@ -261,7 +262,12 @@ export function createEditorOperations(
     } catch {
       return '无法构造墙体，请调整落点或按 Esc 取消'
     }
-    const result = sceneStore.applyNodeChanges(changes.additions, changes.replacements)
+    /* 切割旧墙时新增列表也含旧墙子段，不能把它们当作新画的围护墙 */
+    const { additions, replacements } = changes
+    const rooms = replacements.length
+      ? []
+      : planRoomAdditions(levelId, levelHeight, levelNodes, additions)
+    const result = sceneStore.applyNodeChanges([...additions, ...rooms], replacements)
     return result.success ? null : (result.error.issues[0]?.message ?? '无法创建墙体')
   }
 
