@@ -1,4 +1,4 @@
-/** 规划本次新增直墙闭合出的独立矩形房间，不写入文档或历史 */
+/** 规划直墙闭合出的矩形房间，提供分室共用的逻辑边和同层编号 */
 /* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
@@ -16,19 +16,16 @@ function parallel(a: FloorPlanPoint, b: FloorPlanPoint) {
   return Math.abs(a[0] * b[1] - a[1] * b[0]) <= 1e-10
 }
 
-/** boundary 为无分支直墙环，walls 按正式 ID 索引。由最小转角起步，避免环首把同一直边截成两条 */
+/** boundary 为直墙环，walls 按正式 ID 索引。由最小转角起步，避免环首把同一直边截成两条 */
 export function rectangleSides(
   boundary: RoomBoundary,
   walls: ReadonlyMap<string, WallNode>,
 ): { start: FloorPlanPoint; spans: RoomNode['edges'][number]['spans'] }[] | undefined {
   const parts = boundary.spans.map(
-    /** span 按环向使用整面墙，原墙端序不影响行进方向 */ (span) => {
+    /** span 只使用原墙在本房间内的有向区间 */ (span) => {
       const wall = walls.get(span.wallId)!
-      const { start, end } = wall
       const { normal } = getWallGeometry(wall)!
-      return span.from < span.to
-        ? { start, end, normal, spans: [span] }
-        : { start: end, end: start, normal, spans: [span] }
+      return { start: pointAt(wall, span.from), end: pointAt(wall, span.to), normal, spans: [span] }
     },
   )
   let first = -1
@@ -50,6 +47,24 @@ export function rectangleSides(
     } else sides.push(part)
   }
   return isRectangle(sides) ? sides : undefined
+}
+
+/** wall 为正式直墙，distance 从原墙起点量取，完整端点沿用原值 */
+export function pointAt(wall: WallNode, distance: number): FloorPlanPoint {
+  if (distance === 0) return wall.start
+  const { length, normal } = getWallGeometry(wall)!
+  if (distance === length) return wall.end
+  return [wall.start[0] + distance * normal[1], wall.start[1] - distance * normal[0]]
+}
+
+/** used 包含失围房间的占号，游标仅在本轮新增候选间共享 */
+export function roomNumberAllocator(used: ReadonlySet<number>) {
+  let number = 1
+  /** 依次取得同层最小可用编号 */
+  return function nextNumber() {
+    while (used.has(number)) number++
+    return number++
+  }
 }
 
 /**
@@ -120,11 +135,10 @@ export function prepareRoomAdditions(
     /** a、b 先按楼层局部位置，再按规范环首的原墙身份排列 */
     (a, b) => a.x - b.x || a.z - b.z || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
   )
-  let number = 1
+  const nextNumber = roomNumberAllocator(used)
   return candidates.map(
     /** sides 已按环序排列，area 只供预览，编号游标仅在本次规划内前进 */ ({ sides, area }) => {
-      while (used.has(number)) number++
-      const assigned = number++
+      const assigned = nextNumber()
       /** 确认才创建房间和逻辑边，避免在拖动期间消耗正式 ID */
       function create(): RoomNode {
         return {

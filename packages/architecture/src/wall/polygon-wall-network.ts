@@ -219,7 +219,7 @@ export function createWallPolygonValidator(
   /* 单端编辑沿用原墙厚度，新画墙仍使用默认尺寸 */
   const thickness = placement?.thickness ?? defaultWallThickness
   const floor = Array.from(nodes).filter(/** 只用当前层的正式边界 */ (node) => node.parentId === levelId)
-  const rooms = indexRoomWalls(floor)
+  const rooms = indexRoomWalls(floor, !!placement?.nodesByLevel)
   const walls = new Map<string, WallNode>()
   const curveRings: FloorPlanPolygon['outer'][] = []
   const drawing = placement?.nodesByLevel && { height: placement.height, nodesByLevel: placement.nodesByLevel }
@@ -339,9 +339,12 @@ export function createWallPolygonValidator(
     )
     const { additions, replacements } = changes
     if (checkRooms && rooms) {
-      const mapped = planRoomWallRanges(rooms, changes, placement?.footprints)
+      const inserted = new Set(additions.filter(/** 旧墙子段不能充当新增隔墙 */ (wall) => !sources.has(wall.id))
+        .map(/** 只使用本轮草稿标识 */ (wall) => wall.id))
+      const mapped = planRoomWallRanges(rooms, changes, placement?.footprints, { inserted, height })
       if (!mapped.rooms) return { reason: mapped.reason }
-      if (mapped.rooms.size) plan.resolveRooms = bindRoomWalls(mapped.rooms, additions)
+      if (mapped.rooms.size || mapped.created.length)
+        plan.resolveRooms = bindRoomWalls(mapped.rooms, additions, mapped.created, mapped.newEdges)
       if (!obstacles.length && !pending.size) return false
     }
     for (const wall of replacements) network.set(wall.id, wall)
@@ -496,6 +499,18 @@ export function createWallPolygonValidator(
     const changes = planWallIntersections(segments, walls.values(), curveRings, thickness)
     if (changes.kind === 'invalid') return changes
     const splits = connection ? [...changes.splits, connection.split] : changes.splits
+    /* 仅有墙的旧档也能被贯通，两个接点都可能是既有墙端，未必需要切割 */
+    if (drawing && shape === 'line' && !checkRooms && walls.size >= 4) {
+      const { start, end } = segments[0]!
+      let a = false
+      let b = false
+      for (const wall of walls.values()) {
+        a ||= wallStation(wall, start) !== null
+        b ||= wallStation(wall, end) !== null
+        if (a && b) break
+      }
+      checkRooms = (a && b) || splits.length >= 2
+    }
     if (rooms && splits.some(/** 切在房间使用范围外也可能改变区间原点 */ ({ wall }) => rooms.owners.has(wall.id))) {
       if (!drawing) return { kind: 'invalid' as const, reason: '暂不支持拖动端点拆分房间边界' }
       checkRooms = true
@@ -570,6 +585,6 @@ export function createWallPolygonChanges(
   }
   return {
     additions, replacements, ranges, ...(curveRanges.length && { curveRanges }),
-    roomReplacements: plan.resolveRooms?.(additions) ?? [],
+    ...(plan.resolveRooms?.(additions) ?? { roomReplacements: [], roomAdditions: [] }),
   }
 }

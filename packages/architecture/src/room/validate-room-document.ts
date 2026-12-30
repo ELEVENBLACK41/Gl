@@ -134,8 +134,8 @@ function validateEdges(
   return normalizedRing(spans)
 }
 
-/** walls 来自完整文档校验时的冻结候选，按原墙身份索引同层有界面，避免改名时重复追面 */
-function indexFaces(walls: WallNode[]) {
+/** walls 是同层候选墙，分室时复用已求得的 interiors，正式校验仍按冻结墙身份复用结果 */
+function indexFaces(walls: WallNode[], interiors?: ReturnType<typeof getRoomInteriors>) {
   const first = walls[0]
   const cached = first && faceCache.get(first)
   if (
@@ -146,7 +146,7 @@ function indexFaces(walls: WallNode[]) {
     return cached.faces
 
   const faces: FaceIndex = new Map()
-  for (const interior of getRoomInteriors(walls)) {
+  for (const interior of interiors ?? getRoomInteriors(walls)) {
     const ring = normalizedRing(interior.boundary.spans)
     const key = ring[0]!.wallId
     const candidates = faces.get(key) ?? []
@@ -157,17 +157,18 @@ function indexFaces(walls: WallNode[]) {
     })
     faces.set(key, candidates)
   }
-  if (first) faceCache.set(first, { walls, faces })
+  if (first && !interiors) faceCache.set(first, { walls, faces })
   return faces
 }
 
-/** rooms 是同层闭合房间，walls 提供该层全部墙，context 只接收正式认领失败的错误，未认领闭环保持自由 */
+/** rooms 是同层闭合房间，walls 提供候选墙，context 收集错误，interiors 可复用同一次分室的净区 */
 export function validateEnclosures(
   rooms: RoomNode[],
   walls: Map<string, WallNode>,
   context: Pick<z.RefinementCtx, 'addIssue'>,
+  interiors?: ReturnType<typeof getRoomInteriors>,
 ) {
-  const faces = indexFaces([...walls.values()])
+  const faces = indexFaces([...walls.values()], interiors)
   const claimed = new Map<RoomBoundary, RoomNode>()
   for (const room of rooms) {
     const ring = validateEdges(room, walls, context)

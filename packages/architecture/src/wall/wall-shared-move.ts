@@ -32,12 +32,13 @@ export function hasSegmentJoins(wall: WallNode, group: readonly WallNode[], join
   return true
 }
 
-/** wall 为选中的公共段，snapshot、nodesByLevel 和 footprints 来自同一份正式文档 */
+/** wall 为公共段，snapshot、nodesByLevel 和 footprints 来自同一文档。roomAxis 允许已认领共墙保留内部直通切点 */
 export function prepareSharedWallMove(
   wall: WallNode,
   snapshot: SceneSnapshot,
   nodesByLevel: ReadonlyMap<string, readonly Readonly<BaseNode>[]>,
   footprints: ReadonlyMap<string, FloorPlanPolygon>,
+  roomAxis?: ReadonlyMap<string, ReadonlySet<RoomNode>>,
 ) {
   /** source 只沿原接角查找局部候选，最后再用有限中心线核对整组连接 */
   function adjacent(source: WallNode) {
@@ -50,7 +51,7 @@ export function prepareSharedWallMove(
 
   const direct = adjacent(wall)
   /* 共用段两端至少各有两面邻墙，单接点留给 T/X 规划 */
-  if (direct.length < 4) return
+  if (direct.length < 4 && !roomAxis) return
   const unsupported = {
     status: 'invalid' as const,
     reason: '共墙两侧须为无挂载、无额外分支的等高直墙闭环，局部共墙仅支持矩形',
@@ -105,11 +106,17 @@ export function prepareSharedWallMove(
       return unsupported
     arms.push({ side, joint, far, position: station(joint), offset: depth(far) })
   }
-  if (
-    new Set(arms.map(/** arm 的接点必须覆盖整条公共轴 */ (arm) => String(arm.joint))).size !==
-    joints.size
-  )
-    return unsupported
+  const supported = new Set(arms.map(/** arm 的接点覆盖公共轴上的分支 */ (arm) => String(arm.joint)))
+  if (roomAxis) {
+    for (const part of axis) {
+      if ((roomAxis.get(part.id)?.size ?? 0) < 2) return unsupported
+      const plan: WallFootprint | undefined = footprints.get(part.id)
+      for (const [key, id] of plan?.continuations ?? []) {
+        if (axis.has(snapshot.nodes[id] as WallNode)) supported.add(key)
+      }
+    }
+  }
+  if (supported.size !== joints.size) return unsupported
 
   /* 同端两臂必须反向共线，否则旧转角就是两条轴的唯一交点，矩形对角线也属于此类 */
   if (whole) {
@@ -148,6 +155,8 @@ export function prepareSharedWallMove(
       row.at(-1)!.position < main.length - wallJunctionTolerance
     )
       return unsupported
+    /* 已认领的共墙按房间环序复核两侧，远端 T 接无需猜测沿哪条外墙绕回 */
+    if (roomAxis) continue
     for (let i = 1; i < row.length; i++) {
       const a = row[i - 1]!
       const b = row[i]!
@@ -191,8 +200,9 @@ export function prepareSharedWallMove(
   for (const source of local) {
     if (source.height !== wall.height || (source.curveOffset && source !== wall)) return unsupported
     const relation = getWallIndependence(source, nodesByLevel, footprints)
+    if (relation.hasAttachments) return unsupported
+    if (roomAxis) continue
     if (
-      relation.hasAttachments ||
       (whole &&
         relation.connectedWallIds.length !==
           (source === wall ? 4 : transverse.has(source) ? 3 : 2)) ||

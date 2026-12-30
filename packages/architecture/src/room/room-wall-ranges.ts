@@ -5,6 +5,8 @@ import type { FloorPlanPolygon } from '@gl/core'
 import { getWallGeometry } from '../wall/geometry.js'
 import type { WallNode } from '../wall/schema.js'
 import { wallJunctionTolerance } from '../wall/wall-junctions.js'
+import { getRoomInteriors } from './room-interior.js'
+import { planRoomPartitions } from './room-partition.js'
 import type { indexRoomWalls } from './room-wall-edit.js'
 import type { RoomNode } from './schema.js'
 import { continuous, validateEnclosures } from './validate-room-document.js'
@@ -75,18 +77,26 @@ function remapRoom(room: RoomNode, mappings: ReadonlyMap<string, Mapping[]>) {
 
 /**
  * index 由原楼层快照建立。切割的 ranges 标注子墙在原轴上的范围，合并则标注原墙在新轴上的范围
- * additions、replacements、deletionIds 一起构成完整候选，footprints 供独立房间复用原墙带范围
+ * additions、replacements、deletionIds 一起构成完整候选，footprints 供独立房间复用原墙带范围，drawing 区分真正新画的墙
  */
 export function planRoomWallRanges(
   index: RoomIndex,
-  { additions, replacements, ranges, deletionIds }: {
+  {
+    additions,
+    replacements,
+    ranges,
+    deletionIds,
+  }: {
     additions: readonly WallNode[]
     replacements: readonly WallNode[]
     ranges: readonly WallRange[]
     deletionIds?: readonly string[]
   },
   footprints?: ReadonlyMap<string, FloorPlanPolygon>,
-): { rooms: Map<string, RoomNode> } | { rooms?: never; reason: string } {
+  drawing?: { inserted: ReadonlySet<string>; height: number },
+):
+  | { rooms: Map<string, RoomNode>; created: RoomNode[]; newEdges?: Set<RoomNode['edges'][number]> }
+  | { rooms?: never; reason: string } {
   const affected = new Set<RoomNode>()
   const changedIds = replacements.map(/** wall 包含继承原 ID 的首段 */ (wall) => wall.id)
   const sources = [...changedIds, ...(deletionIds ?? [])]
@@ -108,7 +118,8 @@ export function planRoomWallRanges(
       walls = local
     }
   }
-  walls ??= new Map(index.walls)
+  const original = walls ?? index.walls
+  walls = new Map(original)
   for (const wall of replacements) walls.set(wall.id, wall)
   for (const wall of additions) walls.set(wall.id, wall)
   for (const id of deletionIds ?? []) walls.delete(id)
@@ -125,15 +136,20 @@ export function planRoomWallRanges(
     if (deletionIds) {
       parts.push({ start: 0, end: sourceLength, target: { wallId, from, to } })
     } else {
-      if (from !== (parts.at(-1)?.end ?? 0) || to <= from ||
-          Math.abs(to - from - length) > wallJunctionTolerance) return invalid
+      if (
+        from !== (parts.at(-1)?.end ?? 0) ||
+        to <= from ||
+        Math.abs(to - from - length) > wallJunctionTolerance
+      )
+        return invalid
       parts.push({ start: from, end: to, target: { wallId, from: 0, to: length } })
     }
     mappings.set(sourceId, parts)
   }
   for (const id of sources) {
     if (!index.owners.has(id)) continue
-    if (mappings.get(id)?.at(-1)?.end !== getWallGeometry(index.walls.get(id)!)!.length) return invalid
+    if (mappings.get(id)?.at(-1)?.end !== getWallGeometry(index.walls.get(id)!)!.length)
+      return invalid
   }
   const rooms = new Map<string, RoomNode>()
   for (const room of affected) {
@@ -141,31 +157,82 @@ export function planRoomWallRanges(
     if (!mapped) return invalid
     if (mapped !== room) rooms.set(room.id, mapped)
   }
+  const current = candidates.map(
+    /** 切开的原墙先完整迁移，再比较新旧围合 */ (room) => rooms.get(room.id) ?? room,
+  )
+  let interiors: ReturnType<typeof getRoomInteriors> | undefined
+  let created: RoomNode[] = []
+  let newEdges: Set<RoomNode['edges'][number]> | undefined
+  if (drawing) {
+    interiors = getRoomInteriors([...walls.values()])
+    const divided = planRoomPartitions(
+      interiors,
+      walls,
+      drawing.inserted,
+      original,
+      current,
+      candidates,
+      index.numbers,
+      drawing.height,
+    )
+    if (!divided.additions) return { reason: divided.reason }
+    for (const [id, room] of divided.replacements) rooms.set(id, room)
+    created = divided.additions
+    newEdges = divided.newEdges
+  }
   let reason: string | undefined
-  validateEnclosures(candidates.map(/** 其余房间也可能被新墙贯穿 */ (room) => rooms.get(room.id) ?? room), walls, {
-    /** issue 来自正式存档和提交共用的边界校验 */
-    addIssue(issue) {
-      reason ??= typeof issue === 'string' ? issue : issue.message ?? '房间边界无效'
+  const updated = candidates.map(
+    /** 其余房间也可能被新墙贯穿 */ (room) => rooms.get(room.id) ?? room,
+  )
+  validateEnclosures(
+    [...updated, ...created],
+    walls,
+    {
+      /** issue 来自正式存档和提交共用的边界校验 */
+      addIssue(issue) {
+        reason ??= typeof issue === 'string' ? issue : (issue.message ?? '房间边界无效')
+      },
     },
-  })
+    interiors,
+  )
   if (reason) return { reason }
-  return { rooms }
+  return { rooms, created, newEdges }
 }
 
-/** rooms 已在临时墙网上验证，drafts 与正式新增墙按同一构造顺序一一对应，保留所有已有逻辑边身份 */
-export function bindRoomWalls(rooms: ReadonlyMap<string, RoomNode>, drafts: readonly WallNode[]) {
+/** rooms 是旧房替换，created 是新子室，newEdges 指向新增隔边，drafts 与正式新增墙按构造顺序对应 */
+export function bindRoomWalls(
+  rooms: ReadonlyMap<string, RoomNode>,
+  drafts: readonly WallNode[],
+  created: RoomNode[] = [],
+  newEdges?: ReadonlySet<RoomNode['edges'][number]>,
+) {
   const positions = new Map(drafts.map(/** 仅后续子段需要换 ID */ (wall, i) => [wall.id, i]))
   /** additions 是本次确认生成的正式新增墙，临时 ID 不能写入历史 */
   return function resolveRooms(additions: readonly WallNode[]) {
-    return Array.from(rooms.values(), /** room 保留原编号、饰面和扩展字段 */ (room) => ({
-      ...room,
-      edges: room.edges.map(/** edge 仍按原环序排列 */ (edge) => ({
-        ...edge,
-        spans: edge.spans.map(/** span 只替换正式引用 */ (span) => {
-          const position = positions.get(span.wallId)
-          return position === undefined ? span : { ...span, wallId: additions[position]!.id }
-        }),
-      })),
-    }))
+    /** room 保留原编号、饰面和扩展字段，只在确认时分配缺少的正式身份 */
+    function resolve(room: RoomNode): RoomNode {
+      return {
+        ...room,
+        id: room.id || `room_${globalThis.crypto.randomUUID()}`,
+        edges: room.edges.map(
+          /** edge 仍按原环序排列 */ (edge) => ({
+            edgeId:
+              room.id && !newEdges?.has(edge)
+                ? edge.edgeId
+                : `edge_${globalThis.crypto.randomUUID()}`,
+            spans: edge.spans.map(
+              /** span 只替换正式引用 */ (span) => {
+                const position = positions.get(span.wallId)
+                return position === undefined ? span : { ...span, wallId: additions[position]!.id }
+              },
+            ),
+          }),
+        ),
+      }
+    }
+    return {
+      roomReplacements: Array.from(rooms.values(), resolve),
+      roomAdditions: created.map(resolve),
+    }
   }
 }

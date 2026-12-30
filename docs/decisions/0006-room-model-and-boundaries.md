@@ -2,7 +2,7 @@
 
 # 0006 房间身份、边界与空间派生
 
-**已采用 · M5-2a 已完成数据与校验，随绘墙自动生成与显示待实施**　基线 `2fa1421`。延续 [ADR 0003 的归属关系](./0003-campus-editor-architecture.md)、[ADR 0004 的顺序](./0004-editor-delivery-order.md)和[文件架构约定](../文件架构约定.md)。垂直范围沿用 [ADR 0005 提案](./0005-building-levels-and-vertical-space.md)的单层限制。逐轮范围及图例见 [M5 实施计划](../plans/M5%20房间模型与空间边界实施计划（正在进行）.md)
+**已采用 · M5-2f 已完成矩形建房、引用迁移和分室，显示从 M5-3a 开始**　基线 `2fa1421`。延续 [ADR 0003 的归属关系](./0003-campus-editor-architecture.md)、[ADR 0004 的顺序](./0004-editor-delivery-order.md)和[文件架构约定](../文件架构约定.md)。垂直范围沿用 [ADR 0005 提案](./0005-building-levels-and-vertical-space.md)的单层限制。逐轮范围及图例见 [M5 实施计划](../plans/M5%20房间模型与空间边界实施计划（正在进行）.md)
 
 **决定**　用户只需画墙。一次墙体编辑形成有效新闭环时，系统自动创建 Room。隔墙把一间分成多间时自动分室，推墙时同步更新相邻房间。Room 保存稳定身份、边界关系和表面意图，Wall 保存可共享的实体，两者同属 Level。每间有效房间自动获得编号、地板、天花、净面积显示和夜间照明
 
@@ -92,9 +92,9 @@ Wall、Polygon、Rectangle 共用同一套规则，2D 和 3D 仅提供输入与�
 
 [切割](../../packages/architecture/src/wall/polygon-wall-network.ts#L500-L541)的 `ranges` 以切前原墙为基准，先与子段覆盖区间求交，保留原环行进顺序，再减去子段原起距。[合并](../../packages/architecture/src/wall/wall-merge.ts#L144-L156)的 `ranges` 给出原墙两端在目标墙上的距离，原墙长 L 上的点 s 映到 `from + (to − from) × s / L`。方向翻转时重算墙侧。只对有保证的沿轴或同圆映射使用该公式
 
-例如墙 W 长 10 m，房 A 使用 `0→6`，房 B 使用反侧 `6→0`。在 4 m 切成 W 和 U，A 用 `W 0→4、U 0→2`，B 用 `U 2→0、W 4→0`。若另一次合并的目标墙反向覆盖原 10 m，原始 A、B 分别映到 `10→4` 和 `4→10`。两间房都不能因换向而交换归属。推移的补墙、回齐或没有 `stations` 的路径须提供明确对应或重解并验证唯一性，不能假定所有命令都有 `ranges`。例如[直墙插入](../../packages/architecture/src/wall/wall-junctions.ts#L819-L826)只给出原墙及子段，[变更构造](../../packages/architecture/src/wall/polygon-wall-network.ts#L531-L541)仅在有 `stations` 时生成区间。接入时须按原轴复核各子段端点与完整覆盖，不能只追踪继承原 ID 的首段
+例如墙 W 长 10 m，房 A 使用 `0→6`，房 B 使用反侧 `6→0`。在 4 m 切成 W 和 U，A 用 `W 0→4、U 0→2`，B 用 `U 2→0、W 4→0`。若另一次合并的目标墙反向覆盖原 10 m，原始 A、B 分别映到 `10→4` 和 `4→10`。两间房都不能因换向而交换归属。推移的补墙、回齐或没有 `stations` 的路径须提供明确对应或重解并验证唯一性，不能假定所有命令都有 `ranges`。[绘墙接入](../../packages/architecture/src/wall/polygon-wall-network.ts)在缺少 `stations` 时按原墙复核每个子段的起终点。[区间映射](../../packages/architecture/src/room/room-wall-ranges.ts)检查完整覆盖，再按环序裁剪，首段保留原墙 ID 也须复核
 
-**当前的先后冲突**　[segmentRemovalIssue](../../packages/architecture/src/wall/wall-shared-move.ts#L242-L273) 在返回合并结果前就从旧快照扫描引用。[宿主](../../apps/web/src/lib/editor-operations.ts#L357-L385)目前只提交墙变更。应在建筑包内分开检查墙自身可否移除、生成暂定映射、迁移已知引用、复查最终候选里的剩余引用，再统一放行。预览资格和确认共用该流程。明确识别的编号、名称按普通字段处理，未知扩展的值和字典键继续保守保护。不得跳过整类节点的保护
+**合并及绘墙的提交顺序**　[合并规划](../../packages/architecture/src/wall/wall-merge.ts)先计算原墙到保留墙的区间，迁移房间引用，再按候选房间复查[删除保护](../../packages/architecture/src/wall/wall-shared-move.ts)。名称与编号按普通字段处理，未知扩展中的引用值或字典键仍会阻止删除。[矩形分室](../../packages/architecture/src/room/room-partition.ts)按新增隔墙的双侧邻接和旧环覆盖复核子区，原房间沿用仍对应的逻辑边。[宿主](../../apps/web/src/lib/editor-operations.ts)在确认时绑定正式身份，一次提交墙与房间。自动收段、跨层洞口和门窗迁移仍按各自阶段开放
 
 ## 5. 提交、加载与性能
 

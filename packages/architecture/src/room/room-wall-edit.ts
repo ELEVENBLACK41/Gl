@@ -16,7 +16,7 @@ import {
   wallOutlinesTouch,
   wallRangesOverlap,
 } from '../wall/wall-junctions.js'
-import { rectangleSides } from './room-creation.js'
+import { pointAt, rectangleSides } from './room-creation.js'
 import { containsPoint, getRoomInteriors } from './room-interior.js'
 import { type RoomNode, RoomNodeSchema } from './schema.js'
 import { normalizedRing, sameRing } from './validate-room-document.js'
@@ -45,14 +45,6 @@ function indexRanges(walls: Iterable<WallNode>, footprints: ReadonlyMap<string, 
   return createSegmentRangeQuery(ranges)
 }
 
-/** 把原墙 wall 上的站距 distance 转成楼层坐标，完整端点直接沿用原值 */
-function pointAt(wall: WallNode, distance: number): FloorPlanPoint {
-  if (distance === 0) return wall.start
-  const { length, normal } = getWallGeometry(wall)!
-  if (distance === length) return wall.end
-  return [wall.start[0] + distance * normal[1], wall.start[1] - distance * normal[0]]
-}
-
 /** span 属于原墙 source，移动端跟随新墙 target，段内标记相对固定端保持原距离 */
 function resizeSpan(span: Span, source: WallNode, target: WallNode) {
   const before = getWallGeometry(source)!.length
@@ -76,17 +68,19 @@ function resizeSpan(span: Span, source: WallNode, target: WallNode) {
   return { ...span, from, to }
 }
 
-/** floor 只包含同一楼层节点，建立墙到房间的反向索引，失围记录不占用边界 */
-export function indexRoomWalls(floor: Floor) {
+/** floor 只含同层节点，失围记录只占号。drawing 允许旧档无房间时用隔墙认领新子区 */
+export function indexRoomWalls(floor: Floor, drawing = false) {
   const rooms = floor.filter(
     /** node 已通过文档校验 */ (node): node is RoomNode =>
       node.type === RoomNodeSchema.shape.type.value &&
       (node as RoomNode).enclosureStatus === 'enclosed',
   )
-  if (!rooms.length) return null
+  if (!rooms.length && !drawing) return null
+  const numbers = new Set<number>()
   const walls = new Map<string, WallNode>()
   for (const node of floor) {
     if (node.type === WallNodeSchema.shape.type.value) walls.set(node.id, node as WallNode)
+    if (node.type === RoomNodeSchema.shape.type.value) numbers.add((node as RoomNode).number)
   }
   const owners = new Map<string, Set<RoomNode>>()
   const outlines = new Map<RoomNode, FloorPlanPoint[]>()
@@ -115,16 +109,15 @@ export function indexRoomWalls(floor: Floor) {
   }
 
   let nearby: ReturnType<typeof indexRanges> | undefined
-  /** 在 candidates 的范围内检查 known 之外的墙带，footprints 与可选的 room 原环来自原快照 */
+  /** 在 candidates 的新旧范围内检查 known 之外的墙带，footprints 来自原快照 */
   function hasOtherWalls(
     candidates: Iterable<WallNode>,
     known: ReadonlyMap<string, WallNode>,
     footprints: ReadonlyMap<string, FloorPlanPolygon>,
-    room?: RoomNode,
   ) {
     if (walls.size === known.size) return false
     nearby ??= indexRanges(walls.values(), footprints)
-    const points = room ? [...outlines.get(room)!] : []
+    const points: FloorPlanPoint[] = []
     for (const wall of candidates) points.push(wall.start, wall.end)
     const { x, z } = getAxisAlignedBounds({ footprint: { outer: points }, minY: 0, maxY: 1 })
     const range = { start: [x[0], z[0]], end: [x[1], z[1]] } as const
@@ -146,51 +139,54 @@ export function indexRoomWalls(floor: Floor) {
       for (const room of owners.get(wall.id) ?? []) affected.add(room)
     }
     if (!affected.size) return
-    const room = affected.values().next().value!
-    const reason = `房间 ${room.number} 暂只支持保留独立矩形边界的推墙和调厚`
-    if (affected.size !== 1 || additions.length || deletionIds.length) return { reason }
+    const reason = '推墙和调厚须保留原有矩形房间边界'
+    if (additions.length || deletionIds.length) return { reason }
     const next = new Map<string, WallNode>()
     for (const wall of replacements) next.set(wall.id, wall)
-    const edges = []
-    let changed = false
-    for (const edge of room.edges) {
-      const spans = []
-      for (const span of edge.spans) {
-        const source = walls.get(span.wallId)!
-        const target = next.get(span.wallId) ?? source
-        next.set(span.wallId, target)
-        const mapped = source === target ? span : resizeSpan(span, source, target)
-        if (!mapped) return { reason: `推墙会越过房间 ${room.number} 的逻辑边端点` }
-        changed ||= mapped !== span
-        spans.push(mapped)
+    const roomReplacements: RoomNode[] = []
+    const rings: ReturnType<typeof normalizedRing>[] = []
+    for (const room of affected) {
+      const edges = []
+      let changed = false
+      for (const edge of room.edges) {
+        const spans = []
+        for (const span of edge.spans) {
+          const source = walls.get(span.wallId)!
+          const target = next.get(span.wallId) ?? source
+          next.set(span.wallId, target)
+          const mapped = source === target ? span : resizeSpan(span, source, target)
+          if (!mapped) return { reason: `推墙会越过房间 ${room.number} 的逻辑边端点` }
+          changed ||= mapped !== span
+          spans.push(mapped)
+        }
+        edges.push({ ...edge, spans })
       }
-      edges.push({ ...edge, spans })
+      if (changed) roomReplacements.push({ ...room, edges })
+      rings.push(normalizedRing(edges.flatMap(/** 按存档环序比较 */ (edge) => edge.spans)))
     }
-    const ring = normalizedRing(
-      edges.flatMap(/** 按存档环序比较，不更改逻辑边身份 */ (edge) => edge.spans),
-    )
-    /* 只在新旧围护范围没有任何其他墙时独立求解。遇到支墙、共墙或室内孤墙，回到整层拓扑确认 */
+    /* 共墙两侧只追一次候选墙网，原环和目标轮廓之间出现其他墙体时复核整层 */
     let candidates = [...next.values()]
-    if (hasOtherWalls(candidates, next, footprints, room))
+    if (hasOtherWalls([...candidates, ...replacements.map(/** 补齐移动前的墙轴范围 */ (wall) => walls.get(wall.id)!)], next, footprints))
       candidates = Array.from(
         walls.values(),
         /** wall 仅按本次变更覆盖 */ (wall) => next.get(wall.id) ?? wall,
       )
-    const [interior] = getRoomInteriors(
+    const interiors = getRoomInteriors(
       candidates,
       undefined,
       /** boundary 必须仍由同一组有向墙覆盖，不能用最近的面代替 */
-      (boundary) =>
-        !boundary.walk &&
-        boundary.spans.some(/** 先用环首筛选 */ (span) => span.wallId === ring[0]!.wallId) &&
-        sameRing(normalizedRing(boundary.spans), ring) &&
-        !!rectangleSides(boundary, next),
+      (boundary) => {
+        const actual = normalizedRing(boundary.spans)
+        return rings.some(/** ring 为本次联动的原房间 */ (ring) => sameRing(actual, ring)) &&
+          !!rectangleSides(boundary, next)
+      },
     )
-    if (!interior) return { reason }
-    if (interior.status === 'invalid') return { reason: interior.reason }
-    return { roomArea: interior.area, roomReplacement: changed ? { ...room, edges } : undefined }
+    if (interiors.length !== rings.length) return { reason }
+    for (const interior of interiors) if (interior.status === 'invalid') return { reason: interior.reason }
+    const single = interiors.length === 1 ? interiors[0] : undefined
+    return { roomArea: single?.status === 'ready' ? single.area : undefined, roomReplacements }
   }
-  return { owners, intrusion, update, rooms, walls, hasOtherWalls }
+  return { owners, intrusion, update, rooms, walls, hasOtherWalls, numbers }
 }
 
 /** floor 来自 getFloorContext 的同层分组，换快照后重建，避免手柄逐帧收集房间 */

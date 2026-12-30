@@ -127,7 +127,18 @@ function closedWallGuides(
     }
   }
 
-  /* 只复核活动墙及其直接邻墙。再取两圈作为固定接缝的方向与斜接限长依据 */
+  const context = wallMoveSupport(wall, snapshot, { nodesByLevel, footprints }, affected, roles)
+  return context && { links, roles, ...context }
+}
+
+/** 从 snapshot 中按 affected 和 roles 复核 wall 的联动组，按楼层接角再取两圈固定墙作为远端收口依据 */
+function wallMoveSupport(
+  wall: WallNode,
+  snapshot: SceneSnapshot,
+  { nodesByLevel, footprints }: Pick<ReturnType<typeof getFloorContext>, 'nodesByLevel' | 'footprints'>,
+  affected: ReadonlySet<string>,
+  roles: ReadonlyMap<string, 'stretch' | 'fixed' | 'translate'>,
+) {
   const fixed: WallNode[] = []
   const support: WallNode[] = []
   const seen = new Set(affected)
@@ -158,7 +169,7 @@ function closedWallGuides(
     if (!branched) return
     frontier = next
   }
-  return { links, fixed, roles, support }
+  return { fixed, support }
 }
 
 type EndLink = {
@@ -383,7 +394,12 @@ export function prepareWallCornerMove(
   /* 弧墙只移动正式弦端，不参与共线合段、补墙和回齐删段 */
   if (curved && !originalPlan?.curveWallId)
     return { status: 'invalid' as const, reason: '未找到完整的弧墙接角' }
-  const runs = curved ? undefined : prepareWallMoveRuns(wall, snapshot, context)
+  const rooms = getRoomWallEdit(nodesByLevel.get(wall.parentId)!)
+  /* 分两笔接通的共墙仍是一条推移轴，普通自由墙继续保留单段推移语义 */
+  const roomAxis = rooms && (rooms.owners.get(wallId)?.size ?? 0) >= 2
+    ? prepareSharedWallMove(wall, snapshot, nodesByLevel, footprints, rooms.owners)
+    : undefined
+  const runs = curved || roomAxis?.status === 'ready' ? undefined : prepareWallMoveRuns(wall, snapshot, context)
   if (runs && 'reason' in runs)
     return { status: 'invalid' as const, reason: runs.reason, blockedId: wall.id }
   const edges = runs && 'runs' in runs ? runs : undefined
@@ -396,8 +412,8 @@ export function prepareWallCornerMove(
   const sharedCurve = curved && (originalPlan?.joinedWallIds?.size ?? 0) >= 4
   if (curved && !sharedCurve && (!corner || corner.step || corner.branched || corner.chain))
     return { status: 'invalid' as const, reason: '推弧墙仅支持无挂载、无分支的双墙角或凸四边形' }
-  const primary =
-    corner && !corner.step
+  const primary = roomAxis?.status === 'ready' ? roomAxis
+    : corner && !corner.step
       ? prepareEndMove(wall, corner, plans)
       : (prepareSharedWallMove(wall, network, groups, plans) ??
         prepareWallSegmentMove(wall, network, groups, plans, corner?.step) ??
@@ -447,8 +463,15 @@ export function prepareWallCornerMove(
       blockedId: wall.id,
     }
   const shared = 'fixed' in prepared
+  const sharedContext = prepared === roomAxis
+    ? wallMoveSupport(wall, snapshot, context, new Set(roomAxis.roles.keys()), roomAxis.roles)
+    : undefined
+  if (prepared === roomAxis && !sharedContext)
+    return { status: 'invalid' as const, reason: '共墙远端接角或挂载无法保持' }
+  const support = sharedContext?.support ?? closed?.support
   const segment = !!cut || 'segment' in prepared
   let fixed =
+    sharedContext?.fixed ??
     closed?.fixed ??
     cut?.fixed ??
     (shared ? prepared.fixed : (corner?.chain ?? (corner?.opposite ? [corner.opposite] : [])))
@@ -630,11 +653,11 @@ export function prepareWallCornerMove(
     const candidates = additions.length ? [...affected, ...additions] : affected
     const local = fixed.length ? [...candidates, ...fixed] : candidates
     const joined = buildJoinedWallPlans(
-      closed?.support.length ? [...local, ...closed.support] : local,
+      support?.length ? [...local, ...support] : local,
     )
     /* 支撑墙的外侧接缝可能不完整，不能覆盖其正式轮廓或排除其碰撞 */
-    if (closed)
-      for (const side of closed.support) {
+    if (support)
+      for (const side of support) {
         const original = footprints.get(side.id)
         if (original) joined.set(side.id, original)
         else joined.delete(side.id)
@@ -804,12 +827,13 @@ export function prepareWallCornerMove(
         }
       }
     }
-    const rooms = getRoomWallEdit(nodesByLevel.get(wall.parentId)!)
     const change = rooms?.update(replacements, footprints, additions, deletionIds)
     if (change?.reason) return { status: 'invalid' as const, reason: change.reason }
     return {
       ...preview, status: 'clear' as const,
-      roomArea: change?.roomArea, roomReplacement: change?.roomReplacement,
+      roomArea: change?.roomArea,
+      roomReplacement: change?.roomReplacements?.length === 1 ? change.roomReplacements[0] : undefined,
+      roomReplacements: change?.roomReplacements ?? [],
     }
   }
 

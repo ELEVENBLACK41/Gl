@@ -355,7 +355,7 @@ test('M5-2c 旧档未写入逻辑边的室内支墙也不能预览改弯', /** �
   expect(store.getState()).toBe(before)
 })
 
-test('M5-2c 已认领矩形拒绝拖斜、改弯、贯通分室和室内孤墙，失败保留重做', /** 对照相同快照的预览和确认 */ () => {
+test('M5-2c 已认领矩形拒绝拖斜、改弯、斜向分室和室内孤墙，失败保留重做', /** 对照相同快照的预览和确认 */ () => {
   const { store, registry, operations, level, publish } = fixture()
   expect(operations.commitWallThickness(store.getState(), 'AB', 0.3)).toBe(true)
   expect(store.undo()).toBe(true)
@@ -375,7 +375,7 @@ test('M5-2c 已认领矩形拒绝拖斜、改弯、贯通分室和室内孤墙�
   for (const [a, b] of [
     [
       [3, 0],
-      [3, 4],
+      [4, 4],
     ],
     [
       [0, 0],
@@ -488,8 +488,8 @@ test.each(['Wall', 'Polygon', 'Rectangle'])(
       expect(['AB', 'CB', 'CD', 'DA']).not.toContain(id)
     }
     expect(confirm()).toBeTruthy()
-    /* 贯通分室尚未开放，原房间不可被半笔变更破坏 */
-    expect(draw(wallTool, level, [13, 0], [13, 6])).toBeTruthy()
+    /* 斜向贯通尚未开放，原房间不可被半笔变更破坏 */
+    expect(draw(wallTool, level, [13, 0], [14, 6])).toBeTruthy()
     expect(store.getState()).toBe(after)
     expect(publish).toHaveBeenCalledTimes(1)
     expect(store.undo()).toBe(true)
@@ -537,7 +537,7 @@ test('M5-2e 反向围护连续切割与合并，房间和墙段共用一步历�
   }
 })
 
-test('M5-2e 绘墙接入缺少 stations 的旧墙时覆盖全部子段，贯通失败不发布', /** 先向外接墙，再向内伸入一段 */ () => {
+test('M5-2e 绘墙接入缺少 stations 的旧墙时覆盖全部子段，斜向贯通失败不发布', /** 先向外接墙，再向内伸入一段 */ () => {
   const { store, registry, level, operations, publish, rooms } = fixture()
   const before = store.getState()
   const { nodesByLevel, footprints } = getFloorContext(before, registry)
@@ -561,7 +561,7 @@ test('M5-2e 绘墙接入缺少 stations 的旧墙时覆盖全部子段，贯通�
   expect(rooms()).toHaveLength(1)
   const inside = store.getState()
   expect((inside.nodes.living as RoomNode).edges[3]!.spans).toHaveLength(3)
-  expect(draw(wallTool, level, [4, 2], [4, 4])).toBeTruthy()
+  expect(draw(wallTool, level, [4, 2], [5, 4])).toBeTruthy()
   expect(store.getState()).toBe(inside)
   expect(publish).toHaveBeenCalledTimes(2)
   expect(store.undo()).toBe(true)
@@ -632,4 +632,188 @@ test.each([0, 10000])('M5-2e 十米墙两侧各认领六米，原点 %s 处反�
     expect(store.getState()).toEqual(before)
     expect(publish).toHaveBeenCalledTimes(2)
   }
+})
+
+test.each([false, true])('M5-2f 逐笔分成四间，先画短支墙 %s', /** stub 区分整墙贯通和分两笔接通 */ (stub) => {
+  const { store, operations, level, rooms, publish, registry } = fixture('legacy')
+  const draw = operations.commitTwoPointDrawing
+  expect(draw(rectangleTool, level, [10, 0], [16, 6])).toBeNull()
+  const first = rooms()[0] as RoomNode
+  expect(store.updateNode(first.id, {
+    name: '客厅', floor: { elevation: 0, finish: 'oak' }, ceiling: { height: 4, finish: 'lime' },
+    extra: { ref: 'outside' },
+  })).toBe(true)
+  const history = [store.getState()]
+  if (stub) {
+    expect(draw(wallTool, level, [13, 0], [13, 2])).toBeNull()
+    expect(rooms()).toHaveLength(1)
+    history.push(store.getState())
+  }
+  publish.mockClear()
+  expect(draw(wallTool, level, [13, 6], [13, stub ? 2 : 0])).toBeNull()
+  expect(rooms()).toHaveLength(2)
+  const second = rooms().find(/** node 是右侧新房 */ (node) => node.id !== first.id) as RoomNode
+  expect(second.number).toBe(2)
+  history.push(store.getState())
+  expect(draw(wallTool, level, [16, 3], [10, 3])).toBeNull()
+  const four = store.getState()
+  history.push(four)
+  expect(publish).toHaveBeenCalledTimes(2)
+  expect(rooms()).toHaveLength(4)
+  const numbers = new Set<number>()
+  const ids = new Set<string>()
+  for (const room of rooms() as RoomNode[]) {
+    numbers.add(room.number)
+    expect(room.floor.finish).toBe('oak')
+    expect(room.ceiling.finish).toBe('lime')
+    expect(room.edges).toHaveLength(4)
+    const xs = []
+    const zs = []
+    for (const edge of room.edges) {
+      ids.add(edge.edgeId)
+      for (const span of edge.spans) {
+        const wall = four.nodes[span.wallId]!
+        for (const [x, z] of [wall.start, wall.end] as FloorPlanPoint[]) {
+          xs.push(x)
+          zs.push(z)
+        }
+      }
+    }
+    expect(Math.min(...xs)).toBe(room.number % 2 ? 10 : 13)
+    expect(Math.min(...zs)).toBe(room.number <= 2 ? 0 : 3)
+    if (room.number !== 1) {
+      expect(room.name).toBeUndefined()
+      expect(room).not.toHaveProperty('extra')
+    }
+  }
+  expect(ids.size).toBe(16)
+  expect(numbers).toEqual(new Set([1, 2, 3, 4]))
+  expect(four.nodes[first.id]).toMatchObject({ number: 1, name: '客厅', extra: { ref: 'outside' } })
+  expect(four.nodes[second.id]).toMatchObject({ number: 2 })
+  expect(four.nodes.AB).toBe(history[0]!.nodes.AB)
+  const vertical = (four.nodes[first.id] as RoomNode).edges[1]!.spans[0]!.wallId
+  const move = prepareWallCornerMove(vertical, four, registry)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  const preview = move.validate(0.1)
+  if (preview.status !== 'clear') throw new Error('reason' in preview ? preview.reason : preview.status)
+  expect(preview.roomReplacements).toHaveLength(4)
+  expect(operations.commitWallCornerMove(four, vertical, 0.1)).toBe(true)
+  const moved = store.getState()
+  for (const room of rooms() as RoomNode[]) {
+    expect(moved.nodes[room.id]).toMatchObject({ number: four.nodes[room.id]!.number })
+    const span = room.edges[0]!.spans[0]!
+    const width = Math.abs(span.to - span.from)
+    expect(Math.abs(width - 3)).toBeCloseTo(0.1, 8)
+  }
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(four)
+  for (let i = history.length - 2; i >= 0; i--) {
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(history[i])
+  }
+  for (const snapshot of history.slice(1)) {
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(snapshot)
+  }
+  expect(openSceneFile(serializeSceneFile(four), registry).getState()).toEqual(four)
+})
+
+test('M5-2f 旧档直墙环只认领贯通后的两间，推共墙同步两侧区间', /** 反向画隔墙，借原两侧墙形成正式矩形 */ () => {
+  const { store, operations, level, rooms, publish } = fixture('legacy')
+  expect(operations.commitTwoPointDrawing(wallTool, level, [3, 4], [3, 0])).toBeNull()
+  expect(rooms()).toHaveLength(2)
+  const [left, right] = rooms() as RoomNode[]
+  const shared = left!.edges[1]!.spans[0]!.wallId
+  expect(right!.edges[3]!.spans[0]!.wallId).toBe(shared)
+  const before = store.getState()
+  expect(operations.commitWallCornerMove(before, shared, 0.5)).toBe(true)
+  expect(publish).toHaveBeenCalledTimes(2)
+  const moved = store.getState()
+  for (const room of [left!, right!]) {
+    const updated = moved.nodes[room.id] as RoomNode
+    expect(updated.number).toBe(room.number)
+    expect(updated.edges.map(/** 逻辑边不换号 */ (edge) => edge.edgeId))
+      .toEqual(room.edges.map(/** 同一间房的原边 */ (edge) => edge.edgeId))
+    expect(updated.edges[0]!.spans[0]!.to).toBe(room === left ? 3.5 : 2.5)
+  }
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
+})
+
+test.each(['legacy', 'room'] as const)('M5-2f %s 短墙端点横向贯通形成三室，再补齐第四室', /** mode 同时覆盖旧档与已有正式房间 */ (mode) => {
+  const { operations, level, rooms, store } = fixture(mode)
+  const draw = operations.commitTwoPointDrawing
+  expect(draw(wallTool, level, [3, 0], [3, 2])).toBeNull()
+  expect(draw(wallTool, level, [0, 2], [6, 2])).toBeNull()
+  expect(rooms()).toHaveLength(3)
+  const three = store.getState()
+  expect(draw(wallTool, level, [3, 2], [3, 4])).toBeNull()
+  expect(rooms()).toHaveLength(4)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(three)
+})
+
+test.each([false, true])('M5-2f 三室并排推右侧共墙，左室冻结引用不变，分段 %s', /** split 控制共墙是否由两笔接通 */ (split) => {
+  const { operations, level, rooms, store, registry } = fixture()
+  const draw = operations.commitTwoPointDrawing
+  if (split) expect(draw(wallTool, level, [3, 0], [3, 2])).toBeNull()
+  expect(draw(wallTool, level, [3, split ? 2 : 0], [3, 4])).toBeNull()
+  expect(draw(wallTool, level, [1.5, 0], [1.5, 4])).toBeNull()
+  const before = store.getState()
+  const right = rooms().find(/** 包含最右外墙 */ (room) =>
+    (room as RoomNode).edges.some(/** 查原墙身份 */ (edge) => edge.spans[0]!.wallId === 'CB')) as RoomNode
+  const id = right.edges[3]!.spans[0]!.wallId
+  const move = prepareWallCornerMove(id, before, registry)
+  if (move.status !== 'ready') throw new Error(move.reason)
+  expect(operations.commitWallCornerMove(before, id, 0.25)).toBe(true)
+  const unchanged = rooms().filter(/** node 未参与这次推墙 */ (node) => node === before.nodes[node.id])
+  expect(unchanged).toHaveLength(1)
+  expect((unchanged[0] as RoomNode).edges[3]!.spans[0]!.wallId).toBe('DA')
+})
+
+test.each([2, 2.25])('M5-2f 非等分 X=%s 先看继承点再比面积，失围房间保留编号', /** x=2 时继承点落墙，2.25 时位于较小左室 */ (x) => {
+  const { store, level, upper, room, operations, registry, publish, rooms } = fixture()
+  const open = { ...room, id: 'open', number: 1, enclosureStatus: 'open', edges: [] }
+  expect(store.addNodes([open, { ...open, id: 'other', parentId: upper, number: 2 }]).success).toBe(true)
+  const before = store.getState()
+  const { nodesByLevel, footprints } = getFloorContext(before, registry)
+  const validate = createWallPolygonValidator(nodesByLevel.get(level)!, level, {
+    registry, height: 4, nodesByLevel, footprints,
+  })
+  publish.mockClear()
+  const mint = vi.spyOn(globalThis.crypto, 'randomUUID')
+  try {
+    expect(validate([[x, 0]], [x, 4], 'line').kind).toBe('close')
+    expect(mint).not.toHaveBeenCalled()
+  } finally {
+    mint.mockRestore()
+  }
+  expect(publish).not.toHaveBeenCalled()
+  expect(operations.commitTwoPointDrawing(wallTool, level, [x, 0], [x, 4])).toBeNull()
+  const after = store.getState()
+  expect(after.nodes.open).toBe(before.nodes.open)
+  expect(after.nodes.other).toBe(before.nodes.other)
+  const inherited = after.nodes.living as RoomNode
+  expect(inherited.edges[0]!.edgeId).toBe('south')
+  expect(inherited.edges[2]!.edgeId).toBe('north')
+  expect(inherited.edges[x === 2 ? 1 : 3]!.edgeId).toBe(x === 2 ? 'east' : 'west')
+  expect(rooms().find(/** 新房不占用其他层编号 */ (node) => node.number === 2)).toBeDefined()
+  expect(publish).toHaveBeenCalledTimes(1)
+})
+
+test.each([0, 1])('M5-2f 从原房间外侧借墙闭合新矩形，端部缩进 %s 米', /** inset 区分整墙与局部借用 */ (inset) => {
+  const { store, operations, level, rooms } = fixture()
+  const before = store.getState()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [6, inset], [9, 4 - inset])).toBeNull()
+  expect(rooms()).toHaveLength(2)
+  const old = store.getState().nodes.living as RoomNode
+  expect(old.name).toBe('客厅')
+  expect(old.edges[0]!.spans).toHaveLength(inset ? 3 : 1)
+  const adjacent = rooms().find(/** 新房不应继承原客厅的名称和装修 */ (room) => room.id !== 'living') as RoomNode
+  expect(adjacent.number).toBe(1)
+  expect(adjacent.name).toBeUndefined()
+  expect(adjacent.floor.finish).toBeUndefined()
+  expect(adjacent.edges[3]!.spans[0]!.wallId).toBe(old.edges[0]!.spans[inset]!.wallId)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
 })

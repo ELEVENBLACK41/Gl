@@ -264,8 +264,8 @@ export function createEditorOperations(
     }
     /* 切割旧墙时新增列表也含旧墙子段，不能把它们当作新画的围护墙 */
     const { additions, replacements } = changes
-    const rooms = replacements.length
-      ? []
+    const rooms = replacements.length || changes.roomAdditions.length
+      ? changes.roomAdditions
       : planRoomAdditions(levelId, levelHeight, levelNodes, additions)
     const result = sceneStore.applyNodeChanges(
       [...additions, ...rooms],
@@ -620,9 +620,7 @@ export function createEditorOperations(
         id: createWallNode(addition).id,
       }),
     )
-    const changes = result.roomReplacement
-      ? [...replacements, result.roomReplacement]
-      : replacements
+    const changes = [...replacements, ...result.roomReplacements]
     return sceneStore.applyNodeChanges(additions, changes, deletionIds).success
   }
 
