@@ -128,7 +128,7 @@ function measureInterior(outer: FloorPlanRing, corners: FloorPlanRing | undefine
 }
 
 /** 两条轮廓已排除边界接触，沿 point 的正 X 射线数 ring 的跨越次数，识别整面包入的孤墙或净区 */
-function containsPoint(ring: FloorPlanRing, point: FloorPlanPoint) {
+export function containsPoint(ring: FloorPlanRing, point: FloorPlanPoint) {
   let inside = false
   let a = ring.at(-1)!
   for (const b of ring) {

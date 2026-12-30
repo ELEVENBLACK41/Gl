@@ -14,6 +14,7 @@ import {
   overlapsFloorVolumes,
   type SceneSnapshot,
 } from '@gl/core'
+import { getRoomWallEdit } from '../room/room-wall-edit.js'
 import { hasUnjoinedCurveContact, wallDefinition } from './definition.js'
 import { getWallGeometry } from './geometry.js'
 import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
@@ -803,7 +804,13 @@ export function prepareWallCornerMove(
         }
       }
     }
-    return { ...preview, status: 'clear' as const }
+    const rooms = getRoomWallEdit(nodesByLevel.get(wall.parentId)!)
+    const change = rooms?.update(replacements, footprints, additions, deletionIds)
+    if (change?.reason) return { status: 'invalid' as const, reason: change.reason }
+    return {
+      ...preview, status: 'clear' as const,
+      roomArea: change?.roomArea, roomReplacement: change?.roomReplacement,
+    }
   }
 
   const alignment = cut ? cut.alignment : 'segment' in prepared ? prepared.alignment : undefined

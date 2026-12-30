@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、历史命令、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -425,7 +425,7 @@ function EditableSite({
   }
 
   const meshPreview = createMeshPreview()
-  /** 自由移动只在冲突对象切换时刷新宿主，连续落点由两侧预览自行订阅 */
+  /** 自由移动只在冲突对象或联动墙组切换时刷新宿主，连续落点由两侧预览自行订阅 */
   function getMoveConflict() {
     const draft = placement.preview.getState().draft
     const result = draft?.placement?.result
@@ -436,13 +436,25 @@ function EditableSite({
     getMoveConflict,
     getMoveConflict,
   )
+  /** 菜单移动在靠近缺口后才知道邻墙，离开时立即恢复正式轮廓 */
+  function getMoveNeighbors() {
+    const draft = placement.preview.getState().draft
+    return draft?.evaluateMove ? draft.placement?.related : undefined
+  }
+  const moveNeighbors = useSyncExternalStore(
+    placement.preview.subscribe, getMoveNeighbors, getMoveNeighbors,
+  )
   const editingCurve = !!numeric || inspection?.resize?.getSnapshot().action === 'curve'
   const shapePreview = useMemo(
     /** 形状取点接管选中态后，仅让关联节点订阅同一份预览，避免逐帧刷新宿主 */
     (): MeshPreviewSource | undefined => {
       const source = placement.preview
-      const neighbors = source.getState().draft?.shape?.neighbors
-      if (!neighbors?.length || !selectedNode || !editingCurve) return
+      const draft = source.getState().draft
+      const neighbors = moveNeighbors?.map(/** item 提供对应的正式节点 ID */ (item) =>
+        levels.snapshot.nodes[item.node.id]!,
+      ) ?? draft?.shape?.neighbors
+      const main = moveNeighbors ? draft?.node : selectedNode
+      if (!neighbors?.length || !main || (!moveNeighbors && !editingCurve)) return
       const related = new Map<string, MeshPreviewSource>()
       for (const node of neighbors) {
         const original = { node }
@@ -454,10 +466,10 @@ function EditableSite({
           ) ?? original,
         })
       }
-      const initial = { node: selectedNode }
+      const initial = { node: main }
       return { related, subscribe: source.subscribe, getSnapshot: /** 主构件由摆放预览接管 */ () => initial }
     },
-    [placement.preview, selectedNode, editingCurve],
+    [placement.preview, selectedNode, editingCurve, moveNeighbors, levels.snapshot],
   )
   const selectedPreview = meshPreview ?? inspection?.resize ?? shapePreview
   const meshMenu = meshPreview && menu ? { ...menu, feedbackSource: meshPreview } : undefined

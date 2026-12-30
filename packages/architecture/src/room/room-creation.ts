@@ -5,6 +5,7 @@ import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import { isRectangle } from '../wall/draft.js'
 import { getWallGeometry } from '../wall/geometry.js'
+import type { WallFootprint } from '../wall/joins.js'
 import { type WallNode, WallNodeSchema } from '../wall/schema.js'
 import type { RoomBoundary } from './room-boundary.js'
 import { getRoomInteriors } from './room-interior.js'
@@ -16,7 +17,10 @@ function parallel(a: FloorPlanPoint, b: FloorPlanPoint) {
 }
 
 /** boundary 为无分支直墙环，walls 按正式 ID 索引。由最小转角起步，避免环首把同一直边截成两条 */
-function rectangleSides(boundary: RoomBoundary, walls: ReadonlyMap<string, WallNode>) {
+export function rectangleSides(
+  boundary: RoomBoundary,
+  walls: ReadonlyMap<string, WallNode>,
+): { start: FloorPlanPoint; spans: RoomNode['edges'][number]['spans'] }[] | undefined {
   const parts = boundary.spans.map(
     /** span 按环向使用整面墙，原墙端序不影响行进方向 */ (span) => {
       const wall = walls.get(span.wallId)!
@@ -58,6 +62,22 @@ export function planRoomAdditions(
   nodes: Iterable<Readonly<BaseNode>>,
   additions: readonly WallNode[],
 ): RoomNode[] {
+  return prepareRoomAdditions(levelId, levelHeight, nodes, additions).map(
+    /** plan 只在正式构造时分配身份 */ (plan) => plan.create(),
+  )
+}
+
+/**
+ * 在 levelId 层以解析高度 levelHeight 复核闭环，plans 可复用候选墙网的接角
+ * nodes 是不含 additions 的原墙网。移动前完全独立的墙不属于任何旧环，可从原网取出再按落点放回
+ */
+export function prepareRoomAdditions(
+  levelId: string,
+  levelHeight: number,
+  nodes: Iterable<Readonly<BaseNode>>,
+  additions: readonly WallNode[],
+  plans?: ReadonlyMap<string, WallFootprint>,
+) {
   const walls = new Map<string, WallNode>()
   const used = new Set<number>()
   for (const node of nodes) {
@@ -76,14 +96,15 @@ export function planRoomAdditions(
   /* 只增墙时，新独立环必含至少一段新墙。旧环即使从未建房也不参与本次分配 */
   const interiors = getRoomInteriors(
     [...walls.values()],
-    undefined,
+    plans,
     /** walk 仅存在于分支墙网，分室和共墙引用留给后续变更规划 */
     ({ walk, spans }) =>
       !walk && spans.some(/** 匹配本次墙网差集 */ (span) => added.has(span.wallId)),
   )
   const candidates = []
-  for (const { status, boundary } of interiors) {
-    if (status !== 'ready') continue
+  for (const interior of interiors) {
+    if (interior.status !== 'ready') continue
+    const { boundary, area } = interior
     if (
       boundary.spans.some(
         /** 旧墙也须齐顶 */ (span) => walls.get(span.wallId)!.height !== levelHeight,
@@ -93,7 +114,7 @@ export function planRoomAdditions(
     const sides = rectangleSides(boundary, walls)
     if (!sides) continue
     const [x, z] = sides[0]!.start
-    candidates.push({ x, z, key: sides[0]!.spans[0]!.wallId, sides })
+    candidates.push({ x, z, key: sides[0]!.spans[0]!.wallId, sides, area })
   }
   candidates.sort(
     /** a、b 先按楼层局部位置，再按规范环首的原墙身份排列 */
@@ -101,23 +122,28 @@ export function planRoomAdditions(
   )
   let number = 1
   return candidates.map(
-    /** sides 已按环序排列，编号游标仅在本次规划内前进 */ ({ sides }): RoomNode => {
+    /** sides 已按环序排列，area 只供预览，编号游标仅在本次规划内前进 */ ({ sides, area }) => {
       while (used.has(number)) number++
-      return {
-        id: `room_${globalThis.crypto.randomUUID()}`,
-        type: RoomNodeSchema.shape.type.value,
-        parentId: levelId,
-        number: number++,
-        enclosureStatus: 'enclosed',
-        edges: sides.map(
-          /** spans 保留正式墙的方向和区间，边身份独立于墙 ID */ ({ spans }) => ({
-            edgeId: `edge_${globalThis.crypto.randomUUID()}`,
-            spans,
-          }),
-        ),
-        floor: { elevation: 0 },
-        ceiling: { height: levelHeight },
+      const assigned = number++
+      /** 确认才创建房间和逻辑边，避免在拖动期间消耗正式 ID */
+      function create(): RoomNode {
+        return {
+          id: `room_${globalThis.crypto.randomUUID()}`,
+          type: RoomNodeSchema.shape.type.value,
+          parentId: levelId,
+          number: assigned,
+          enclosureStatus: 'enclosed',
+          edges: sides.map(
+            /** spans 保留正式墙的方向和区间，边身份独立于墙 ID */ ({ spans }) => ({
+              edgeId: `edge_${globalThis.crypto.randomUUID()}`,
+              spans,
+            }),
+          ),
+          floor: { elevation: 0 },
+          ceiling: { height: levelHeight },
+        }
       }
+      return { area, create }
     },
   )
 }

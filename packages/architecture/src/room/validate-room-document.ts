@@ -28,7 +28,7 @@ function continuous(a: Span, b: Span) {
 }
 
 /** spans 仅用于几何比较。忽略临时切点和环首位置，保留所有实际转向，绝不改写持久逻辑边 */
-function normalizedRing(spans: readonly Span[]) {
+export function normalizedRing(spans: readonly Span[]): Span[] {
   const runs: Span[] = []
   for (const span of spans) {
     const last = runs.at(-1)
@@ -48,7 +48,7 @@ function normalizedRing(spans: readonly Span[]) {
 }
 
 /** a、b 都按原墙坐标排列，容差只吸收投影舍入，不允许反向认领 */
-function sameRing(a: readonly Span[], b: readonly Span[]) {
+export function sameRing(a: readonly Span[], b: readonly Span[]) {
   return (
     a.length === b.length &&
     a.every(

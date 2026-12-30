@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 /** 在三维视口中显示摆放候选、局部网格、占用体和对齐标注 */
 
 import {
@@ -70,7 +70,7 @@ export function NodePlacementPreview({
 
   const { candidate, result } = draft.placement
   if (shape?.division) return shape.division.scene(candidate, result.status === 'clear' && !draft.error, reference)
-  const Renderer = shape && renderers.get(candidate.type)
+  const Renderer = (shape || draft.placement.related?.length) && renderers.get(candidate.type)
   const [x, , z] = candidate.position
   const [startX, , startZ] = draft.node.position
   const turn =
@@ -87,7 +87,7 @@ export function NodePlacementPreview({
         {draft.snapProfile && snapping.mode === 'grid' && gridColor && (
           <PlacementGrid position={candidate.position} step={snapping.step} color={gridColor} />
         )}
-        {/* 形状候选已在楼层坐标中，平移和旋转则继续复用原始模型 */}
+        {/* 形状和联动候选使用本帧轮廓，普通平移和旋转复用原始模型 */}
         {Renderer ? (
           <Renderer
             node={candidate}

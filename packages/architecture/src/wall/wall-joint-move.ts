@@ -1,5 +1,5 @@
 /** 规划双墙公共角拖动与三墙接点沿轴滑动，保留原接点关系和远端收口 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -11,6 +11,7 @@ import {
   overlapsFloorVolumes,
   type SceneSnapshot,
 } from '@gl/core'
+import { getRoomWallEdit } from '../room/room-wall-edit.js'
 import { hasUnjoinedCurveContact, wallDefinition } from './definition.js'
 import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
 import type { WallNode } from './schema.js'
@@ -78,6 +79,8 @@ export function prepareWallJointMove(
   const axis = slidingAxis(junction)
   if (!axis && (junction.arms.length !== 2 || incident.length !== 1)) return
   const moving = new Set([wall.id, ...incident.map(/** 同一接点的正式活动墙 */ (node) => node.id)])
+  const rooms = getRoomWallEdit(floor)
+  for (const id of moving) if (rooms?.owners.has(id)) return
   if (junction.arms.some(/** 拒绝缺失接缝或仅在容差内相遇的正式端 */ (arm) =>
     arm.at !== 'body' && !moving.has(arm.wallId))) return
   const side = incident[0]

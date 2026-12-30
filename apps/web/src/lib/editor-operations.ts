@@ -477,39 +477,66 @@ export function createEditorOperations(
     const [x, z] = validator.center
     const node: PlacementNode = { ...snapshot.nodes[wallId]!, position: [x, 0, z] }
     const blocked = new WeakSet<PlacementNode>()
+    const { constrainAt } = validator
+    /** result 与当前候选共用接角墙带。复制邻墙显示引用，让两侧使用候选轮廓 */
+    function linkedWalls(result: ReturnType<typeof constrainAt>) {
+      if (result.status !== 'clear' || !result.hosts) return
+      return Array.from(result.hosts, /** id 为本次闭合的承接墙 */ (id) => ({
+        node: { ...snapshot.nodes[id]! },
+        footprint: result.footprints?.get(id),
+      }))
+    }
+    let linked: ReturnType<typeof linkedWalls>
+    let hosts: ReadonlySet<string> | undefined
     return {
       node,
-      /** point 已按网格模式处理，alignmentMode 决定对齐线是否修正墙心 */
-      evaluateMove(point: PlanPoint, alignmentMode?: FloorAlignmentMode) {
-        const result = validator.constrainAt(point, alignmentMode)
+      /** point 已按网格模式处理，alignmentMode 决定普通对齐，snapPoint 用于识别附近的完整缺口 */
+      evaluateMove(point: PlanPoint, alignmentMode?: FloorAlignmentMode, snapPoint: PlanPoint | null = point) {
+        const result = constrainAt(point, alignmentMode, snapPoint)
         const candidate: PlacementNode = {
           ...result.candidate,
           position: [result.center[0], 0, result.center[1]],
         }
         if (result.status !== 'clear') blocked.add(candidate)
-        return { candidate, result }
+        if (hosts !== result.hosts) {
+          hosts = result.hosts
+          linked = linkedWalls(result)
+        }
+        return { candidate, result, related: linked }
       },
       /** candidate 来自最后一次取点，只用锚点复核，不把草稿字段写入文档 */
       commit(candidate: PlacementNode) {
         if (blocked.has(candidate)) return '平移路径受阻，请回到可行位置'
         const [targetX, , targetZ] = candidate.position
-        return commitWallMove(snapshot, wallId, [targetX, targetZ])
+        if (!currentWall(snapshot, wallId)) return '墙体或楼层已变化，请取消后重新移动'
+        return applyWallMove(snapshot, wallId, [targetX, targetZ], validator)
           ? null
-          : '墙体或楼层已变化，请取消后重新移动'
+          : '无法移动墙体，请重新选择落点'
       },
     }
   }
 
   /** snapshot 和 wallId 锁定原墙，target 是法向位移或楼层墙心落点，两个端点只发布一次 */
   function commitWallMove(snapshot: SceneSnapshot, wallId: string, target: number | PlanPoint) {
-    const current = sceneStore.getState()
-    if (current !== snapshot || current.nodes[wallId]?.parentId !== getActiveLevelId()) return false
-    const validator = createWallMoveValidator(wallId, current, registry)
+    if (!currentWall(snapshot, wallId)) return false
+    return applyWallMove(snapshot, wallId, target, createWallMoveValidator(wallId, snapshot, registry))
+  }
+
+  /** snapshot 和 wallId 锁定原墙，validator 沿菜单实际绕行路径或手柄法向复核最终目标 target */
+  function applyWallMove(
+    snapshot: SceneSnapshot,
+    wallId: string,
+    target: number | PlanPoint,
+    validator: ReturnType<typeof createWallMoveValidator>,
+  ) {
     if (validator.status !== 'ready') return false
-    const result =
-      typeof target === 'number' ? validator.validate(target) : validator.validateAt(target)
-    if (result.status !== 'clear') return false
-    if (result.candidate === current.nodes[wallId]) return true
+    const { result, blocked } = typeof target === 'number'
+      ? validator.constrain(target)
+      : { result: validator.constrainAt(target), blocked: undefined }
+    if (blocked || result.status !== 'clear') return false
+    if (result.candidate === snapshot.nodes[wallId]) return true
+    if (result.createRoom)
+      return sceneStore.applyNodeChanges([result.createRoom()], [result.candidate]).success
     const { start, end } = result.candidate
     return sceneStore.updateNode(wallId, { start, end })
   }
@@ -542,7 +569,8 @@ export function createEditorOperations(
         ...addition, id: createWallNode(addition).id,
       }),
     )
-    return sceneStore.applyNodeChanges(additions, replacements, deletionIds).success
+    const changes = result.roomReplacement ? [...replacements, result.roomReplacement] : replacements
+    return sceneStore.applyNodeChanges(additions, changes, deletionIds).success
   }
 
   return {

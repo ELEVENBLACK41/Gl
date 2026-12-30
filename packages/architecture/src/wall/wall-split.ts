@@ -1,7 +1,8 @@
 /** 沿直墙或圆弧的真实中心线规划手动切割，预览只派生距离与分段，不生成正式 ID */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, getFloorContext, getSimpleRingWinding, type NodeRegistry, type SceneSnapshot } from '@gl/core'
+import { getRoomWallEdit } from '../room/room-wall-edit.js'
 import { checkCurveNeighbors } from './definition.js'
 import { buildJoinedWallPlans } from './joins.js'
 import { createWallPolygonChanges } from './polygon-wall-network.js'
@@ -31,6 +32,8 @@ export function getWallSplitAction(
   wall: WallNode, snapshot: SceneSnapshot, context: FloorContext, relation: Relation,
 ) {
   if (relation.hasAttachments) return { reason: '带挂载的墙暂不支持切割' }
+  if (getRoomWallEdit(context.nodesByLevel.get(wall.parentId)!)?.owners.has(wall.id))
+    return { reason: '房间边界暂不支持切割' }
   if (wall.cutBridge) return { reason: '推墙产生的连接段须先回齐，不能直接切割' }
   const axis = getWallCurveGeometry(wall, wall.curveOffset)
   if (!axis || axis.length < 2 * (minLength - wallJunctionTolerance))

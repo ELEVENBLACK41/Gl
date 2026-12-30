@@ -1,5 +1,5 @@
 /** 统一三种画法的重叠检查、新旧墙分段与占用复核，规划 Polygon 闭合 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -11,6 +11,7 @@ import {
   projectToSegmentInterior,
 } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
+import { indexRoomWalls } from '../room/room-wall-edit.js'
 import { type CreateWallNodeInput, createWallNode, defaultWallThickness } from './create.js'
 import { checkCurveNeighbors, wallDefinition } from './definition.js'
 import { buildRectangleWallSegments } from './draft.js'
@@ -215,6 +216,8 @@ export function createWallPolygonValidator(
 ) {
   /* 单端编辑沿用原墙厚度，新画墙仍使用默认尺寸 */
   const thickness = placement?.thickness ?? defaultWallThickness
+  const floor = Array.from(nodes).filter(/** 只用当前层的正式边界 */ (node) => node.parentId === levelId)
+  const rooms = indexRoomWalls(floor)
   const walls = new Map<string, WallNode>()
   const curveRings: FloorPlanPolygon['outer'][] = []
   const drawing = placement?.nodesByLevel && { height: placement.height, nodesByLevel: placement.nodesByLevel }
@@ -222,8 +225,7 @@ export function createWallPolygonValidator(
   /* 导入文件允许任意合法 ID，预览编号不能占用同层节点已有的名字 */
   const reserved = new Set<string>()
   const obstacles: { id: string; bounds: ReturnType<typeof getAxisAlignedBounds>; curveWall: boolean }[] = []
-  for (const node of nodes) {
-    if (node.parentId !== levelId) continue
+  for (const node of floor) {
     if (node.id.startsWith('draft_')) reserved.add(node.id)
     if (node.type === WallNodeSchema.shape.type.value) {
       /* 弧墙单独处理，空弦不参与直墙接角、借墙或分段 */
@@ -459,6 +461,12 @@ export function createWallPolygonValidator(
     if (connection?.reason !== undefined) return { kind: 'invalid' as const, reason: connection.reason }
     if (connection) segments = [connection.segment]
     const pending = new Set<WallNode>()
+    if (rooms) {
+      for (const segment of segments) {
+        const reason = rooms.intrusion(segment)
+        if (reason) return { kind: 'invalid' as const, reason }
+      }
+    }
     let joins = false
     for (const wall of walls.values()) {
       /* 草稿与旧墙部分或全部重叠都会产生双层墙，独立的 T 接仍可通过 */

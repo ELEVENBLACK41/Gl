@@ -617,7 +617,7 @@ export function getWallCurveCorner(
 }
 
 /** 按有限墙段 a、b 的平面范围排除不可能相接的墙对 */
-function wallRangesOverlap(a: WallSegment, b: WallSegment) {
+export function wallRangesOverlap(a: WallSegment, b: WallSegment) {
   return (
     Math.max(a.start[0], a.end[0]) >= Math.min(b.start[0], b.end[0]) - tolerance &&
     Math.min(a.start[0], a.end[0]) <= Math.max(b.start[0], b.end[0]) + tolerance &&

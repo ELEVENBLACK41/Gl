@@ -4,6 +4,7 @@
 import {
   CONTACT_TOLERANCE,
   checkFloorPlacement,
+  createSegmentRangeQuery,
   type FloorAlignmentMode,
   type FloorPlacementResult,
   type FloorPlanPoint,
@@ -14,6 +15,10 @@ import {
   overlapsFloorVolumes,
   type SceneSnapshot,
 } from '@gl/core'
+import { getLevelHeight, type LevelNode, LevelNodeSchema } from '@gl/nodes'
+import { prepareRoomAdditions } from '../room/room-creation.js'
+import { getRoomWallEdit } from '../room/room-wall-edit.js'
+import { type RoomNode, RoomNodeSchema } from '../room/schema.js'
 import { createWallNode } from './create.js'
 import { checkCurveNeighbors, hasUnjoinedCurveContact, wallDefinition } from './definition.js'
 import { getWallGeometry } from './geometry.js'
@@ -21,7 +26,7 @@ import { buildJoinedWallPlans, joinConnectedCurve, type WallFootprint } from './
 import { createWallPolygonChanges, createWallPolygonValidator } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 import { buildWallCurveFootprint, getWallCurveFootprint, getWallCurveGeometry, getWallCurveOffset, projectToWallCurve } from './wall-curve.js'
-import { getWallCurveCorner, getWallIndependence, touchesCurveEnd, wallOutlinesTouch } from './wall-junctions.js'
+import { getWallCurveCorner, getWallIndependence, touchesCurveEnd, wallJunctionTolerance, wallOutlinesTouch } from './wall-junctions.js'
 import { createStraightSweep, createWallDragLimit } from './wall-limit.js'
 import { hasFullFaces } from './wall-move.js'
 import { includeTriangleSides, inspectConnections, isOpenContinuation } from './wall-network.js'
@@ -29,6 +34,9 @@ import { includeTriangleSides, inspectConnections, isOpenContinuation } from './
 type WallPlacement = Exclude<FloorPlacementResult, { status: 'unsupported' }> & {
   candidate: WallNode
   footprints?: ReadonlyMap<string, WallFootprint>
+  roomArea?: number
+  createRoom?: () => RoomNode
+  hosts?: ReadonlySet<string>
 }
 
 /** 墙体编辑还允许无变化或生成候选前的几何错误 */
@@ -374,6 +382,10 @@ export function createWallCurveValidator(
       : prepareWallCornerCurve(wallId, snapshot, registry)
   if (edit.status !== 'ready') return edit
   const { wall, length } = edit
+  const floor = getFloorContext(snapshot, registry).nodesByLevel.get(wall.parentId)!
+  const rooms = getRoomWallEdit(floor)
+  if (rooms?.owners.has(wallId) || rooms?.intrusion(wall))
+    return { status: 'invalid' as const, reason: '房间边界和接入墙暂不支持改弯' }
   const connected = 'links' in edit ? prepareConnectedCurve(edit, snapshot, registry) : undefined
   const original = wall.curveOffset ?? 0
   const limit = length / 2
@@ -406,7 +418,6 @@ export function createWallCurveValidator(
       curveOffset ? '弯曲' : '拉直',
     )
   }
-  const floor = getFloorContext(snapshot, registry).nodesByLevel.get(wall.parentId)
   const hasObstacles =
     (floor?.length ?? 0) > 1 + (connected?.neighbors.length ?? 0) ||
     connected?.neighbors.some(/** 弧形邻墙也可能在取点途中相穿 */ (side) => side.curveOffset)
@@ -438,7 +449,76 @@ export function createWallMoveValidator(
 ) {
   const edit = prepareWallEdit(wallId, snapshot, registry)
   if (edit.status !== 'ready') return edit
-  const { wall, center, normal, checkJunction, check } = edit
+  const { wall, center, normal, checkJunction, check, nodesByLevel, footprints } = edit
+  const floor = nodesByLevel.get(wall.parentId)!
+  const rooms = getRoomWallEdit(floor)
+  const level = snapshot.nodes[wall.parentId] as LevelNode
+  const canClose = !wall.curveOffset && registry.get(RoomNodeSchema.shape.type.value)
+  let closure: ReturnType<typeof prepareClosure> | undefined
+
+  /** 原件已由 prepareWallEdit 证明完全独立，取出后复用绘墙的接角与障碍校验 */
+  function prepareClosure() {
+    const others = floor.filter(/** 旧墙只参与最后的替换 */ (node) => node.id !== wall.id)
+    const levels = (nodesByLevel.get(level.parentId) ?? []).filter(
+      /** sibling 限定同栋的正式楼层 */ (sibling): sibling is LevelNode =>
+        sibling.type === LevelNodeSchema.shape.type.value,
+    )
+    const height = getLevelHeight(level, levels)
+    const ends = []
+    for (const node of others) {
+      if (node.type !== wall.type) continue
+      const side = node as WallNode
+      if (side.curveOffset || side.height !== height) continue
+      for (const point of [side.start, side.end]) ends.push({ start: point, end: point })
+    }
+    const nearby = createSegmentRangeQuery(ends)
+    /** point 为待接入的墙端，radius 是本次取点半径。只接到唯一真实端点 */
+    function endpoint(point: FloorPlanPoint, radius: number) {
+      let match
+      for (const { start } of nearby({ start: point, end: point }, radius)) {
+        if (Math.hypot(start[0] - point[0], start[1] - point[1]) > radius) continue
+        if (match) return
+        match = start
+      }
+      return match
+    }
+    let validateLine: ReturnType<typeof createWallPolygonValidator> | undefined
+    let previous: ReturnType<typeof join> | undefined
+    /** candidate 对应唯一一对墙端，复用绘墙判断，接角与净区取同一组墙 */
+    function join(candidate: WallNode) {
+      const relation = getWallIndependence(candidate, nodesByLevel, footprints)
+      if (!relation.startConnected || !relation.endConnected || relation.connectedWallIds.length !== 2) return
+      validateLine ??= createWallPolygonValidator(others, wall.parentId, {
+        registry, height, thickness: wall.thickness, footprints,
+      })
+      const plan = validateLine([candidate.start], candidate.end, 'line')
+      if (plan.kind !== 'close' || plan.splits.length || plan.insertions.length !== 1) return
+      const joined = buildJoinedWallPlans([...others, candidate])
+      const [room] = prepareRoomAdditions(wall.parentId, height, others, [candidate], joined)
+      if (!room) return
+      return {
+        candidate,
+        hosts: new Set(relation.connectedWallIds),
+        footprints: joined,
+        volume: wallDefinition.getFloorPlacementVolume(candidate, joined.get(wall.id))!,
+        roomArea: room.area,
+        createRoom: room.create,
+      }
+    }
+    /** moved 是平移后的整墙。radius 只用于查找附近墙端，两端必须能以相同位移接入 */
+    return function close(moved: WallNode, radius = wallJunctionTolerance) {
+      if (moved.height !== height) return
+      const start = endpoint(moved.start, radius)
+      const end = endpoint(moved.end, radius)
+      if (!start || !end) return
+      if (previous?.candidate.start === start && previous.candidate.end === end) return previous
+      const dx = end[0] - start[0] - (wall.end[0] - wall.start[0])
+      const dz = end[1] - start[1] - (wall.end[1] - wall.start[1])
+      if (Math.hypot(dx, dz) > wallJunctionTolerance) return
+      previous = join({ ...moved, start, end })
+      return previous
+    }
+  }
 
   /** dx、dz 从起始墙轴量取，两端始终使用同一偏移，回原位保留正式节点身份 */
   function movedWall(dx: number, dz: number): WallNode {
@@ -450,14 +530,25 @@ export function createWallMoveValidator(
     }
   }
 
-  /** dx、dz 为初始位移，alignmentMode 由摆放会话选择，接点只检查最终墙轴 */
-  function translate(dx: number, dz: number, alignmentMode?: FloorAlignmentMode): WallPlacement {
+  /** dx、dz 为初始位移，alignmentMode 控制普通对齐，radius 仅在菜单开启吸附时复核对齐后的墙端 */
+  function translate(dx: number, dz: number, alignmentMode?: FloorAlignmentMode, radius?: number): WallPlacement {
     const result = check(movedWall(dx, dz), alignmentMode)
     if (result.status === 'invalid') return result
     /* core 已用吸附后的占用体校验碰撞，墙端和预览必须应用同一偏移 */
     const [x, z] = result.alignment?.offset ?? [0, 0]
     if (x || z) result.candidate = movedWall(dx + x, dz + z)
-    return checkJunction(result, '平移')
+    const checked = checkJunction(result, '平移')
+    if (checked.status === 'clear') {
+      const reason = rooms?.intrusion(result.candidate)
+      if (reason) return { status: 'invalid', candidate: result.candidate, reason }
+      if (!radius) return checked
+    }
+    if (!canClose ||
+        (checked.status === 'conflict' && snapshot.nodes[checked.nodeId]?.type !== wall.type))
+      return checked
+    closure ??= prepareClosure()
+    const room = closure(result.candidate, radius) ?? (radius ? closure(result.candidate) : undefined)
+    return room ? { status: 'clear', ...room } : checked
   }
 
   /** distance 是沿 A 面法向的有符号总位移，B 面外拉为负 */
@@ -467,29 +558,58 @@ export function createWallMoveValidator(
     return translate(normal[0] * distance, normal[1] * distance)
   }
 
-  /** point 为网格或原始墙心，alignmentMode 指定角点吸附或仅显示距离参考 */
+  /** point 是网格或原始墙心，alignmentMode 决定普通对齐，snapPoint 是吸附开启时的原始指针 */
   function validateAt(
     point: FloorPlanPoint,
     alignmentMode?: FloorAlignmentMode,
+    snapPoint: FloorPlanPoint | null = alignmentMode === 'snap' ? point : null,
   ): WallPlacement & { center: FloorPlanPoint } {
+    /* 外轮廓贴住端盖时墙轴仍差半厚。给端盖外留 5 cm 捕获距离，上限沿用 Pascal 的 35 cm */
+    const radius = canClose && snapPoint ? Math.min(0.35, wall.thickness / 2 + 0.05) : undefined
+    if (radius && snapPoint) {
+      closure ??= prepareClosure()
+      const moved = movedWall(snapPoint[0] - center[0], snapPoint[1] - center[1])
+      const room = closure(moved, radius)
+      if (room) return { ...room, status: 'clear', center: getWallGeometry(room.candidate)!.center }
+    }
     /* 菜单保留精确落点，不能把吸附后的小位移当成手柄的投影残差 */
-    const result = translate(point[0] - center[0], point[1] - center[1], alignmentMode)
+    const result = translate(point[0] - center[0], point[1] - center[1], alignmentMode, radius)
+    if (result.createRoom) return { ...result, center: getWallGeometry(result.candidate)!.center }
     const [dx, dz] = 'alignment' in result ? (result.alignment?.offset ?? [0, 0]) : [0, 0]
     return { ...result, center: [point[0] + dx, point[1] + dz] }
   }
 
-  const sweep = createStraightSweep(wall, snapshot, registry)
+  const sweepWall = createStraightSweep(wall, snapshot, registry)
+  /** from 是上一个有效墙心，to 是目标。只有从缺口外侧接近时，才允许进入 hosts 的末端接角 */
+  function sweep(from: FloorPlanPoint, to: FloorPlanPoint, hosts?: ReadonlySet<string>) {
+    if (hosts) {
+      const approach = (to[0] - from[0]) * normal[0] + (to[1] - from[1]) * normal[1]
+      for (const id of hosts) {
+        const { start, end } = snapshot.nodes[id] as WallNode
+        const inside = (start[0] + end[0] - 2 * to[0]) * normal[0] +
+          (start[1] + end[1] - 2 * to[1]) * normal[1]
+        if (inside * approach <= 0) return sweepWall(from, to)
+      }
+    }
+    return sweepWall(from, to, hosts)
+  }
   const travel = createWallDragLimit(center, wall.thickness, validateAt, undefined, sweep)
   /** distance 为法向手柄的有向位移，沿用自由平移的整段扫掠 */
   function position(distance: number): FloorPlanPoint {
     return [center[0] + normal[0] * distance, center[1] + normal[1] * distance]
   }
-  const constrain = createWallDragLimit(0, wall.thickness, validate, undefined,
-    /** from、to 的首个分量为法向米数 */ (from, to) => sweep(position(from[0]), position(to[0])))
-  /** point 为指针位置，alignmentMode 只决定最终墙心，途中候选不可吸附到障碍另一侧 */
-  function constrainAt(point: FloorPlanPoint, alignmentMode?: FloorAlignmentMode) {
-    const requested = validateAt(point, alignmentMode)
-    const { result, blocked } = travel(requested.center, requested)
+  const push = createWallDragLimit(0, wall.thickness, validate, undefined,
+    /** from、to 的首个分量为法向米数，hosts 只豁免已通过接角校验的两端邻墙 */
+    (from, to, hosts) => sweep(position(from[0]), position(to[0]), hosts))
+  /** distance 与菜单平移复用最终闭合判定，途中其余障碍仍参与扫掠 */
+  function constrain(distance: number) {
+    const requested = validate(distance)
+    return push(distance, requested, requested.status === 'clear' ? requested.hosts : undefined)
+  }
+  /** point 和 alignmentMode 决定普通落点，snapPoint 只参与终点闭合，途中仍逐段检查障碍 */
+  function constrainAt(point: FloorPlanPoint, alignmentMode?: FloorAlignmentMode, snapPoint?: FloorPlanPoint | null) {
+    const requested = validateAt(point, alignmentMode, snapPoint)
+    const { result, blocked } = travel(requested.center, requested, requested.hosts)
     if (!blocked) return result
     if (blocked.status === 'conflict' && result.status === 'clear')
       return { ...result, status: 'conflict' as const, nodeId: blocked.nodeId,

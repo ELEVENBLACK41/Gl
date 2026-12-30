@@ -11,6 +11,7 @@ import {
   overlapsFloorVolumes,
   type SceneSnapshot,
 } from '@gl/core'
+import { getRoomWallEdit } from '../room/room-wall-edit.js'
 import { hasUnjoinedCurveContact, wallDefinition } from './definition.js'
 import { getWallGeometry } from './geometry.js'
 import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
@@ -28,7 +29,7 @@ import {
 import { hasFullFaces } from './wall-move.js'
 import { includeTriangleSides, inspectConnections } from './wall-network.js'
 
-type ThicknessResult = WallEditResult & { footprints?: ReadonlyMap<string, WallFootprint> }
+type ThicknessResult = WallEditResult & { footprints?: ReadonlyMap<string, WallFootprint>; roomArea?: number }
 
 /** wall 是对角线，ids 取自正式接缝，context 提供同层关系。两端必须分别连到同一对异侧顶点 */
 function diagonalNeighbors(
@@ -403,9 +404,14 @@ export function createWallThicknessValidator(
 
     /* 墙轴不动时，加厚也可能让端盖与弧墙形成偏心续接 */
     const candidate = { ...wall, thickness }
-    return 'checkJunction' in edit
+    const result = 'checkJunction' in edit
       ? edit.checkJunction(edit.check(candidate), '调厚')
       : edit.check(candidate)
+    if (result.status !== 'clear') return result
+    const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
+    const change = getRoomWallEdit(nodesByLevel.get(wall.parentId)!)?.update([candidate], footprints)
+    if (change?.reason) return { status: 'invalid', reason: change.reason }
+    return change ? { ...result, roomArea: change.roomArea } : result
   }
 
   return {
