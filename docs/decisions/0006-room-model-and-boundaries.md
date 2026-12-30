@@ -2,9 +2,9 @@
 
 # 0006 房间身份、边界与空间派生
 
-**已采用 · M5-2a 已完成数据与校验，建房和显示待实施**　基线 `2fa1421`。延续 [ADR 0003 的归属关系](./0003-campus-editor-architecture.md)、[ADR 0004 的顺序](./0004-editor-delivery-order.md)和[文件架构约定](../文件架构约定.md)。垂直范围沿用 [ADR 0005 提案](./0005-building-levels-and-vertical-space.md)的单层限制。逐轮范围及图例见 [M5 实施计划](../plans/M5%20房间模型与空间边界实施计划（正在进行）.md)
+**已采用 · M5-2a 已完成数据与校验，随绘墙自动生成与显示待实施**　基线 `2fa1421`。延续 [ADR 0003 的归属关系](./0003-campus-editor-architecture.md)、[ADR 0004 的顺序](./0004-editor-delivery-order.md)和[文件架构约定](../文件架构约定.md)。垂直范围沿用 [ADR 0005 提案](./0005-building-levels-and-vertical-space.md)的单层限制。逐轮范围及图例见 [M5 实施计划](../plans/M5%20房间模型与空间边界实施计划（正在进行）.md)
 
-**决定**　Room 记录用户认可的空间、边界关系和表面意图，Wall 记录可共用的实体。两者同属 Level。墙网能找出闭环，只有建房操作才能授予持久身份。新建普通房间时自动提供地板、天花、编号和夜间照明。已有手绘墙保持可编辑，旧档打开时不自动认领
+**决定**　用户只需画墙。一次墙体编辑形成有效新闭环时，系统自动创建 Room。隔墙把一间分成多间时自动分室，推墙时同步更新相邻房间。Room 保存稳定身份、边界关系和表面意图，Wall 保存可共享的实体，两者同属 Level。每间有效房间自动获得编号、地板、天花、净面积显示和夜间照明
 
 例如把客厅与卧室的共墙切成三段，两间房、两个编号、两份地面饰面都不变。若在客厅中间加隔墙，才需要决定哪个新空间继承客厅信息。这两种操作分别测试
 
@@ -16,7 +16,7 @@
 
 | 固定版可复查的实现 | GL 的取舍 |
 | --- | --- |
-| [Zone](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/zone.ts#L16-L86) 保留角色、名称、编号、种子、边界墙、轮廓和围合状态。[建区命令](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/commands/structure/create-zone.ts#L115-L246)可利用已有围护或补边。[名称分配](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/lib/room-name.ts#L5-L24)在创建时找本层可用的 Room N | 单独注册 Room，名称与编号分别保存。可接管已有闭环，避免叠墙。净轮廓随真实墙面派生，暂不保存备用多边形 |
+| [Zone](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/zone.ts#L16-L86) 保留角色、名称、编号、种子、边界墙、轮廓和围合状态。[建区命令](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/commands/structure/create-zone.ts#L115-L246)可利用已有围护或补边。[名称分配](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/lib/room-name.ts#L5-L24)在创建时找本层可用的 Room N | 单独注册 Room，名称与编号分别保存。闭合时自动复用已有墙段，避免叠墙。净轮廓随真实墙面派生，暂不保存备用多边形 |
 | [追面](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/lib/room-graph.ts#L1387-L1415)以几何签名标识计算面，按边界与墙侧记录归一化区间。[拓扑索引](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/lib/room-topology-index.ts#L342-L353)处理分界点 | 区分临时面和正式 ID。GL 已有米制切割映射，按环序保留方向，查询时再按墙建立反向索引 |
 | [匹配](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/lib/room-zone-adoption.ts#L149-L208)结合种子、边界、覆盖率和稳定排序。[结构协调](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/lib/structure-kernel.ts#L290-L392)处理继承、失围、重新闭合和退役 | 优先使用明确的命令映射，避免大幅移动后靠面积猜测。信息有损的合并要求指定保留者 |
 | [净面与墙带](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/lib/structure-kernel.ts#L240-L278)、[楼板协调](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/lib/floor-plates.ts#L696-L785)、[天花复用](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/lib/structure-kernel.ts#L485-L606)分别处理几何、可跨房间的板和每房的顶面 | 单层先生成房间完成面，保留以后多个房间共用一块结构板的能力。扣墙后分成多块须显式处理 |
@@ -28,13 +28,13 @@
 | 依据 | 对 GL 的影响 |
 | --- | --- |
 | [Revit 2026 Rooms API](https://help.autodesk.com/view/RVT/2026/ENU/?guid=Revit_API_Revit_API_Developers_Guide_Discipline_Specific_Functionality_Architecture_Rooms_html)的分支例子中，一条围护边可以解析成多个边界段。房间可解除放置。[标签独立](https://help.autodesk.com/view/RVT/2026/ENU/?guid=GUID-65668F88-4429-4992-AA0D-1C4FBDCFA650)，[面积边界可选](https://help.autodesk.com/view/RVT/2025/ENU/?guid=GUID-E5291792-0FFD-4171-939F-C056957BBC55) | 逻辑边和正式墙允许多对多。隐藏标签不删房，默认显示墙内侧净面积 |
-| Archicad 28 的 [Zone 创建](https://help.graphisoft.com/AC/28/INT/_AC28_Help/040_ElementsVB/040_ElementsVB-137.htm)区分手绘、内缘和参考线。[更新](https://help.graphisoft.com/AC/28/INT/_AC28_Help/040_ElementsVB/040_ElementsVB-147.htm)可报告边界失效 | 允许自由绘墙后认领，变更同步复核。断围时停止显示失效面积 |
+| Archicad 28 的 [Zone 创建](https://help.graphisoft.com/AC/28/INT/_AC28_Help/040_ElementsVB/040_ElementsVB-137.htm)区分手绘、内缘和参考线。[更新](https://help.graphisoft.com/AC/28/INT/_AC28_Help/040_ElementsVB/040_ElementsVB-147.htm)可报告边界失效 | 绘墙形成有效闭环时自动生成房间，变更同步复核。断围时停止显示失效面积 |
 | Sweet Home 3D 的 [Room API](https://www.sweethome3d.com/javadoc/com/eteks/sweethome3d/model/Room.html)区分面积显示、地板和天花。[照片模式](https://www.sweethome3d.com/blog/nice-photo-rendering-sweet-home-3d/)可给每房补顶灯，也提到与灯具叠加过曝 | 装修表面与观察状态分离。GL 实时夜景使用自动补光，后续人工照明可替代它。照片效果不能作为实时帧率依据 |
 | [IFC 4.3 二级空间边界](https://standards.buildingsmart.org/IFC/RELEASE/IFC4_3/HTML/lexical/IfcRelSpaceBoundary2ndLevel.htm)可关联墙两侧边界，门窗内边界不切断父边界。[IfcOpenShell 填充关系](https://docs.ifcopenshell.org/autoapi/ifcopenshell/api/feature/add_filling/index.html)区分洞和填充构件 | 从同一墙的相反侧区间求邻接，门洞保持空间分隔。只借鉴关系，暂不承诺 IFC 导入导出 |
 
 ## 2. 谁能写什么
 
-采用一套房间操作。建房时先确定边界与高度意图，由建筑包复用墙体规划器生成或关联实体。此后拖房间边和推相同范围的关联墙进入同一操作。共享边只求解一次，两侧一起验证。无法表达的关联编辑先禁用并说明原因。未关联的自由墙沿用 S3
+建筑包复用墙体规划器，比较本次编辑前后受影响的有界面，生成墙和 Room 的完整变更。拖房间边和推相同范围的墙调用同一操作。共墙只求解一次，两侧一起验证。宿主复核并一次提交，不由渲染器、订阅回调或校验器补写房间
 
 | 对象 | 正式保存与写入者 | 从正式值或同一份草稿派生 |
 | --- | --- | --- |
@@ -47,9 +47,21 @@
 
 **编号**　同一楼层内使用正整数，首次正式创建取最小空缺，批量创建按平面位置再按稳定边界键排序。已有编号和失围房间编号均占位，改名、调整面积、拖动、切层和重开都不重排。撤销恢复原值，重做复用原 ID。显示默认 `Room 16`，命名后仍保留编号。色点按稳定身份映射到主题 token，不能用颜色识别对象
 
-**建房入口**　新建普通矩形时提供默认开启的建房选项，可只画墙。最终 Wall、Polygon、Rectangle 采用相同的建房意图与候选规则。只处理本次新增或显式选取的面，预览标明会创建几间。已有闭环由用户点选确认，不重复建墙或覆盖旧房。单纯计算、打开文件、切换视口或重放历史都不创建节点
+### 绘墙与房间同步
 
-**垂直范围**　普通建房明确在当前工作层创建完成面，默认局部地面 0，顶棚下表面取创建时的解析层高，新墙沿用同一高度。基于旧墙认领时复核实际墙顶，首期只支持与目标顶面齐平的普通围护。矮墙、异高、已知上空、支承不明的跨层范围只保留候选或提示冲突。普通层设计工作面不证明结构承重。楼层标高只在坐标转换时叠加一次，不反写旧墙高
+Wall、Polygon、Rectangle 共用同一套规则，2D 和 3D 仅提供输入与预览。用户确认墙体操作即完成本次房间变更。Build 面板不新增「建房」「识别房间」按钮、「自动建房」开关或闭环点选确认步骤
+
+| 墙网变化 | 同一次操作内的结果 |
+| --- | --- |
+| 还有缺口，或短支墙没有分隔空间 | 新墙保持普通墙。支墙伸入已有房间时更新净区，不增房、不换号 |
+| 画下最后一面墙、借用已有墙闭合或移动墙后形成新的有效围合 | 每个新增的有效面自动生成一个 Room，复用原墙 ID。只在提交成功时占用编号，取消或重复确认不会多出房间 |
+| 隔墙贯通一个或多个房间 | 对每个受影响的旧房分别判定继承者，其余有效子区自动分配新身份和编号。墙、边界与房间一起撤销或重做 |
+| 推墙、调厚、切割墙段或合回墙段，房间数量不变 | 按原房间更新受影响的边界和派生值，保留已有编号、名称和饰面。墙段数变化本身不构成分室 |
+| 加载旧档、查看未改动的旧闭环、切层或编辑无关区域 | 不补建房间。只有后续墙体操作实际产生的新围合才参与分配。历史回放直接恢复快照，不再执行生成逻辑 |
+
+有效围合须满足本层边界、正净面积和下述垂直条件。未支持的形状不伪造房间。若一次编辑会破坏已有房间关系，或已支持的有效新房无法通过完整校验，整笔拒绝并说明原因。预览与确认共用同一判定
+
+**垂直范围**　普通房间在当前工作层自动生成完成面，默认局部地面 0，顶棚下表面取创建时的解析层高，新墙沿用同一高度。复用旧墙闭合时复核实际墙顶，首期只支持与目标顶面齐平的普通围护。矮墙、异高、已知上空、支承不明的跨层范围只保留候选或提示冲突。普通层设计工作面不证明结构承重。楼层标高只在坐标转换时叠加一次，不反写旧墙高
 
 ## 3. 从墙网到净面积
 
@@ -69,9 +81,9 @@
 | --- | --- |
 | 推移、拖角、改弯、调厚 | 保留 Room、仍对应的逻辑边和表面身份。按新接点或弧长重算区间，不能套用旧长度；未变侧不写回 |
 | 墙段切割、合并、回齐 | 一条逻辑边可引用多段，一面正式墙也能覆盖多条逻辑边。保留旧 `edgeId`，新生成的折边才分配新 ID。相邻同向、同墙且连续的区间可在同一逻辑边内合并 |
-| 一室分为多室 | 优先由操作指定保留区，否则用旧正式净区确定性计算的继承点，严格包含该点的唯一子区继承。落在新墙上或有歧义则要求用户选择。其余新建 ID 与编号，可继承相同饰面，不复制名称、外部引用或灯具。共享的旧边 ID 只能由继承区保留 |
+| 一室分为多室 | 严格包含旧房继承点的唯一子区保留原 ID、编号、名称和饰面。若该点落在新墙带或分界上，取与旧净区重叠面积最大的子区。并列时按楼层局部坐标中各子区规范化外环的最小顶点排序，先取较小 X，再取较小 Z，仍同点则依次比较后续顶点。无需用户选边。其他子区分配新 ID 和编号，沿用饰面，不复制名称、外部引用或灯具。共享的旧边 ID 只能由继承区保留 |
 | 多室合为一室 | 用户指定保留房间，预览列明将退役的编号、名称和冲突饰面。可迁移引用随同一事务改写，未知引用或丢失独立属性时拒绝。撤销完整恢复 |
-| 失围与复闭 | 显式允许拆开时保留 `open` 记录、编号、名称和表面意图，清空有效环和失效引用，停止出面积、地板、顶和灯。重新指定闭环后恢复同一房间。普通推墙误断围直接拒绝，未实现显式拆开前不开放该路径 |
+| 失围与复闭 | 显式允许拆开时保留 `open` 记录、编号、名称和表面意图，清空有效环和失效引用，停止出面积、地板、顶和灯。复闭时能从操作映射唯一追溯原房间才自动恢复其身份，不能仅凭位置猜测旧编号。普通推墙误断围直接拒绝，未实现显式拆开前不开放该路径 |
 | 无关旧闭环或尚不能解析的形状 | 保留原墙和 S3 能力，不产生半个房间。涉及已关联房间且结果无法确定时，整笔拒绝并定位对象 |
 
 **分室继承点**　按旧正式净区在楼层局部坐标中重新计算，固定精度和候选顺序，优先取距净边界最远的内部点，同精度并列依次取较小 X、较小 Z。只依赖规范化后的正式环，不能使用上次显示的标签位置、画面缩放、草稿或缓存命中顺序。标签避让不影响继承
