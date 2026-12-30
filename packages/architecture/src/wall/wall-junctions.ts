@@ -1,5 +1,5 @@
 /** 在同层直墙的有限中心线上查找接点，供独立性判定、接角轮廓和绘墙提交共用 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -215,7 +215,7 @@ function straightArmCorners(joint: FloorPlanPoint, dx: number, dz: number, left:
 }
 
 /** 为固定链索引 floor 内的正式墙。footprints 标出的弧带不能按空弦裁剪，仍交给端盖检查 */
-function indexWallChain(
+export function indexWallChain(
   floor: readonly Readonly<BaseNode>[],
   footprints: ReadonlyMap<string, FloorPlanPolygon>,
 ) {

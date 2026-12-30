@@ -1,5 +1,5 @@
 /** 复用独立墙的编辑与占用检查，生成连接墙固定端弯曲候选 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   CONTACT_TOLERANCE,
@@ -20,8 +20,9 @@ import { getWallGeometry } from './geometry.js'
 import { buildJoinedWallPlans, joinConnectedCurve, type WallFootprint } from './joins.js'
 import { createWallPolygonChanges, createWallPolygonValidator } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
-import { buildWallCurveFootprint, getWallCurveFootprint, getWallCurveOffset } from './wall-curve.js'
+import { buildWallCurveFootprint, getWallCurveFootprint, getWallCurveGeometry, getWallCurveOffset, projectToWallCurve } from './wall-curve.js'
 import { getWallCurveCorner, getWallIndependence, touchesCurveEnd, wallOutlinesTouch } from './wall-junctions.js'
+import { createStraightSweep, createWallDragLimit } from './wall-limit.js'
 import { hasFullFaces } from './wall-move.js'
 import { includeTriangleSides, inspectConnections, isOpenContinuation } from './wall-network.js'
 
@@ -405,50 +406,18 @@ export function createWallCurveValidator(
       curveOffset ? '弯曲' : '拉直',
     )
   }
-  /* 只在本次菜单取点期间复用可行边界，重新进入工具会从正式墙重新计算 */
-  let safe = original
-  let preview: WallEditResult = { status: 'unchanged' }
-  let blockedDirection = 0
-  let lastRequest = original
   const floor = getFloorContext(snapshot, registry).nodesByLevel.get(wall.parentId)
   const hasObstacles =
     (floor?.length ?? 0) > 1 + (connected?.neighbors.length ?? 0) ||
     connected?.neighbors.some(/** 弧形邻墙也可能在取点途中相穿 */ (side) => side.curveOffset)
+  const limitOffset = createWallDragLimit(original, hasObstacles ? wall.thickness : Infinity, validate)
 
-  /** offset 已按指针吸附。大跨度移动按墙厚分步检查，再从首次受阻位置逼近边界 */
+  /** offset 已按指针吸附，弧度取点可确认边界，精确输入仍直接使用 validate */
   function constrainOffset(offset: number): WallEditResult {
     if (!Number.isFinite(offset)) return { status: 'invalid', reason: '弓高无效' }
-    /* 点击会用同一落点复核，不能在确认时多推进一段 */
-    if (offset === lastRequest) return preview
-    lastRequest = offset
-    const direction = Math.sign(offset - safe)
-    if (!direction || direction === blockedDirection) return preview
-    blockedDirection = 0
-    const start = safe
-    /* 有障碍时每步不超过墙厚，极端跳点只推进已检查的区间，不能放大步长跨过障碍 */
-    const steps = hasObstacles ? Math.ceil(Math.abs(offset - start) / wall.thickness) : 1
-    let blocked = offset
-    for (let i = 1; i <= Math.min(steps, 32); i++) {
-      const next = i === steps ? offset : start + direction * wall.thickness * i
-      const requested = validate(next)
-      if (requested.status !== 'clear' && requested.status !== 'unchanged') {
-        blocked = next
-        blockedDirection = direction
-        break
-      }
-      safe = next
-      preview = requested
-    }
-    if (!blockedDirection) return preview
-    for (let i = 0; i < 22 && Math.abs(blocked - safe) > 1e-6; i++) {
-      const mid = (safe + blocked) / 2
-      const result = validate(mid)
-      if (result.status === 'clear' || result.status === 'unchanged') {
-        safe = mid
-        preview = result
-      } else blocked = mid
-    }
-    return preview
+    const limited = limitOffset(offset)
+    return limited.blocked?.status === 'invalid' && limited.result.status === 'unchanged'
+      ? limited.blocked : limited.result
   }
   return {
     status: 'ready' as const,
@@ -509,7 +478,26 @@ export function createWallMoveValidator(
     return { ...result, center: [point[0] + dx, point[1] + dz] }
   }
 
-  return { status: 'ready' as const, center, validate, validateAt }
+  const sweep = createStraightSweep(wall, snapshot, registry)
+  const travel = createWallDragLimit(center, wall.thickness, validateAt, undefined, sweep)
+  /** distance 为法向手柄的有向位移，沿用自由平移的整段扫掠 */
+  function position(distance: number): FloorPlanPoint {
+    return [center[0] + normal[0] * distance, center[1] + normal[1] * distance]
+  }
+  const constrain = createWallDragLimit(0, wall.thickness, validate, undefined,
+    /** from、to 的首个分量为法向米数 */ (from, to) => sweep(position(from[0]), position(to[0])))
+  /** point 为指针位置，alignmentMode 只决定最终墙心，途中候选不可吸附到障碍另一侧 */
+  function constrainAt(point: FloorPlanPoint, alignmentMode?: FloorAlignmentMode) {
+    const requested = validateAt(point, alignmentMode)
+    const { result, blocked } = travel(requested.center, requested)
+    if (!blocked) return result
+    if (blocked.status === 'conflict' && result.status === 'clear')
+      return { ...result, status: 'conflict' as const, nodeId: blocked.nodeId,
+        approximate: !!blocked.approximate, alignment: undefined }
+    return { ...result, status: 'invalid' as const, reason: blocked.reason ?? '平移路径受阻' }
+  }
+
+  return { status: 'ready' as const, center, validate, validateAt, constrainAt, constrain }
 }
 
 /** wallId 和 endpoint 绑定原墙与活动端，snapshot 和 registry 提供同层校验上下文 */
@@ -582,5 +570,22 @@ export function createWallEndpointValidator(
     }
   }
 
-  return { status: 'ready' as const, validate }
+  const fixed = endpoint === 'start' ? wall.end : wall.start
+  const sweep = wall.curveOffset ? undefined : createStraightSweep(wall, snapshot, registry, fixed)
+  const travel = createWallDragLimit(original, wall.thickness, validate, undefined, sweep)
+  /** point 是吸附后的最终端点。显式接墙允许进入目标端盖，沿途仍须阻止越过其他构件 */
+  function constrain(point: FloorPlanPoint, join: boolean) {
+    const requested = join ? validate(point, true) : undefined
+    if (requested?.status === 'clear' && 'changes' in requested) {
+      const ids = getWallIndependence(requested.candidate, nodesByLevel, footprints).connectedWallIds
+      const hosts = new Set(ids.filter(/** id 只有实际承接活动端的墙才参与豁免 */ (id) => {
+        const host = snapshot.nodes[id] as WallNode
+        const axis = getWallCurveGeometry(host, host.curveOffset)
+        return axis && (projectToWallCurve(axis, point)?.distance ?? Infinity) <= CONTACT_TOLERANCE
+      }))
+      return travel(point, requested, hosts)
+    }
+    return travel(point, requested)
+  }
+  return { status: 'ready' as const, validate, constrain }
 }

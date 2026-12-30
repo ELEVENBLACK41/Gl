@@ -1,5 +1,5 @@
 /** 管理选中构件的侧面数值输入、手柄和端点拖动，向两侧和属性面板发布同一份预览 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, resolveFloorAlignment, type SceneSnapshot, snapPointToGrid } from '@gl/core'
 import type { PlanScreenDistance } from '@gl/viewer-web'
@@ -195,7 +195,11 @@ export function createFaceResize<T extends Display>(
     store.setState(initial, true)
     if (distance === null || gesture.action === 'endpoint' || gesture.action === 'number') return
     if (gesture.action === 'curve') gesture.confirm(distance)
-    else confirm(gesture.face, gesture.action === 'move' ? moveDistance(distance, free) : distance, gesture.action)
+    else {
+      /* 松手可能早于下一帧，仍须沿同一次手势检查路径，受阻时不能提交指针另一侧的合法落点 */
+      const value = gesture.action === 'move' ? moveDistance(distance, free) : distance
+      if (!gesture.evaluate(value).reason) confirm(gesture.face, value, gesture.action)
+    }
   }
 
   return {

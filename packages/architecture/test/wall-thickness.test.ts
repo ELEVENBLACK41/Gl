@@ -1,5 +1,5 @@
 /** 验证独立墙与直弧墙组调厚、平移和端点编辑，候选与同层占用复核不发布文档 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import { createSceneStore, type FloorPlanPoint, getFloorContext, NodeRegistry } from '@gl/core'
 import { BaseNodeSchema } from '@gl/core/schema'
@@ -220,7 +220,7 @@ test('A10-1 单端 L 接和双端 U 形从两面调厚，固定全部中心线',
   }
 })
 
-test('A10-1 新接角受阻可以回拖，不开放共线续墙', /** 障碍只进入主墙中心线端点之外的外角 */ () => {
+test('A10-1 C7 新接角受阻可以回拖，共线续墙只改主墙厚度', /** 障碍只进入主墙中心线端点之外的外角 */ () => {
   const { store, wall, level, registry, prepare } = scene()
   const side = createWallNode({ parentId: level, start: [4, 0], end: [4, 3], height: wall.height })
   const block = createBlockNode({ parentId: level, position: [4.08, 0, -0.14], size: [0.02, 1, 0.02] })
@@ -229,10 +229,12 @@ test('A10-1 新接角受阻可以回拖，不开放共线续墙', /** 障碍只�
   expect(validate('A', [0, 0.05])).toMatchObject({ status: 'conflict', nodeId: block.id })
   expect(validate('A', [0, 0.02]).status).toBe('clear')
   expect(store.updateNode(side.id, { end: [6, 0] })).toBe(true)
-  expect(createWallThicknessValidator(wall.id, store.getState(), registry).status).toBe('invalid')
-  /* 接角器已把近乎共线的等厚墙识别为续段，不能显示无法使用的调厚圆点 */
+  expect(prepare()('A', [0, 0.05]).status).toBe('clear')
+  /* 接角器将容差内的续段视为直通，调厚后保留各自平端和邻墙原厚度 */
   expect(store.updateNode(side.id, { end: [7, 1e-11] })).toBe(true)
-  expect(createWallThicknessValidator(wall.id, store.getState(), registry).status).toBe('invalid')
+  const preview = prepare()('A', [0, 0.05])
+  expect(preview.status).toBe('clear')
+  expect(preview.footprints?.get(side.id)?.outer).toEqual(getFloorContext(store.getState(), registry).footprints.get(side.id)?.outer)
 })
 
 /** points 按中心线顺序给出闭环，第一条边沿用带饰面的原墙 */

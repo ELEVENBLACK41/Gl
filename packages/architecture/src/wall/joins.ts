@@ -1,7 +1,7 @@
 /** 从墙中心线派生同层端点和墙身接角轮廓，保持每面墙独立拾取
  *  墙体的斜相交的算法
  */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -363,14 +363,14 @@ function joinObliqueWalls(a: WallEnd, b: WallEnd, ends: ReadonlyMap<string, Wall
   if (sine <= 1e-10) {
     /* 对角墙移除后，贯通的两个半段在原交点共用左右分界 */
     if (!a.triangleCorner && !b.triangleCorner) {
-      /* 等厚直墙在正式切点保留各自的平端，只记录反向共线的邻接，不能焊接同向重叠墙 */
+      /* 反向共线的正式段保留各自平端，异厚时两侧形成台阶，只有恢复等厚才可按直通段推移与合并 */
       if (
         a.id === b.id ||
         a.height !== b.height ||
-        a.halfThickness !== b.halfThickness ||
         ax * bx + az * bz >= 0
       )
         return false
+      if (a.halfThickness !== b.halfThickness) return true
       a.continuation = b.id
       b.continuation = a.id
       return true

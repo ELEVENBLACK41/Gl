@@ -1,7 +1,7 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
-import { collectWallSnapTargets, createWallCurveValidator, createWallNode, createWallPolygonValidator, createWallThicknessValidator, type WallNode, wallDefinition } from '@gl/architecture'
+import { collectWallSnapTargets, createWallCurveValidator, createWallEndpointValidator, createWallNode, createWallPolygonValidator, createWallThicknessValidator, type WallNode, wallDefinition } from '@gl/architecture'
 import {
   CONTACT_TOLERANCE,
   checkFloorPlacement,
@@ -493,6 +493,226 @@ test('组件改宽时双视口共用一份拓扑，锚点同步且正式文档�
   expect(publish).not.toHaveBeenCalled()
 })
 
+test.each([false, true])('C7 推墙不能单帧越过薄障碍，连接邻墙 %s', /** connected 覆盖独立推墙与联动推墙 */ (connected) => {
+  const { store, level, operations, registry } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
+  const side = createWallNode({ parentId: level, start: [4, 0], end: [4, 5], height: 3 })
+  const block = createBlockNode({ parentId: level, position: [2, 0, 1.025], size: [0.01, 1, 0.01] })
+  expect(store.addNodes(connected ? [wall, side, block] : [wall, block]).success).toBe(true)
+  const before = store.getState()
+  const drag = inspectNode(before.nodes[wall.id]!, getSceneLevels(before, registry, level), operations)!.resize!
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', /** callback 模拟下一帧 */ (callback: () => void) => setTimeout(callback, 16))
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  try {
+    drag.start('A', drag.end, 'move')
+    drag.end(2)
+    expect(store.getState()).toBe(before)
+    drag.start('A', drag.end, 'move')
+    for (const distance of [2, 3.5, 1.5]) {
+      drag.move(/** 跳到障碍另一侧，目标位置本身合法 */ () => distance, true)
+      vi.advanceTimersByTime(16)
+      expect(drag.blocker()).toBe(block.id)
+      expect((drag.getSnapshot().node as WallNode).start[1]).toBeCloseTo(0.92, 4)
+      if (connected) expect((drag.related!.get(side.id)!.getSnapshot().node as WallNode).start[1]).toBeCloseTo(0.92, 4)
+    }
+    drag.move(/** 回拖恢复跟随 */ () => 0.4, true)
+    vi.advanceTimersByTime(16)
+    expect(drag.phase()).toBe('dragging')
+    expect(publish).not.toHaveBeenCalled()
+    drag.end(0.4, true)
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(store.getState().nodes[wall.id]!.start).toEqual([0, 0.4])
+    expectHistoryRoundTrip(store, [before, store.getState()])
+  } finally {
+    stop()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+test('C7 菜单平移和端点扫过障碍时不发布，回到可行区间可以继续编辑', /** 端点绕固定端转动，最终位置没有重叠 */ () => {
+  const { store, level, operations, registry } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
+  const block = createBlockNode({ parentId: level, position: [2, 0, 1], size: [0.05, 1, 0.05] })
+  expect(store.addNodes([wall, block]).success).toBe(true)
+  const before = store.getState()
+  const menu = operations.prepareWallMove(before, wall.id)!
+  const blocked = menu.evaluateMove([2, 3])
+  expect(blocked.result.status).toBe('conflict')
+  expect(blocked.candidate.position[2]).toBeCloseTo(0.875, 4)
+  expect(menu.commit(blocked.candidate)).toBeTruthy()
+  const drag = inspectNode(before.nodes[wall.id]!, getSceneLevels(before, registry, level), operations)!.resize!
+  drag.startEndpoint('end', drag.end)
+  drag.endEndpoint([4, 4], true)
+  expect(store.getState()).toBe(before)
+  drag.startEndpoint('end', drag.end)
+  drag.endEndpoint([4, 0.5], true)
+  expect(store.getState().nodes[wall.id]!.end).toEqual([4, 0.5])
+})
+
+test.each(['端盖', '墙在前', '障碍在前', '斜接'])('C7 端点扫掠与目标墙接入 %s', /** kind 覆盖短接触、接墙顺序与合法斜接 */ (kind) => {
+  const { store, level, registry } = session()
+  const free = kind === '端盖'
+  const clear = kind === '斜接'
+  /** start、end 为各场景的真实直墙轴线 */
+  function line(start: WallNode['start'], end: WallNode['end']) {
+    return createWallNode({ parentId: level, start, end, height: 3 })
+  }
+  const wall = clear ? line([0, 1], [4, 1]) : line([0, 0], free ? [4, 0] : [3.8, -0.25])
+  const host = clear ? line([0, 0], [4, 0]) : line([4, -2], [4, 2])
+  const block = createBlockNode({ parentId: level, position: free ? [4.04, 0, 2.05] : [3.9, 0, -0.14], size: [0.01, 1, 0.01] })
+  const nodes = clear ? [host] : free ? [block] : kind === '墙在前' ? [host, block] : [block, host]
+  expect(store.addNodes([wall, ...nodes]).success).toBe(true)
+  const edit = createWallEndpointValidator(wall.id, 'end', store.getState(), registry)
+  if (edit.status !== 'ready') throw new Error(edit.reason)
+  const target: WallNode['end'] = clear ? [0, 0] : free ? [4, 4] : [4, 0]
+  expect(edit.validate(target, !free).status).toBe('clear')
+  const preview = edit.constrain(target, !free)
+  if (clear) {
+    expect(preview.blocked).toBeUndefined()
+    expect(edit.constrain([2, 0.5], false).blocked).toBeUndefined()
+  }
+  else expect(preview.blocked).toMatchObject({ nodeId: block.id })
+})
+
+test('C7 异厚错台能跨过补墙尚未形成的区间', /** 邻墙 0.30 m 比选段厚，合法内推仍能形成短墙 */ () => {
+  const { store, level, registry, operations } = session()
+  for (const z of [-3, 0]) expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, z], [4, z + 3])).toBeNull()
+  const [upper, lower] = Object.values(store.getState().nodes).filter(/** 取两段左外墙 */ (n) =>
+    n.type === wallDefinition.type && (n as WallNode).start[0] === 0 && (n as WallNode).end[0] === 0)
+  expect(store.updateNode(upper!.id, { thickness: 0.3 })).toBe(true)
+  const before = store.getState()
+  const drag = inspectNode(before.nodes[lower!.id]!, getSceneLevels(before, registry, level), operations)!.resize!
+  expect(drag.start('A', drag.end, 'move')).toBe(true)
+  drag.end(1, true)
+  expect(store.getState().nodes[lower!.id]!.start).toEqual([1, 3])
+})
+
+test.each([3, 4])('C7 墙高 %s m 分支滑动、调厚、推移和重开续编', /** height 覆盖三米文件与默认层高 */ (height) => {
+  const { store, registry, level, operations } = session()
+  const edges = [[0, 0, 6, 0], [0, 0, 3, 4], [3, 4, 4.5, 6], [3, 4, 6, 0]] as const
+  const walls = edges.map(/** 各段使用正式 ID，末段为 CB */ ([x, z, u, v]) =>
+    createWallNode({ parentId: level, height, start: [x, z], end: [u, v] }))
+  expect(store.addNodes(walls).success).toBe(true)
+  const id = walls[3]!.id
+  const before = store.getState()
+  const steps = [before]
+  const stop = store.subscribe(/** 按实际发布记录每个历史快照 */ () => steps.push(store.getState()))
+  const drag = inspectNode(before.nodes[id]!, getSceneLevels(before, registry, level), operations)!.resize!
+  drag.startEndpoint('start', drag.end)
+  drag.endEndpoint([6, 8], true)
+  expect(store.getState()).toBe(before)
+  drag.startEndpoint('start', drag.end)
+  drag.endEndpoint([3.15, 4.2], true)
+  expect(steps).toHaveLength(2)
+  expect(operations.commitWallThickness(store.getState(), id, 0.237)).toBe(true)
+  const saved = store.getState()
+  const reopened = openSceneFile(serializeSceneFile(saved), registry)
+  const commands = createEditorOperations(reopened, registry, /** 原楼层 */ () => level)
+  expect(commands.commitWallCornerMove(reopened.getState(), id, 0.24)).toBe(true)
+  expect(operations.commitWallCornerMove(saved, id, 0.24)).toBe(true)
+  stop()
+  const moved = store.getState()
+  expect(moved).toEqual(reopened.getState())
+  expect(moved.nodes[id]!.thickness).toBe(0.237)
+  expect(moved.nodes[id]!.start).toEqual(moved.nodes[walls[2]!.id]!.start)
+  expect(steps).toHaveLength(4)
+  expectHistoryRoundTrip(store, steps)
+})
+
+test('C7 闭环相邻两边改弯、拖弧弧角、调厚、拉直和再拖角', /** 连续使用上一笔的墙网，保持未拉直一侧的弓高 */ () => {
+  const { store, registry, level, operations } = session()
+  const points = [[0, 0], [6, 0], [6, 4], [0, 4]] as const
+  const walls = points.map(/** start 和 i 按矩形顺序建立四边 */ (start, i) =>
+    createWallNode({ parentId: level, start, end: points[(i + 1) % 4]!, height: 3 }))
+  expect(store.addNodes(walls).success).toBe(true)
+  const a = walls[0]!.id
+  const b = walls[1]!.id
+  const steps = [store.getState()]
+  const stop = store.subscribe(/** 每个事件只增加一条历史 */ () => steps.push(store.getState()))
+  expect(operations.commitWallCurve(store.getState(), a, 0.5)).toBe(true)
+  expect(operations.commitWallCurve(store.getState(), b, -0.5)).toBe(true)
+  expect(operations.commitWallJointMove(store.getState(), a, 'end', [6.15, 0.2])).toBe(true)
+  expect(operations.commitWallThickness(store.getState(), b, 0.3)).toBe(true)
+  expect(operations.commitWallCurve(store.getState(), a, 0)).toBe(true)
+  expect(operations.commitWallJointMove(store.getState(), a, 'end', [6, 0])).toBe(true)
+  stop()
+  expect(store.getState().nodes[b]).toMatchObject({ start: [6, 0], thickness: 0.3, curveOffset: -0.5 })
+  expect(steps).toHaveLength(7)
+  for (const snapshot of steps) expect(openSceneFile(serializeSceneFile(snapshot), registry).getState()).toEqual(snapshot)
+  expectHistoryRoundTrip(store, steps)
+})
+
+test('C7 切三段后调厚中段，恢复兼容才能合回', /** 首选首段，异厚两侧的墙不跟随改厚 */ () => {
+  const { store, level, operations, registry } = session()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [6, 4])).toBeNull()
+  const before = store.getState()
+  const wall = Object.values(before.nodes).find(/** 取上方横墙 */ (n) =>
+    n.type === wallDefinition.type && (n as WallNode).start[1] === 0 && (n as WallNode).end[1] === 0)!
+  const edit = operations.prepareSplit(before, wall.id)!
+  expect(edit.commit({ ...edit.node, cuts: [2, 4] })).toBeNull()
+  const split = store.getState()
+  const ids = Object.keys(split.nodes).filter(/** 取新增两段 */ (id) => !before.nodes[id])
+  const middle = ids[0]!
+  expect(operations.commitWallThickness(split, middle, 0.3)).toBe(true)
+  const thicker = store.getState()
+  expect(thicker.nodes[wall.id]).toBe(split.nodes[wall.id])
+  expect(thicker.nodes[ids[1]!]).toBe(split.nodes[ids[1]!])
+  expect(operations.commitWallMerge(thicker, [wall.id, ...ids])).toBeTruthy()
+  expect(store.getState()).toBe(thicker)
+  expect(openSceneFile(serializeSceneFile(thicker), registry).getState()).toEqual(thicker)
+  expect(operations.commitWallThickness(thicker, middle, 0.2)).toBe(true)
+  const restored = store.getState()
+  expect(operations.commitWallMerge(restored, [wall.id, ...ids])).toBeNull()
+  expect(store.getState()).toEqual(before)
+  expectHistoryRoundTrip(store, [before, split, thicker, restored, store.getState()])
+})
+
+test('C7 绕过障碍后回起点仍按最后一段路径复核', /** 回原点是移动目标，Esc 才直接丢弃草稿 */ () => {
+  const { store, level, operations } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
+  const block = createBlockNode({ parentId: level, position: [2, 0, 1], size: [0.01, 1, 0.01] })
+  expect(store.addNodes([wall, block]).success).toBe(true)
+  const move = operations.prepareWallMove(store.getState(), wall.id)!
+  for (const point of [[10, 0], [10, 3], [2, 3]] as const) expect(move.evaluateMove(point).result.status).toBe('clear')
+  expect(move.evaluateMove([2, 0]).result.status).toBe('conflict')
+})
+
+test('C7 弧墙切向平移不能越过擦边障碍', /** 两个相邻探测点之间只有短暂的真实弧带穿入 */ () => {
+  const { store, level, operations } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3, curveOffset: 1 })
+  const block = createBlockNode({ parentId: level, position: [2.05, 0, -1.1049], size: [0.01, 1, 0.01] })
+  expect(store.addNodes([wall, block]).success).toBe(true)
+  const move = operations.prepareWallMove(store.getState(), wall.id)!
+  expect(move.evaluateMove([4, -1]).result.status).toBe('conflict')
+})
+
+test('C7 旧文件重叠的墙可以退出原占用', /** 途中不允许再穿入另一件障碍 */ () => {
+  const { store, level, operations } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [4, 0], height: 3 })
+  const blocks = [0, 2].map(/** z 分别为旧占用和新障碍 */ (z) =>
+    createBlockNode({ parentId: level, position: [2, 0, z], size: [0.25, 1, 0.25] }))
+  expect(store.addNodes([wall, ...blocks]).success).toBe(true)
+  const move = operations.prepareWallMove(store.getState(), wall.id)!
+  expect(move.evaluateMove([2, 1]).result.status).toBe('clear')
+  expect(move.evaluateMove([2, 3]).result.status).toBe('conflict')
+  expect(move.evaluateMove([2, 0]).result.status).toBe('conflict')
+})
+
+test('C7 长薄墙弓高可以超过旧的 32 步范围，不能跳过远处障碍', /** 同一取点反复确认不能推进，精确输入保持原值 */ () => {
+  const { store, level, operations } = session()
+  const wall = createWallNode({ parentId: level, start: [0, 0], end: [20, 0], height: 3, thickness: 0.1 })
+  const block = createBlockNode({ parentId: level, position: [10, 0, -6], size: [0.02, 1, 0.02] })
+  expect(store.addNodes([wall, block]).success).toBe(true)
+  const edit = operations.prepareWallCurve(store.getState(), wall.id)!
+  for (const z of [-9, -9, -10]) expect(edit.shape.evaluate([10, z]).candidate.curveOffset).toBeCloseTo(5.94, 4)
+  expect(edit.shape.numeric.evaluate(6).result.status).toBe('conflict')
+  expect(edit.shape.evaluate([10, -4]).candidate.curveOffset).toBe(4)
+})
+
 test('菜单自由平移按墙心定位，保持扩展数据，回原位和过期不发布', /** 使用斜墙同时验证切向与法向位移 */ () => {
   const { level, store, registry, operations, selection, upper } = session()
   const wall = {
@@ -569,8 +789,10 @@ test('A3 推墙双侧共享两面墙的预览，确认只发布一次并可重�
     vi.advanceTimersByTime(16)
     expect(drag.phase()).toBe('invalid')
     expect(drag.blocker()).toBe(block.id)
-    expect(drag.getSnapshot().reason).toContain('邻墙')
-    expect(linked.getSnapshot().node.start).toEqual([4, -1])
+    /* C7 主墙外沿先接触障碍，两面墙同时停在第一次接触的边界 */
+    expect(drag.getSnapshot().reason).toContain('主墙')
+    expect(linked.getSnapshot().node.start).toEqual([4, expect.closeTo(-0.35, 4)])
+    expect(drag.getSnapshot().node.end).toBe(linked.getSnapshot().node.start)
     drag.end(-1)
     expect(linked.getSnapshot().node).toBe(before.nodes[b.id])
     expect(drag.getSnapshot().node).toBe(before.nodes[a.id])
@@ -2045,7 +2267,9 @@ test('单端点每帧只计算最后一次输入，自由拖动仍检查冲突�
     drag.moveEndpoint(/** 自由落点穿入邻墙 */ () => [6.03, 0], true)
     vi.advanceTimersByTime(16)
     expect(drag.blocker()).toBe(neighbor.id)
-    expect(drag.getSnapshot().node).toMatchObject({ end: [6.03, 0] })
+    const limited = drag.getSnapshot().node as WallNode
+    expect(limited.end[1]).toBeCloseTo(0.20059, 4)
+    expect(checkFloorPlacement(limited, snapshot, registry, { movingNodeId: wall.id }).status).toBe('clear')
     drag.moveEndpoint(/** 回拖到合法位置 */ () => [5, 1], false)
     vi.advanceTimersByTime(16)
     expect(drag.phase()).toBe('dragging')
@@ -3325,7 +3549,7 @@ test('墙厚两侧共用同帧最终候选，取消无写入，松手只提交�
       face: 'B',
       reason: expect.stringContaining('与同层构件重叠'),
       conflictId: neighbor.id,
-      node: { id: wall.id, thickness: expect.closeTo(0.32, 10) },
+      node: { id: wall.id, thickness: expect.closeTo(0.30, 4) },
     })
     resize.move(/** 回到贴面位置 */ () => -0.05)
     vi.advanceTimersByTime(16)

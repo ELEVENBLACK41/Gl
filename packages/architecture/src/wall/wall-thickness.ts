@@ -1,5 +1,5 @@
 /** 固定直墙轴线或弧墙中心弧对称调厚，按正式墙段复核接角和占用 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -26,7 +26,7 @@ import {
   wallOutlinesTouch,
 } from './wall-junctions.js'
 import { hasFullFaces } from './wall-move.js'
-import { includeTriangleSides } from './wall-network.js'
+import { includeTriangleSides, inspectConnections } from './wall-network.js'
 
 type ThicknessResult = WallEditResult & { footprints?: ReadonlyMap<string, WallFootprint> }
 
@@ -245,9 +245,14 @@ function prepareConnectedThickness(
   const wall = source as WallNode
   const context = getFloorContext(snapshot, registry)
   const originalPlan: WallFootprint | undefined = context.footprints.get(wallId)
-  /* 相邻子弧在长链中可分别拥有不同的局部接角标识，沿用改弯的真实邻墙集合 */
+  /* 直墙分段异厚后不再具备等厚合并标识，仍可由双臂贯通点确认原接缝并恢复厚度 */
   const adjacent = [...(originalPlan?.joinedWallIds ?? [])]
-  const chain = adjacent.some(/** id 为同一接点的邻弧或另一端接弧的直臂 */ (id) =>
+  const part = !wall.curveOffset && adjacent.length <= 2
+    ? inspectConnections(context.nodesByLevel.get(wall.parentId)!, wallId)?.parts[0] : undefined
+  const straight = part && [part.start, part.end].some(/** 直通两侧都必须是正式端点 */ (joint) =>
+    joint.arms.length === 2 && joint.through.length && joint.arms.every(/** arm 按原轴向判定 */ (arm) =>
+      !arm.curved && arm.at !== 'body'))
+  const chain = straight || adjacent.some(/** id 为同一接点的邻弧或另一端接弧的直臂 */ (id) =>
     (context.footprints.get(id) as WallFootprint | undefined)?.curveWallId,
   ) ? curveScope(wall, snapshot, context) : undefined
   const simple = chain ? undefined : thicknessGroup(wall, context)

@@ -1,5 +1,5 @@
 /** 验证双视口共用草稿与历史、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import { readFile } from 'node:fs/promises'
 import { expect, type Page, test } from '@playwright/test'
@@ -1803,6 +1803,60 @@ test('S3-C5 斜墙保留 T 点，双视口弯曲与拉直共享草稿', async ({
   await expect(path).toHaveAttribute('d', original)
 })
 
+/** page 在两侧分别单帧推过平行墙，检查受阻保持、取消、回移和重做 */
+test('S3-C7 双视口推墙越障停在首次接触位置，回拖恢复跟随', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    selected: { start: [-2, 0], end: [2, 0] },
+    obstacle: { start: [-2, 1], end: [2, 1] },
+  })
+  const scene = page.getByLabel('3D 视图')
+  const wall = plan.locator('[data-plan-node-id="selected"] path')
+  const original = (await wall.getAttribute('d'))!
+  await wall.click()
+  const status = page.getByRole('status').filter({ hasText: '墙体平移' })
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  for (const view of [plan, scene]) {
+    const grip = view.locator('[data-move-face="A"]')
+    await expect(grip).toBeVisible()
+    const a = (await grip.boundingBox())!
+    const b = (await view.locator('[data-move-face="B"]').boundingBox())!
+    const x = a.x + a.width / 2
+    const y = a.y + a.height / 2
+    const dx = x - b.x - b.width / 2
+    const dy = y - b.y - b.height / 2
+    /** pixels 为沿手柄投影轴的一次跳动，不插入中间事件 */
+    async function push(pixels: number) {
+      const k = pixels / Math.hypot(dx, dy)
+      await page.mouse.move(x + dx * k, y + dy * k)
+    }
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await push(100)
+    await expect(status).toContainText('0.800 m')
+    await expect(page.locator('[data-conflict-node-id="obstacle"]')).toBeVisible()
+    const stopped = (await wall.getAttribute('d'))!
+    expect(stopped).not.toBe(original)
+    await push(130)
+    await expect(wall).toHaveAttribute('d', stopped)
+    if (view === plan) {
+      await page.mouse.up()
+      await expect(wall).toHaveAttribute('d', original)
+      await expect(undo).toBeDisabled()
+    } else {
+      await push(8)
+      await expect(status).toContainText('松手确认')
+      const safe = (await wall.getAttribute('d'))!
+      expect(safe).not.toBe(stopped)
+      await page.mouse.up()
+      await expect(wall).toHaveAttribute('d', safe)
+      await undo.click()
+      await expect(wall).toHaveAttribute('d', original)
+      await page.getByRole('button', { name: '重做', exact: true }).click()
+      await expect(wall).toHaveAttribute('d', safe)
+    }
+  }
+})
+
 /** page 在整墙 AD 上拖动支墙 CB，核对两侧抓点、接缝和最终写入的原墙身份 */
 test('S3-C4 墙身接入后双视口沿轴滑动，整墙只更新收口', async ({ page }) => {
   const plan = await openMergeScene(page, {
@@ -2148,7 +2202,13 @@ test('S3-A3 等高直角推墙同步预览，取消和撤销恢复两面墙', as
   await expect(linked).toHaveAttribute('d', neighbor)
   await expect.poll(cornerPixels).toBe(before)
   await push(plan, 'A', 170)
-  await expect(page.getByRole('status').filter({ hasText: '越过邻墙远端' })).toBeVisible()
+  /* C7 先到达直角净长边界，继续越过邻墙远端也保留同一组轮廓 */
+  await expect(status).toContainText('3.800 m · 当前位移无法保持完整直角')
+  const boundary = await main.getAttribute('d')
+  expect(boundary).not.toBe(original)
+  await page.mouse.move(350, 690)
+  await expect(status).toContainText('3.800 m')
+  await expect(main).toHaveAttribute('d', boundary!)
   await page.mouse.up()
   await expect(main).toHaveAttribute('d', original)
   await expect(linked).toHaveAttribute('d', neighbor)
@@ -2193,13 +2253,13 @@ test('S3-A3 等高直角推墙同步预览，取消和撤销恢复两面墙', as
   await expect(linked).toHaveAttribute('d', neighbor)
   await expect(page.getByRole('button', { name: '重做', exact: true })).toBeEnabled()
 
-  /* 在邻墙延长线上摆放障碍，主墙越过障碍后仍须阻止邻墙穿透 */
+  /* 在邻墙延长线上摆放障碍，主墙先接触时整组停在障碍前 */
   await page.getByRole('button', { name: '放置 Box' }).click()
   await plan.click({ position: { x: 355, y: 396 } })
   await page.keyboard.press('Escape')
   await plan.click(select)
   await push(plan, 'B', 96)
-  await expect(status).toContainText('邻墙受阻')
+  await expect(status).toContainText('主墙受阻')
   await page.mouse.up()
   await expect(main).toHaveAttribute('d', original)
   await expect(linked).toHaveAttribute('d', neighbor)
@@ -3668,10 +3728,10 @@ for (const shape of ['L', 'U', '矩形'] as const) {
     expect(original).toHaveLength(closed ? 4 : shape === 'L' ? 2 : 3)
     await expect(scene.locator('[data-resize-face="B"]')).toBeVisible()
     const canvas = (await scene.locator('canvas').first().boundingBox())!
-    /** 默认相机下截取右侧接缝，避开属性栏、圆点和箭头，比较拖动、取消与正式重绘 */
+    /** 仅截图时隐藏属性面板，松手后恢复的限制说明会遮住右侧接缝，仍按相同区域逐像素比较 */
     async function cornerPixels() {
       const clip = { x: canvas.x + canvas.width / 2 + 63, y: canvas.y + canvas.height / 2 - 57, width: 22, height: 38 }
-      return (await page.screenshot({ clip })).toString('base64')
+      return (await page.screenshot({ clip, style: '[data-inspector-node-id] { visibility: hidden !important }' })).toString('base64')
     }
     const before = await cornerPixels()
     for (const view of [plan, scene]) {
@@ -3822,7 +3882,10 @@ test('交叉的对角墙可逐段选中，另一半不跟随高亮', async ({ pa
       const id = await selected.getAttribute('data-plan-node-id')
       expect(id).toBeTruthy()
       await expect(plan.locator('[data-wall-selection]')).toHaveAttribute('data-wall-selection', id!)
-      await expect(page.locator('[data-inspector-node-id]')).toContainText('连接墙暂不支持独立编辑')
+      const panel = page.locator('[data-inspector-node-id]')
+      await expect(panel).toContainText('接点有多条贯通轴，无法唯一确定滑动方向')
+      await expect(panel).toContainText('多墙转角没有可滑动的贯通轴')
+      await expect(page.getByRole('button', { name: '移动', exact: true })).toBeDisabled()
       ids.add(id!)
     }
   }

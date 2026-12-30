@@ -1,5 +1,5 @@
 /** 验证单墙弧线、固定端弯曲候选与直弧、弧弧接角轮廓 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -277,10 +277,11 @@ test('C5 等高斜接、远端续接与 T 接开放，拒绝挂载和隐式断�
     { height: 2 },
     { start: [4, 1e-9] },
     { start: [2, 0] },
-    { end: [5, 0] },
   ] satisfies Partial<WallNode>[])
     expect(prepareCorner(main, { ...side, ...change }).status).toBe('invalid')
   expect(prepareCorner(main, { ...side, end: [5, 3] }).status).toBe('ready')
+  /* C7 异厚共线切段保留两侧平端，允许准备改弯，实际弓高仍须核对接缝 */
+  expect(prepareCorner(main, { ...side, end: [5, 0] }).status).toBe('ready')
   /* 分别在主墙另一端、公共角和邻墙远端续接第三面墙 */
   for (const [start, end] of [
     [main.start, [0, 3]],

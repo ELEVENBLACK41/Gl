@@ -1,5 +1,5 @@
 /** 从最新正式快照复核编辑意图，确认后只发布一次 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   createWallCurveValidator,
@@ -476,19 +476,22 @@ export function createEditorOperations(
     if (validator.status !== 'ready') return
     const [x, z] = validator.center
     const node: PlacementNode = { ...snapshot.nodes[wallId]!, position: [x, 0, z] }
+    const blocked = new WeakSet<PlacementNode>()
     return {
       node,
       /** point 已按网格模式处理，alignmentMode 决定对齐线是否修正墙心 */
       evaluateMove(point: PlanPoint, alignmentMode?: FloorAlignmentMode) {
-        const result = validator.validateAt(point, alignmentMode)
+        const result = validator.constrainAt(point, alignmentMode)
         const candidate: PlacementNode = {
           ...result.candidate,
           position: [result.center[0], 0, result.center[1]],
         }
+        if (result.status !== 'clear') blocked.add(candidate)
         return { candidate, result }
       },
       /** candidate 来自最后一次取点，只用锚点复核，不把草稿字段写入文档 */
       commit(candidate: PlacementNode) {
+        if (blocked.has(candidate)) return '平移路径受阻，请回到可行位置'
         const [targetX, , targetZ] = candidate.position
         return commitWallMove(snapshot, wallId, [targetX, targetZ])
           ? null

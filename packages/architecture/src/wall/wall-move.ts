@@ -1,7 +1,8 @@
 /** 规划等高直墙与弧墙的法向推移，复核接角、新增接点与整组占用 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
+  createSegmentRangeQuery,
   type FloorPlanPoint,
   type FloorPlanPolygon,
   getAxisAlignedBounds,
@@ -29,6 +30,7 @@ import {
   getWallCorner,
   getWallIndependence,
   hasShortPart,
+  indexWallChain,
   wallJunctionTolerance,
   wallOutlinesTouch,
 } from './wall-junctions.js'
@@ -518,7 +520,7 @@ export function prepareWallCornerMove(
   /** distance 为当前帧总位移，所有墙组共用无效输入和回原位判定 */
   function plan(distance: number):
     | { status: 'unchanged' }
-    | { status: 'invalid'; reason: string }
+    | { status: 'invalid'; reason: string; transition?: boolean }
     | {
         status: 'candidate'
         replacements: [WallNode, ...WallNode[]]
@@ -554,7 +556,8 @@ export function prepareWallCornerMove(
         (!flush && !fitsCorner(Math.abs(offset), wall.thickness)) ||
         !fitsCorner(getWallGeometry(moved)!.length, wall.thickness)
       )
-        return { status: 'invalid', reason: '连接墙过短，无法保持完整接角' }
+        return { status: 'invalid', reason: '连接墙过短，无法保持完整接角',
+          transition: !flush && !fitsCorner(Math.abs(offset), wall.thickness) }
       return {
         ...result,
         additions,
@@ -600,7 +603,16 @@ export function prepareWallCornerMove(
       if ((curved || bounds.footprint?.arcBand) && snapshot.nodes[nodeId]?.type === wall.type)
         planarArcs.set(nodeId, { ...bounds, y: [0, 1] })
     }
-    return { obstacles, planarArcs }
+    /* 大步拖动可能多次复核同一组障碍。按实际墙带范围筛占用，中心线接点独立复用固定链索引 */
+    const query = obstacles.length > 32 ? createSegmentRangeQuery(obstacles.map(
+      /** item 的范围包含弧带与真实接角，序号保留同层冲突提示顺序 */ (item, order) => ({
+        start: [item.bounds.x[0], item.bounds.z[0]] as const,
+        end: [item.bounds.x[1], item.bounds.z[1]] as const,
+        item, order,
+      }),
+    )) : undefined
+    const walls = otherWalls.length > 32 ? indexWallChain(otherWalls, footprints) : undefined
+    return { obstacles, planarArcs, query, walls }
   }
 
   /** distance 是本次总位移，整组候选先一起收口，冲突时仍提供真实轮廓供预览 */
@@ -684,7 +696,7 @@ export function prepareWallCornerMove(
     }
 
     occupancy ??= collectObstacles()
-    const { obstacles, planarArcs } = occupancy
+    const { obstacles, planarArcs, query, walls } = occupancy
     const preview = {
       replacements,
       affected,
@@ -706,7 +718,8 @@ export function prepareWallCornerMove(
         }
       }
       const previous = footprints.get(candidate.id)
-      const relation = getWallIndependence(candidate, external, footprints)
+      const contacts = walls ? new Map([[wall.parentId, walls.candidates(candidate)]]) : external
+      const relation = getWallIndependence(candidate, contacts, footprints)
       const contact = relation.connectedWallIds[0]
       if (contact !== undefined)
         return {
@@ -730,7 +743,11 @@ export function prepareWallCornerMove(
         groupBounds.push(planar)
       }
       let nominal: ReturnType<typeof getWallCurveFootprint>
-      for (const obstacle of obstacles) {
+      const nearby = query ? query({
+        start: [bounds.x[0], bounds.z[0]], end: [bounds.x[1], bounds.z[1]],
+      }, wallJunctionTolerance).sort(/** 多个冲突仍按正式顺序报告 */ (a, b) => a.order - b.order)
+        .map(/** 取出原始三维范围 */ ({ item }) => item) : obstacles
+      for (const obstacle of nearby) {
         const arc = planarArcs.get(obstacle.nodeId)
         let contact = false
         if (arc && footprint.arcBand && !footprint.joinedWallIds?.has(obstacle.nodeId)) {

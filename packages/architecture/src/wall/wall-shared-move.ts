@@ -1,5 +1,5 @@
 /** 识别整边共墙两侧的多边形及已分段的矩形闭环，按原墙身份规划整组推移 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -397,10 +397,10 @@ export function prepareWallSegmentMove(
     else previewOnly.unshift({ ...shared })
     if (reuse && short) replacements.push({ ...short, [shortStart ? 'start' : 'end']: next })
     if (hasShortPart(addition ? [addition, ...replacements] : replacements))
-      return { status: 'invalid' as const, reason: '错台推移后余段不足 1 厘米' }
+      return { status: 'invalid' as const, reason: '错台推移后余段不足 1 厘米', transition: !flush && Math.abs(offset) < 0.01 }
     /* 外凸时短墙直角接主墙，内收时直角接另一侧固定臂 */
     if (!flush && Math.abs(offset) < (inward ? aligned : wall).thickness - wallJunctionTolerance)
-      return { status: 'invalid' as const, reason: '连接墙过短，无法保持完整直角' }
+      return { status: 'invalid' as const, reason: '连接墙过短，无法保持完整直角', transition: true }
     return { status: 'candidate' as const, replacements, addition, deletionId, previewOnly }
   }
   return { status: 'ready' as const, neighbors, fixed, plan, whole: true, segment: true, alignment }

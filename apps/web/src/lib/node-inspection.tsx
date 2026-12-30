@@ -1,8 +1,9 @@
 /** 为宿主注册的构件提供属性编辑、量测和双视口标记 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   collectWallSnapTargets,
+  createWallDragLimit,
   createWallEndpointValidator,
   createWallMoveValidator,
   type createWallThicknessValidator,
@@ -10,6 +11,7 @@ import {
   prepareWallActions,
   type prepareWallCornerMove,
   type prepareWallJointMove,
+  type WallDragBlock,
   type WallNode,
   WallNodeSchema,
 } from '@gl/architecture'
@@ -406,6 +408,14 @@ type WallDisplay = {
   stroke?: string
 }
 
+/** display 只包含安全位置的整组轮廓，blocked 保留首次触碰对象和原因，不把越界位置交给视口 */
+function showBoundary(display: WallDisplay, blocked?: WallDragBlock): WallDisplay {
+  if (!blocked) return display
+  const conflictId = blocked.status === 'conflict' ? blocked.nodeId : undefined
+  const reason = blocked.reason ?? `与同层构件重叠（ID 尾号 ${conflictId?.slice(-8)}），请回拖`
+  return { ...display, conflictId, reason, stroke: 'var(--editor-site-invalid)' }
+}
+
 /** source 提供本次墙体编辑的唯一显示结果，render 只刷新当前视口的墙或读数 */
 function WallPreview({
   source,
@@ -441,7 +451,7 @@ function createCornerResize(
   thickness:
     | {
         neighbors: WallNode[]
-        preview: (face: 'A' | 'B', distance: number) => WallDisplay
+        preview: (face: 'A' | 'B') => (distance: number) => WallDisplay
         commit: (face: 'A' | 'B', distance: number) => boolean
         numeric?: {
           initial: number
@@ -464,53 +474,58 @@ function createCornerResize(
   const source = createFaceResize<WallDisplay>(
     initial,
     /** face 只影响调厚方向，action 在按下时锁定，distance 始终沿原墙 A 面法向 */
-    (face, action) => (distance) => {
-      if (action === 'resize') return thickness!.preview(face, distance)
-      const result = corner!.validate(distance)
-      if (result.status === 'unchanged') return initial
-      if (result.status === 'invalid') return { ...initial, reason: result.reason }
-      const [node, ...affected] = result.affected
-      /* 收段会改变替换列表，按原 ID 恢复面板与联动订阅顺序 */
-      const linked = corner!.segment
-        ? corner!.neighbors
-            .filter(/** 待删节点另行隐藏 */ (side) => !result.deletionIds.includes(side.id))
-            .map(
-              /** 按原墙身份匹配本帧轮廓 */ (side) =>
-                affected.find(/** item 是当前接角候选 */ (item) => item.id === side.id)!,
-            )
-        : affected
-      const bridge = result.additions.map(
-        /** 两侧视口按临时 ID 取同一轮的连接墙轮廓 */ (node) => ({
-          node,
-          footprint: result.footprints.get(node.id)!,
-        }),
-      )
-      const footprint = result.footprints.get(node.id)
-      const selection = getWallSelection(node, footprint, corner!.segment ? undefined : ids)
-      if (!selection) return { ...initial, reason: '无法计算接角尺寸' }
-      const conflict = result.status === 'conflict' ? result : undefined
-      const blockedBridge = bridge.some(
-        /** 任一端受阻都取消整组提交 */ (item) => item.node.id === conflict?.wallId,
-      )
-      const reason = conflict
-        ? `${conflict.wallId === node.id ? '主墙' : blockedBridge ? '连接墙' : '邻墙'}受阻 · ${conflict.reason}，请回拖`
-        : undefined
-      return {
-        node,
-        selection,
-        footprint,
-        bridge,
-        deletionIds: result.deletionIds,
-        distance,
-        reason,
-        conflictId: conflict?.nodeId,
-        linked: linked.map(
-          /** side 和主墙使用同一轮接角轮廓 */ (side) => ({
-            node: side,
-            footprint: result.footprints.get(side.id),
-            stroke: reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)',
+    (face, action) => {
+      if (action === 'resize') return thickness!.preview(face)
+      const push = corner!
+      const limit = createWallDragLimit(0, wall.thickness, push.validate, push.alignment)
+      /** request 为吸附后的位移，distance 只量取实际显示的可行距离 */
+      return (request) => {
+        const { result, value: distance, blocked } = limit(request)
+        if (result.status === 'unchanged') return showBoundary(initial, blocked)
+        if (result.status === 'invalid') return { ...initial, reason: result.reason }
+        const [node, ...affected] = result.affected
+        /* 收段会改变替换列表，按原 ID 恢复面板与联动订阅顺序 */
+        const linked = push.segment
+          ? push.neighbors
+              .filter(/** 待删节点另行隐藏 */ (side) => !result.deletionIds.includes(side.id))
+              .map(
+                /** 按原墙身份匹配本帧轮廓 */ (side) =>
+                  affected.find(/** item 是当前接角候选 */ (item) => item.id === side.id)!,
+              )
+          : affected
+        const bridge = result.additions.map(
+          /** 两侧视口按临时 ID 取同一轮的连接墙轮廓 */ (node) => ({
+            node,
+            footprint: result.footprints.get(node.id)!,
           }),
-        ),
+        )
+        const footprint = result.footprints.get(node.id)
+        const selection = getWallSelection(node, footprint, push.segment ? undefined : ids)
+        if (!selection) return { ...initial, reason: '无法计算接角尺寸' }
+        const conflict = blocked?.status === 'conflict' ? blocked : undefined
+        const blockedBridge = bridge.some(
+          /** 任一端受阻都取消整组提交 */ (item) => item.node.id === conflict?.wallId,
+        )
+        const reason = conflict
+          ? `${conflict.wallId === node.id ? '主墙' : blockedBridge ? '连接墙' : '邻墙'}受阻 · ${conflict.reason}，请回拖`
+          : blocked?.reason
+        return {
+          node,
+          selection,
+          footprint,
+          bridge,
+          deletionIds: result.deletionIds,
+          distance,
+          reason,
+          conflictId: conflict?.nodeId,
+          linked: linked.map(
+            /** side 和主墙使用同一轮接角轮廓 */ (side) => ({
+              node: side,
+              footprint: result.footprints.get(side.id),
+              stroke: reason ? 'var(--editor-site-invalid)' : 'var(--editor-node-hover)',
+            }),
+          ),
+        }
       }
     },
     /** 按 action 复核最终 distance，调厚保留抓取面 face */ (face, distance, action) =>
@@ -520,6 +535,7 @@ function createCornerResize(
     /** endpoint 绑定原公共端，拖动时排除所有活动墙，不吸回旧角或自动拆墙 */
     (endpoint) => {
       const joint = joints[endpoint]!
+      const limit = createWallDragLimit(wall[endpoint] as PlanPoint, wall.thickness, joint.validate)
       /** point 为楼层落点，mode 与 step 取当前档位，free 只关闭吸附 */
       return (point, { mode, step }, free) => {
         const origin = wall[endpoint]
@@ -536,17 +552,17 @@ function createCornerResize(
           lines ? 'snap' : 'reference',
         )
         const target: PlanPoint = [raw[0] + alignment.offset[0], raw[1] + alignment.offset[1]]
+        const { result, blocked } = limit(target)
         return {
           /** 同帧发布全部活动端和受影响的远端收口 */
           preview() {
-            const result = joint.validate(target)
-            if (result.status === 'unchanged') return initial
+            if (result.status === 'unchanged') return showBoundary(initial, blocked)
             if (result.status === 'invalid') return { ...initial, reason: result.reason }
             const [node, ...peers] = result.replacements
             const footprint = result.footprints.get(node.id)
             const selection = getWallSelection(node, footprint, ids)
             if (!selection) return { ...initial, reason: '无法计算公共角尺寸' }
-            const conflict = result.status === 'conflict' ? result : undefined
+            const conflict = blocked?.status === 'conflict' ? blocked : undefined
             const jointPreview = new Map<string, ReturnType<MeshPreviewSource['getSnapshot']>>()
             for (const other of joint.related) {
               if (!result.changed.has(other.id)) continue
@@ -570,8 +586,8 @@ function createCornerResize(
               selection,
               jointPreview,
               linked: peers.map(/** side 与主墙共用同一落点 */ (side) => ({ node: side })),
-              guides: joint.sliding ? undefined : alignment.guides,
-              grid: grid && !joint.sliding ? { point: target, step } : undefined,
+              guides: joint.sliding || blocked ? undefined : alignment.guides,
+              grid: grid && !joint.sliding && !blocked ? { point: target, step } : undefined,
               snapLabel: joint.sliding
                 ? '公共角 · 沿贯通轴滑动'
                 : grid
@@ -579,13 +595,13 @@ function createCornerResize(
                   : lines
                     ? '公共角 · 对齐线'
                     : '公共角 · 自由',
-              reason: conflict?.reason,
+              reason: blocked?.reason,
               conflictId: conflict?.nodeId,
             }
           },
           /** 松手按最终位置重新验证整组 */
           confirm() {
-            operations.commitWallJointMove(levels.snapshot, wall.id, endpoint, target)
+            if (!blocked) operations.commitWallJointMove(levels.snapshot, wall.id, endpoint, target)
           },
         }
       }
@@ -680,20 +696,16 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
   function commitThickness(face: 'A' | 'B', distance: number) {
     return operations.commitWallThickness(levels.snapshot, node.id, face, thicknessDelta(distance))
   }
-  /** face 固定抓取面，move 决定沿法向平移还是对称调厚，两个视口共用一次准备 */
-  function prepare(face: 'A' | 'B', move: boolean) {
-    if (move) {
-      const validator = createWallMoveValidator(node.id, levels.snapshot, levels.registry)
-      return /** distance 沿 A 面法向为正 */ (distance: number) =>
-        validator.status === 'ready' ? validator.validate(distance) : validator
-    }
-    return /** distance 投影回楼层坐标 */ (distance: number) =>
-      validator.status === 'ready' ? validator.validate(face, thicknessDelta(distance)) : validator
+  /** 独立推墙按本次按下的正式快照准备校验和行程，取消时随会话释放 */
+  function prepare() {
+    const move = createWallMoveValidator(node.id, levels.snapshot, levels.registry)
+    return move.status === 'ready' ? move.constrain :
+      /** 原快照已不满足独立编辑条件时只提供限制提示 */ () => ({ result: move, value: 0, blocked: move })
   }
 
   /** result 是同层校验后的候选，几何无效时保留原墙，能绘制的冲突墙仍显示实际位置 */
   function preview(
-    result: ReturnType<ReturnType<typeof prepare>> | { status: 'clear'; candidate: typeof wall },
+    result: ReturnType<ReturnType<typeof prepare>>['result'] | { status: 'clear'; candidate: typeof wall },
   ): WallDisplay {
     if (result.status === 'unchanged') return initial
     if (result.status === 'invalid' && !('candidate' in result))
@@ -760,9 +772,14 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               operations.commitWallThickness(levels.snapshot, node.id, value),
           }
         : undefined,
-      /** face 与 distance 只改变主墙厚度，邻墙按原节点身份订阅同一批轮廓 */
-      preview(face: 'A' | 'B', distance: number): WallDisplay {
-        return showThickness(validate(face, thicknessDelta(distance)))
+      /** face 绑定抓取侧，调厚手柄只限制指针位移，精确输入仍使用 validateValue */
+      preview(face: 'A' | 'B') {
+        const limit = createWallDragLimit(0, wall.thickness, /** distance 投影回楼层坐标 */ (distance: number) =>
+          validate(face, thicknessDelta(distance)))
+        return /** distance 是手柄总位移 */ (distance: number) => {
+          const { result, blocked } = limit(distance)
+          return showBoundary(showThickness(result), blocked)
+        }
       },
     }
   }
@@ -852,13 +869,12 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
         initial,
         /** face 与 action 按下时固定，整次手势共用快照和起点 */
         (face, action) => {
-          const validate = prepare(face, action === 'move')
+          if (action === 'resize') return settings!.preview(face)
+          const limit = prepare()
           /** distance 为沿墙体 A 面法向的总位移，不叠加上一帧变化 */
           return (distance) => {
-            return {
-              ...preview(validate(distance)),
-              distance: action === 'move' ? distance : undefined,
-            }
+            const limited = limit(distance)
+            return showBoundary({ ...preview(limited.result), distance: limited.value }, limited.blocked)
           }
         },
         /** face 和 distance 沿用预览法向，action 指定松手复核的操作 */
@@ -904,16 +920,16 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
             )
             const [dx, dz] = alignment.offset
             const target: PlanPoint = [raw[0] + dx, raw[1] + dz]
+            const { result, blocked } = validator.status === 'ready'
+              ? validator.constrain(target, !!joined) : { result: validator, blocked: validator }
             return {
               /** 拖动帧只生成显示结果，复用按下时准备的校验器 */
               preview() {
-                const result =
-                  validator.status === 'ready' ? validator.validate(target, !!joined) : validator
                 return {
-                  ...preview(result),
-                  cursor: joined ? cursor : undefined,
-                  guides: joined ? undefined : alignment.guides,
-                  grid: grid && !atOrigin && !joined ? { point: target, step } : undefined,
+                  ...showBoundary(preview(result), blocked),
+                  cursor: joined && !blocked ? cursor : undefined,
+                  guides: joined || blocked ? undefined : alignment.guides,
+                  grid: grid && !atOrigin && !joined && !blocked ? { point: target, step } : undefined,
                   snapLabel:
                     'splitCount' in result && result.splitCount
                       ? `将分段 ${result.splitCount} 面墙`
@@ -928,7 +944,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
               },
               /** 松手只交付最终落点，由宿主按最新快照校验 */
               confirm() {
-                operations.commitWallEndpoint(levels.snapshot, node.id, endpoint, target, !!joined)
+                if (!blocked) operations.commitWallEndpoint(levels.snapshot, node.id, endpoint, target, !!joined)
               },
             }
           }
