@@ -207,7 +207,7 @@ function prepareCorner(...nodes: SceneSnapshot['nodes'][string][]) {
   const registry = new NodeRegistry()
   registry.register(wallDefinition)
   const snapshot: SceneSnapshot = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     units: 'meters',
     rootNodeIds: [],
     nodes: Object.fromEntries(nodes.map(/** node 保留原引用 */ (node) => [node.id, node])),

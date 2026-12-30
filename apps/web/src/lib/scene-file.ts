@@ -1,7 +1,7 @@
 /** 读写正式场景 JSON，复用节点迁移和 Store 的完整文档校验 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
-import { wallDefinition } from '@gl/architecture'
+import { roomDefinition, wallDefinition } from '@gl/architecture'
 import { createSceneStore, type NodeRegistry, type SceneSnapshot } from '@gl/core'
 import { type SceneDocument, SceneDocumentSchema } from '@gl/core/schema'
 import { migrateBoxNodes } from '@gl/nodes'
@@ -13,16 +13,27 @@ export function serializeSceneFile(snapshot: SceneSnapshot) {
 
 /** document 为待加载的场景，先识别版本再迁移，registry 负责在独立 Store 中完整校验 */
 export function loadSceneDocument(
-  document: SceneDocument | (Omit<SceneDocument, 'schemaVersion'> & { schemaVersion: 1 }),
+  document: SceneDocument | (Omit<SceneDocument, 'schemaVersion'> & { schemaVersion: 1 | 2 }),
   registry: NodeRegistry,
 ) {
   const schemaVersion = SceneDocumentSchema.shape.schemaVersion.value
-  if (document?.schemaVersion !== 1 && document?.schemaVersion !== schemaVersion)
+  if (
+    document?.schemaVersion !== 1 &&
+    document?.schemaVersion !== 2 &&
+    document?.schemaVersion !== schemaVersion
+  )
     throw new Error('缺少场景版本或版本不受支持')
-  if (document.schemaVersion === 1) {
-    /* v1 墙没有弓高语义，同名扩展即使为零也不能在升级时占用 */
+  if (document.schemaVersion !== schemaVersion) {
+    /* 旧墙原样保留，不能从闭环猜测房间身份，也不能把旧版本的未知类型直接解释为正式房间 */
     for (const [id, node] of Object.entries(document.nodes ?? {})) {
-      if (node?.type === wallDefinition.type && Object.hasOwn(node, 'curveOffset'))
+      if (node?.type === roomDefinition.type)
+        throw new Error(`nodes.${id}.type · 旧版场景不支持 Room 节点`)
+      /* v1 墙没有弓高语义，同名扩展即使为零也不能在升级时占用 */
+      if (
+        document.schemaVersion === 1 &&
+        node?.type === wallDefinition.type &&
+        Object.hasOwn(node, 'curveOffset')
+      )
         throw new Error(`nodes.${id}.curveOffset · v1 墙体扩展字段与弓高冲突，请先重命名该字段`)
     }
   }

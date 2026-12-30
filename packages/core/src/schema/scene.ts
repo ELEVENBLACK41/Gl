@@ -1,5 +1,5 @@
 /** 定义当前正式场景的版本、节点索引和根列表结构 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import { z } from "zod";
 import { type BaseNode, BaseNodeSchema } from "./base.js";
@@ -18,7 +18,7 @@ const SceneNodeSchema: z.ZodType<SceneNode, SceneNode> = BaseNodeSchema.catchall
  */
 export const SceneDocumentSchema = z.strictObject({
   /* 文件格式版本，用于识别兼容性和后续迁移，不表示编辑次数 */
-  schemaVersion: z.literal(2),
+  schemaVersion: z.literal(3),
   /* 所有长度统一使用米，构件参数沿用此单位 */
   units: z.literal("meters"),
   /* 按节点 ID 索引；保留具体构件的扩展字段，避免解析时丢失参数 */

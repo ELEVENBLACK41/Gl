@@ -27,7 +27,12 @@ export function getRoomAdjacencies(rooms: readonly RoomBoundary[]) {
       side.sort(/** a、b 已统一为从原墙起点量取的递增区间 */ (a, b) => a.start - b.start)
       for (let i = 1; i < side.length; i++) {
         if (side[i]!.start < side[i - 1]!.end)
-          return { status: 'invalid' as const, wallId, reason: '房间边界占用了同一墙侧的重叠区间' }
+          return {
+            status: 'invalid' as const,
+            wallId,
+            room: side[i]!.room,
+            reason: '房间边界占用了同一墙侧的重叠区间',
+          }
       }
     }
     /* 两侧各自无重叠，先结束的一侧前进，长边可以连续对应多间短边房间 */

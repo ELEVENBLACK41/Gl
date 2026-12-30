@@ -2,7 +2,7 @@
 
 # 0006 房间身份、边界与空间派生
 
-**已采用 · M5-0 设计完成，功能待实施**　基线 `2fa1421`。延续 [ADR 0003 的归属关系](./0003-campus-editor-architecture.md)、[ADR 0004 的顺序](./0004-editor-delivery-order.md)和[文件架构约定](../文件架构约定.md)。垂直范围沿用 [ADR 0005 提案](./0005-building-levels-and-vertical-space.md)的单层限制。逐轮范围及图例见 [M5 实施计划](../plans/M5%20房间模型与空间边界实施计划（正在进行）.md)
+**已采用 · M5-2a 已完成数据与校验，建房和显示待实施**　基线 `2fa1421`。延续 [ADR 0003 的归属关系](./0003-campus-editor-architecture.md)、[ADR 0004 的顺序](./0004-editor-delivery-order.md)和[文件架构约定](../文件架构约定.md)。垂直范围沿用 [ADR 0005 提案](./0005-building-levels-and-vertical-space.md)的单层限制。逐轮范围及图例见 [M5 实施计划](../plans/M5%20房间模型与空间边界实施计划（正在进行）.md)
 
 **决定**　Room 记录用户认可的空间、边界关系和表面意图，Wall 记录可共用的实体。两者同属 Level。墙网能找出闭环，只有建房操作才能授予持久身份。新建普通房间时自动提供地板、天花、编号和夜间照明。已有手绘墙保持可编辑，旧档打开时不自动认领
 
@@ -39,7 +39,7 @@
 | 对象 | 正式保存与写入者 | 从正式值或同一份草稿派生 |
 | --- | --- | --- |
 | Level | 原有楼栋归属、标高及可选层高 | 同栋基准与当前绘墙高度 |
-| Room | 拟用 `architecture:room`。继承 `id/type/parentId`，父级为 Level。建筑命令写 `number`、可选 `name`、围合状态、有效边界、地面与顶棚意图、可选饰面覆盖 | 标签、色点、内部锚点、净轮廓、面积、净距、相邻空间、照明位置 |
+| Room | [`architecture:room`](../../packages/architecture/src/room/schema.ts)。继承 `id/type/parentId`，父级为 Level。建筑命令写 `number`、可选 `name`、围合状态、有效边界、地面与顶棚意图、可选饰面覆盖 | 标签、色点、内部锚点、净轮廓、面积、净距、相邻空间、照明位置 |
 | 逻辑边 | 有序环里的稳定 `edgeId` 与有序区间列表。每个区间只存 `wallId/from/to`，由同一建筑命令维护 | 方向、墙侧、端点、长度、切向、邻接。临时接点和索引不进 JSON |
 | Wall | 沿用 [WallNode](../../packages/architecture/src/wall/schema.ts) 的正式 ID、中心线、弓高、厚度、高度与饰面。关联墙仍归 Level，坐标只写这一份 | 接角、墙带、命中面、实际占用与洞口网格 |
 | 地面及天花 | Room 保存局部完成面与顶棚下表面高度、必要的材料选择。每个表面以 `(roomId, floor)` 或 `(roomId, ceiling)` 稳定寻址 | 几何、UV、材质实例随边界派生。未来有独立支承、厚度或跨房编辑需求时再引入 Level 下的结构板节点 |
@@ -89,7 +89,7 @@
 - **预览**　宿主提供正式快照、注册表、楼层和操作意图。建筑包先规划墙变更，再在同一候选上求边界、净区和关联对象。临时 ID 只在手势内有效。编辑会话持一份结果，2D 和 3D 同步消费，禁止在组件订阅中补写房间
 - **确认**　[绘制](../../apps/web/src/lib/editor-operations.ts#L233-L265)、调厚、移墙、端点、公共角、改弯、切割、合并和收段都须覆盖，不能只改绘制入口。复核源快照及工作层，按最终输入重新求解和检查受影响构件的碰撞。正式 ID 分配后替换全部临时引用。通过 [applyNodeChanges](../../packages/core/src/store/scene-store.ts#L130-L187) 一次提交增、改、删。无变化、过期、取消或冲突均零发布，不破坏重做分支
 - **校验**　Schema 只管字段。Store 加载与正式提交共用 [validateSceneDocument](../../packages/core/src/validation/scene-document.ts)。core 继续验证通用关系。单节点归属走 `validateRelations`。宿主在[现有注册入口](../../apps/web/src/lib/scene-registry.ts)组合 `validateBuildingDocument` 与建筑包提供的房间校验，在同一候选上按层检查编号、环、墙侧、引用、净区和重复认领。对正式闭合房间，加载和提交均要求局部地面为 0、顶棚下表面为正且与每段实际围护墙顶齐平，校验基于已保存的局部高度，不用当前层高改写。失围记录没有有效环。校验只读，不分配身份，不在每个节点重复扫描整层
-- **文件**　目前[场景格式](../../packages/core/src/schema/scene.ts)为 v2。[加载入口](../../apps/web/src/lib/scene-file.ts)只接受 v1 和当前版。首个持久 Room 随下一可用版本发布，按当前基线为 v3。显式保留 v1 与 v2 分支、Box 迁移和 v1 弓高冲突保护，旧墙原样迁移、零自动认领。保留合法扩展并拒绝未知版本、字段冲突、断引用和重复编号，报告路径。候选独立验证通过后才替换会话。导出再打开不重新配号、认领或创建表面
+- **文件**　M5-2a 将[场景格式](../../packages/core/src/schema/scene.ts)升级到 v3。[加载入口](../../apps/web/src/lib/scene-file.ts)接受 v1、v2 和 v3，保留 Box 迁移和 v1 弓高冲突保护，旧墙原样迁移、零自动认领。保留合法扩展并拒绝未知版本、字段冲突、断引用和重复编号，报告路径。候选独立验证通过后才替换会话。导出再打开不重新配号、认领或创建表面
 - **计算**　按快照、注册表、楼层复用[正式墙带与分组](../../packages/core/src/placement/floor-context.ts)。由建筑包建立墙 ID 到房间区间的反向索引。移动同时检查新旧包围范围、接点、关联面和空间相交的孤立内墙，不能只查直接邻居。首轮以受影响层全量求解作正确性基准。拖动复用手势上下文，局部结果与全量比对，遇分区变化扩大到受影响连通域或楼层，确认时仍完整校验。静止帧、镜头、改名、日夜或选中不触发追面
 - **渲染接口**　[buildFloorPlans](../../packages/core/src/registry/types.ts) 只能收到同类节点，单个 Room 无法独立计算邻墙。由宿主把同快照的建筑派生结果按 ID 交给[显示注册](../../apps/web/src/lib/scene-renderers.ts)和编辑贡献。确需跨视口传递时仅补通用只读几何输入，不能让 viewer 导入建筑包，也不为显示往 Room 再存一份墙坐标。现有 [2D 注册](../../apps/web/src/lib/scene-renderers.ts#L39-L48)过滤缺少 `floorplan` 的定义，[平面渲染](../../packages/viewer-web/src/renderers/2D-renderer.tsx#L47-L62)缺省时回退单节点计算。注册须接纳显式的宿主几何贡献，区分“已解析为空”和“未提供”，前者绘制零个面且禁止回退。Room 和默认薄面不提供排他摆放体
 

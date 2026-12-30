@@ -32,7 +32,7 @@ test('H5 导出不含摆放草稿，导入失败或取消保留重做，成功�
   expect(file.suggestedFilename()).toBe('gl-scene.json')
   const buffer = await readFile(await file.path())
   const data = JSON.parse(buffer.toString())
-  expect(data.schemaVersion).toBe(2)
+  expect(data.schemaVersion).toBe(3)
   expect(
     Object.keys(data.nodes).filter(/** key 是节点 ID */ (key) => key.startsWith('box_')),
   ).toEqual([id])
@@ -53,7 +53,7 @@ test('H5 导出不含摆放草稿，导入失败或取消保留重做，成功�
   const alert = page.getByRole('region', { name: '场景文件' }).getByRole('alert')
   for (const [text, message] of [
     ['{', 'JSON 格式错误'],
-    [JSON.stringify({ ...data, schemaVersion: 3 }), '版本不受支持'],
+    [JSON.stringify({ ...data, schemaVersion: 4 }), '版本不受支持'],
     [
       JSON.stringify({
         ...data,
@@ -190,7 +190,7 @@ test('S3-5b 真实弧墙在双视口命中同一 ID，空弦不选墙', async ({
   await expect(info).toContainText('6.31 m')
   await expect(info).toContainText('6.56 m')
   const saved = await download()
-  expect(saved.schemaVersion).toBe(2)
+  expect(saved.schemaVersion).toBe(3)
   expect(saved.nodes[wall.id]).toEqual(wall)
   expect(saved.nodes[shallow.id]).toEqual(shallow)
 })

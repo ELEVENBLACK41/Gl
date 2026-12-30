@@ -218,7 +218,7 @@ test('H5 文件迁移后保留墙网、拓扑和扩展字段，新文档历史�
   expect(operations.commitTwoPointDrawing(rectangleTool, level, [4, 1], [7, 3])).toBeNull()
   const original = store.getState()
   const data = JSON.parse(serializeSceneFile(original))
-  expect(data.schemaVersion).toBe(2)
+  expect(data.schemaVersion).toBe(3)
   data.schemaVersion = 1
   expect(Object.keys(data).sort()).toEqual(['nodes', 'rootNodeIds', 'schemaVersion', 'units'])
   data.nodes.box_old = {
@@ -230,7 +230,7 @@ test('H5 文件迁移后保留墙网、拓扑和扩展字段，新文档历史�
     custom: { label: '上层' },
   }
   const loaded = openSceneFile(JSON.stringify(data), registry)
-  expect(loaded.getState().schemaVersion).toBe(2)
+  expect(loaded.getState().schemaVersion).toBe(3)
   expect(loaded.getState().nodes.box_old).toMatchObject({
     parentId: upper,
     custom: { label: '上层' },
@@ -251,6 +251,7 @@ test('v2 弧墙往返保留身份、弓高和扩展字段，非法更新不发�
   const wall = createWallNode({ parentId: level, start: [-2, 0], end: [2, 0], height: 3 })
   const input = {
     ...store.getState(),
+    schemaVersion: 2,
     nodes: { ...store.getState().nodes, [wall.id]: { ...wall, label: '外墙', curveOffset: 0.5 } },
   }
   const loaded = openSceneFile(JSON.stringify(input), registry)
@@ -296,7 +297,7 @@ test('v2 文件和正式提交都不允许弧墙接入墙网', /** 弧端续接�
   const before = store.getState()
   for (const other of [tangent, crossing, { ...tangent, curveOffset: 0.2 }, offsetArc]) {
     const nodes = { ...before.nodes, [arc.id]: arc, [other.id]: other }
-    const text = JSON.stringify({ ...before, nodes })
+    const text = JSON.stringify({ ...before, nodes, schemaVersion: 2 })
     expect(/** 走 H5 完整加载入口 */ () => openSceneFile(text, registry)).toThrow('独立弧墙')
     expect(store.addNodes([other, arc]).success).toBe(false)
     expect(store.getState()).toBe(before)
@@ -350,7 +351,7 @@ test('H5 拒绝坏 JSON、未来版本、未知类型、非法父链和坏拓扑
   expect(
     /** 未来版本不得套用当前迁移 */ () =>
       openSceneFile(
-        '{"schemaVersion":3,"nodes":{"bad":{"type":"primitive:box","topology":{}}}}',
+        '{"schemaVersion":4,"nodes":{"bad":{"type":"primitive:box","topology":{}}}}',
         registry,
       ),
   ).toThrow('版本')

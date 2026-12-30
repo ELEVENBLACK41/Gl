@@ -1,5 +1,5 @@
 /** 核对直墙和弧墙推移与直弧、弧弧公共角拖动的端点联动、真实接角与整组占用 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import {
   getAxisAlignedBounds,
@@ -51,7 +51,7 @@ function prepare(...walls: SceneSnapshot['nodes'][string][]) {
   )
   return prepareWallCornerMove(
     'main',
-    { schemaVersion: 2, units: 'meters', nodes, rootNodeIds: [] },
+    { schemaVersion: 3, units: 'meters', nodes, rootNodeIds: [] },
     registry,
   )
 }
@@ -567,7 +567,7 @@ function jointMove(endpoint: 'start' | 'end', ...walls: SceneSnapshot['nodes'][s
   return prepareWallJointMove(
     'main',
     endpoint,
-    { schemaVersion: 2, units: 'meters', nodes, rootNodeIds: [] },
+    { schemaVersion: 3, units: 'meters', nodes, rootNodeIds: [] },
     registry,
   )
 }
@@ -1051,7 +1051,7 @@ test('C5 异厚共墙开口仍可改弯，斜臂保留平推约束', /** 反转�
     /** group 按给定墙序准备一次固定端弯曲 */
     function bend(group: WallNode[]) {
       const nodes = Object.fromEntries(group.map(/** wall 保持正式 ID */ (wall) => [wall.id, wall]))
-      return createWallCurveValidator('main', { schemaVersion: 2, units: 'meters', nodes, rootNodeIds: [] }, registry)
+      return createWallCurveValidator('main', { schemaVersion: 3, units: 'meters', nodes, rootNodeIds: [] }, registry)
     }
     const edit = bend(walls)
     if (edit.status !== 'ready') throw new Error(edit.reason)
@@ -1808,7 +1808,7 @@ test.each(['支墙调厚', '底边调厚', '滑动'])('C4 分段三角形%s时�
     if (i) walls.push({ ...main, id: 'arm' + i, start: [i, 0], end: [i, -2] })
   }
   const nodes = Object.fromEntries(walls.map(/** 以墙 ID 保留原段 */ (node) => [node.id, node]))
-  const snapshot: SceneSnapshot = { schemaVersion: 2, units: 'meters', nodes, rootNodeIds: [] }
+  const snapshot: SceneSnapshot = { schemaVersion: 3, units: 'meters', nodes, rootNodeIds: [] }
   const original = buildJoinedWallPlans(walls)
   const id = action === '底边调厚' ? 'base4' : 'arm4'
   const thickness = createWallThicknessValidator(id, snapshot, registry)
@@ -1840,7 +1840,7 @@ test('C4 旋转与交换选中臂不改变 T 点落位，反向存储仍保留�
     const nodes = Object.fromEntries(arms.map(/** 按正式身份建索引 */ (arm) => [arm.id, arm]))
     const endpoint = reverse ? 'end' : 'start'
     for (const arm of arms) {
-      const move = prepareWallJointMove(arm.id, endpoint, { schemaVersion: 2, units: 'meters', nodes, rootNodeIds: [] }, registry)!
+      const move = prepareWallJointMove(arm.id, endpoint, { schemaVersion: 3, units: 'meters', nodes, rootNodeIds: [] }, registry)!
       expect(move.validate(point(0, 0.5)).status).toBe('unchanged')
       expect(move.validate(point(-5, 0)).status).toBe('invalid')
       const result = move.validate(point(0.4, 0.5))
@@ -1867,7 +1867,7 @@ test('C4 整墙上相邻 T 点各自限位，调厚、滑动均保留另一支�
   if (result.status !== 'clear') throw new Error(result.status)
   expect(result.replacements).toEqual([{ ...branch, start: [4.5, 0] }])
   expect(result.footprints.get(host.id)).toEqual(buildJoinedWallPlans([host, ...result.replacements, next]).get(host.id))
-  const snapshot: SceneSnapshot = { schemaVersion: 2, units: 'meters', nodes: { host, main: branch, next }, rootNodeIds: [] }
+  const snapshot: SceneSnapshot = { schemaVersion: 3, units: 'meters', nodes: { host, main: branch, next }, rootNodeIds: [] }
   for (const wall of [branch, host]) {
     const edit = createWallThicknessValidator(wall.id, snapshot, registry)
     if (edit.status !== 'ready') throw new Error(edit.reason)
@@ -1889,7 +1889,7 @@ test('C4 T 点回拖解除碰撞，X 点无唯一轴时保持锁定和独立调�
   expect(jointMove('end', main, side, right, { id: 'door', parentId: right.id, type: 'fixture' })).toBeUndefined()
   for (const cross of [[side, upper], [{ ...side, start: upper.end }]]) {
     const nodes = Object.fromEntries([main, right, ...cross].map(/** 以正式墙身份索引 */ (node) => [node.id, node]))
-    const actions = prepareWallActions(main, { schemaVersion: 2, units: 'meters', nodes, rootNodeIds: [] }, registry)
+    const actions = prepareWallActions(main, { schemaVersion: 3, units: 'meters', nodes, rootNodeIds: [] }, registry)
     expect(actions.joints.end).toBeUndefined()
     expect(actions.endpointReasons.end).toContain('多条贯通轴')
     expect(actions.thickness.status).toBe('ready')

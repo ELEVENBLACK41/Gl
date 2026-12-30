@@ -213,11 +213,13 @@ export function getRoomInteriors(
   const joined = plans ?? buildJoinedWallPlans(walls)
   const byId = new Map<string, WallNode>()
   const ranges = []
+  const unresolved: WallNode[] = []
   for (const wall of walls) {
     byId.set(wall.id, wall)
     /* 孤立内墙没有接角记录，按其正式平端墙带复核 */
     const footprint = joined.get(wall.id) ?? buildWallPlanGeometry(wall)[0]
     if (footprint) ranges.push({ wall, ...planarRange(footprint) })
+    else unresolved.push(wall)
   }
   const query = createSegmentRangeQuery(ranges)
   return boundaries.map(
@@ -262,6 +264,12 @@ export function getRoomInteriors(
       if ((!corners && !hasInset) || getSimpleRingWinding(outer) !== 1)
         return { status: 'invalid', boundary, reason: '净轮廓退化或暂不支持凹形净区' }
 
+      /* 旧直墙半厚下溢时无可用墙带。仅用中心线定位受影响的净区，不能将其视为空地 */
+      for (const wall of unresolved) {
+        if (wall.parentId !== boundary.levelId) continue
+        if (wallOutlinesTouch(outer, [wall.start, wall.end]) || containsPoint(outer, wall.start))
+          return { status: 'invalid', boundary, reason: `净区内墙「${wall.id}」无法生成有效墙带` }
+      }
       const footprint = { outer }
       const room = planarRange(footprint)
       for (const other of query(room)) {

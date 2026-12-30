@@ -1,0 +1,235 @@
+/** 在同一份文档候选上复核房间编号、围护引用、实际围合和净区，不修改节点 */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+
+import type { NodeRegistry } from '@gl/core'
+import { LevelNodeSchema } from '@gl/nodes'
+import type { z } from 'zod'
+import { getWallGeometry } from '../wall/geometry.js'
+import { type WallNode, WallNodeSchema } from '../wall/schema.js'
+import { wallJunctionTolerance } from '../wall/wall-junctions.js'
+import { getRoomAdjacencies } from './room-adjacency.js'
+import type { RoomBoundary } from './room-boundary.js'
+import { getRoomInteriors } from './room-interior.js'
+import { type RoomNode, RoomNodeSchema } from './schema.js'
+
+type Span = RoomBoundary['spans'][number]
+type FaceIndex = Map<string, { ring: Span[]; referenceArea: number; reason?: string }[]>
+
+/* 只有同层全部正式墙引用均未变化时才能复用。编号、边和认领检查不进缓存 */
+const faceCache = new WeakMap<WallNode, { walls: WallNode[]; faces: FaceIndex }>()
+
+/** a、b 是同一有向环上的相邻区间，只有同墙、同向且接续的区间才可在比较时合并 */
+function continuous(a: Span, b: Span) {
+  return (
+    a.wallId === b.wallId &&
+    a.to === b.from &&
+    Math.sign(a.to - a.from) === Math.sign(b.to - b.from)
+  )
+}
+
+/** spans 仅用于几何比较。忽略临时切点和环首位置，保留所有实际转向，绝不改写持久逻辑边 */
+function normalizedRing(spans: readonly Span[]) {
+  const runs: Span[] = []
+  for (const span of spans) {
+    const last = runs.at(-1)
+    if (last && continuous(last, span)) runs[runs.length - 1] = { ...last, to: span.to }
+    else runs.push(span)
+  }
+  if (runs.length > 1 && continuous(runs.at(-1)!, runs[0]!)) {
+    runs[0] = { ...runs[0]!, from: runs.pop()!.from }
+  }
+  let first = 0
+  for (const [i, span] of runs.entries()) {
+    const head = runs[first]!
+    if (span.wallId < head.wallId || (span.wallId === head.wallId && span.from < head.from))
+      first = i
+  }
+  return [...runs.slice(first), ...runs.slice(0, first)]
+}
+
+/** a、b 都按原墙坐标排列，容差只吸收投影舍入，不允许反向认领 */
+function sameRing(a: readonly Span[], b: readonly Span[]) {
+  return (
+    a.length === b.length &&
+    a.every(
+      /** span 与 b 的第 i 个区间逐端核对 */ (span, i) => {
+        const other = b[i]!
+        return (
+          span.wallId === other.wallId &&
+          Math.sign(span.to - span.from) === Math.sign(other.to - other.from) &&
+          Math.abs(span.from - other.from) <= wallJunctionTolerance &&
+          Math.abs(span.to - other.to) <= wallJunctionTolerance
+        )
+      },
+    )
+  )
+}
+
+/** room 已通过字段校验，walls 只含本层正式墙。context 按存档中的边和区间下标定位错误 */
+function validateEdges(
+  room: RoomNode,
+  walls: ReadonlyMap<string, WallNode>,
+  context: z.RefinementCtx,
+) {
+  const ids = new Set<string>()
+  const spans: Span[] = []
+  for (const [i, edge] of room.edges.entries()) {
+    const path = ['nodes', room.id, 'edges', i]
+    if (ids.has(edge.edgeId)) {
+      context.addIssue({
+        code: 'custom',
+        path: [...path, 'edgeId'],
+        message: '同一房间的逻辑边 ID 重复',
+      })
+      return
+    }
+    ids.add(edge.edgeId)
+    let direction: readonly [number, number] | undefined
+    for (const [j, span] of edge.spans.entries()) {
+      const field = [...path, 'spans', j]
+      const wall = walls.get(span.wallId)
+      if (!wall || wall.curveOffset) {
+        context.addIssue({
+          code: 'custom',
+          path: [...field, 'wallId'],
+          message: '房间边界必须引用本层已有的直墙',
+        })
+        return
+      }
+      if (wall.height !== room.ceiling.height) {
+        context.addIssue({
+          code: 'custom',
+          path: ['nodes', room.id, 'ceiling', 'height'],
+          message: `顶棚下表面与围护墙「${wall.id}」的墙顶不齐`,
+        })
+        return
+      }
+      const axis = getWallGeometry(wall)
+      if (!axis || Math.max(span.from, span.to) > axis.length) {
+        context.addIssue({
+          code: 'custom',
+          path: [...field, span.from > span.to ? 'from' : 'to'],
+          message: '房间区间超出原墙长度',
+        })
+        return
+      }
+      const [nx, nz] = axis.normal
+      const sign = span.from < span.to ? 1 : -1
+      if (
+        direction &&
+        (Math.abs(direction[0] * nz - direction[1] * nx) > 1e-10 ||
+          sign * (direction[0] * nx + direction[1] * nz) <= 0)
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: field,
+          message: '同一条逻辑边只能沿同向直墙连续延伸',
+        })
+        return
+      }
+      direction ??= [sign * nx, sign * nz]
+      spans.push(span)
+    }
+  }
+  return normalizedRing(spans)
+}
+
+/** walls 来自完整文档校验时的冻结候选，按原墙身份索引同层有界面，避免改名时重复追面 */
+function indexFaces(walls: WallNode[]) {
+  const first = walls[0]
+  const cached = first && faceCache.get(first)
+  if (
+    cached &&
+    cached.walls.length === walls.length &&
+    walls.every(/** wall 为第 i 面冻结墙 */ (wall, i) => cached.walls[i] === wall)
+  )
+    return cached.faces
+
+  const faces: FaceIndex = new Map()
+  for (const interior of getRoomInteriors(walls)) {
+    const ring = normalizedRing(interior.boundary.spans)
+    const key = ring[0]!.wallId
+    const candidates = faces.get(key) ?? []
+    candidates.push({
+      ring,
+      referenceArea: interior.boundary.referenceArea,
+      reason: interior.status === 'invalid' ? interior.reason : undefined,
+    })
+    faces.set(key, candidates)
+  }
+  if (first) faceCache.set(first, { walls, faces })
+  return faces
+}
+
+/** rooms 是同层闭合房间，walls 提供该层全部墙，context 只接收正式认领失败的错误，未认领闭环保持自由 */
+function validateEnclosures(
+  rooms: RoomNode[],
+  walls: Map<string, WallNode>,
+  context: z.RefinementCtx,
+) {
+  const faces = indexFaces([...walls.values()])
+  const claimed = new Map<RoomBoundary, RoomNode>()
+  for (const room of rooms) {
+    const ring = validateEdges(room, walls, context)
+    if (!ring) continue
+    const match = faces.get(ring[0]!.wallId)?.find(
+      /** candidate 来自实际墙网，环序与完整区间共同确定唯一有界面 */
+      (candidate) => sameRing(candidate.ring, ring),
+    )
+    const path = ['nodes', room.id, 'edges']
+    if (!match) {
+      context.addIssue({ code: 'custom', path, message: '边界未按顺序围成一个完整的同层房间' })
+    } else if (match.reason) {
+      context.addIssue({ code: 'custom', path, message: match.reason })
+    } else {
+      claimed.set({ levelId: room.parentId, spans: ring, referenceArea: match.referenceArea }, room)
+    }
+  }
+  /* 只在匹配几何时吸收投影误差，实际认领区间必须严格互斥 */
+  const result = getRoomAdjacencies([...claimed.keys()])
+  if (result.status === 'invalid') {
+    const room = claimed.get(result.room)!
+    context.addIssue({ code: 'custom', path: ['nodes', room.id, 'edges'], message: result.reason })
+  }
+}
+
+/** document 已完成通用关系校验。按层检查编号，只有存在闭合房间的楼层才解析一次墙网，context 汇总错误 */
+export const validateRoomDocument: NonNullable<NodeRegistry['validateDocument']> = (
+  document,
+  context,
+) => {
+  const floors = new Map<
+    string,
+    { numbers: Set<number>; rooms: RoomNode[]; walls: Map<string, WallNode> }
+  >()
+  const nodes = Object.values(document.nodes)
+  for (const node of nodes) {
+    if (node.type !== RoomNodeSchema.shape.type.value) continue
+    const room = node as RoomNode
+    /* 非楼层父级由节点的 validateRelations 报告，避免先给出误导性的缺墙错误 */
+    if (document.nodes[room.parentId]?.type !== LevelNodeSchema.shape.type.value) continue
+    let floor = floors.get(room.parentId)
+    if (!floor) {
+      floor = { numbers: new Set(), rooms: [], walls: new Map() }
+      floors.set(room.parentId, floor)
+    }
+    if (floor.numbers.has(room.number)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['nodes', room.id, 'number'],
+        message: '房间编号在同一楼层内必须唯一',
+      })
+    }
+    floor.numbers.add(room.number)
+    if (room.enclosureStatus === 'enclosed') floor.rooms.push(room)
+  }
+  if (!floors.size) return
+  for (const node of nodes) {
+    if (node.type !== WallNodeSchema.shape.type.value) continue
+    const wall = node as WallNode
+    floors.get(wall.parentId)?.walls.set(wall.id, wall)
+  }
+  for (const { rooms, walls } of floors.values()) {
+    if (rooms.length) validateEnclosures(rooms, walls, context)
+  }
+}

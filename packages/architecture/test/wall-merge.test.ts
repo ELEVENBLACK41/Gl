@@ -1,5 +1,5 @@
 /** 验证直墙及同圆子弧合并保留原方向、远端收口和节点身份，阻止误删带属性或引用的墙段 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
 
 import { NodeRegistry, type SceneSnapshot } from '@gl/core'
 import { expect, test } from 'vitest'
@@ -29,7 +29,7 @@ const b = { ...a, id: 'wall_b', start: a.end, end: [5, 0] } satisfies typeof a
 /** nodes 按传入顺序建立只读快照，允许加入异层墙、挂载与引用 */
 function scene(...nodes: SceneSnapshot['nodes'][string][]): SceneSnapshot {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     units: 'meters',
     rootNodeIds: [],
     nodes: Object.fromEntries(nodes.map(/** node 使用正式 ID */ (node) => [node.id, node])),
