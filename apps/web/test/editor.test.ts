@@ -967,6 +967,39 @@ test.each([[0, Math.sqrt(5) / 4], [0.2, 0.3295418731803888]])(
   },
 )
 
+test('C6 弧身接入后再切尾段，靠支墙的子弧仍可调厚、改弯和拉直', /** 支墙与远段各自保留正式接缝 */ () => {
+  const { registry, store, level, operations } = session()
+  const main = createWallNode({ parentId: level, height: 4, start: [0, 0], end: [4, 0], curveOffset: 1 })
+  expect(store.addNode(main).success).toBe(true)
+  expect(operations.commitTwoPointDrawing(wallTool, level, [2, -1], [2, 1])).toBeNull()
+  const before = store.getState()
+  const tail = Object.values(before.nodes).find(/** 取朝原终点的半弧 */ (node) => node.id !== main.id && node.curveOffset)!
+  const edit = operations.prepareSplit(before, tail.id)!
+  expect(edit.commit({ ...edit.node, cuts: [2.5 * Math.atan(0.5)] })).toBeNull()
+  const split = store.getState()
+  const far = Object.keys(split.nodes).find(/** 新切出的远端 */ (id) => !before.nodes[id])!
+  for (const value of [0.3, 0.04, 0]) {
+    const ok = value === 0.3 ? operations.commitWallThickness(split, tail.id, value)
+      : operations.commitWallCurve(split, tail.id, value)
+    expect(ok, String(value)).toBe(true)
+    const after = store.getState()
+    expect(after.nodes[tail.id]!.arcSectionEnd).toBe('start')
+    expect(after.nodes[far]).toBe(split.nodes[far])
+    const plans = wallDefinition.buildFloorPlans(Object.values(after.nodes))
+    expect(plans.get(tail.id)?.joinedWallIds?.size).toBe(3)
+    expect(plans.get(far)?.joinedWallIds).toContain(tail.id)
+    expect(openSceneFile(serializeSceneFile(after), registry).getState()).toEqual(after)
+    expect(store.undo()).toBe(true)
+  }
+  /* 恢复等厚后可以保留带标记的一段，反向选择不能删除受保护的接点 */
+  expect(operations.commitWallThickness(split, tail.id, 0.3)).toBe(true)
+  expect(operations.commitWallThickness(store.getState(), tail.id, 0.2)).toBe(true)
+  const restored = store.getState()
+  expect(operations.commitWallMerge(restored, [far, tail.id])).toBeTruthy()
+  expect(operations.commitWallMerge(restored, [tail.id, far])).toBeNull()
+  expect(store.getState().nodes[tail.id]!.arcSectionEnd).toBe('start')
+})
+
 test('B8-4 子段均拉直再切首段，原接点只属于切口后段', /** 保留首段原 ID 时不能把弧墙分段端留在新切口 */ () => {
   const { registry, store, level, operations } = session()
   const wall = createWallNode({ parentId: level, height: 4, start: [0, 0], end: [4, 0], curveOffset: 1 })
@@ -2198,7 +2231,9 @@ test('B2 双端接角预览、提交和重开共用两侧接缝，空弦留空',
       const levels = getSceneLevels(after, registry, level)
       for (const wall of [main, left, right, back]) {
         const inspector = inspectNode(after.nodes[wall.id]!, levels, operations)!
-        expect(inspector.wallMove?.splitDisabledReason).toBeTruthy()
+        expect(inspector.wallMove?.splitDisabledReason).toBeUndefined()
+        const split = operations.prepareSplit(after, wall.id)!
+        expect(split.evaluate([2, 0], { mode: 'off', step: 0.5 }, 2).result.status).toBe('clear')
         expect(inspector.wallMove?.curveDisabledReason).toBeUndefined()
         expect(inspector.resize).toBeDefined()
         if (wall.id === back.id) {
@@ -2585,6 +2620,126 @@ test('A9-6 反向墙单切与多刀等分复用首段 ID，一次确认只发布
   }
 })
 
+test.each([1, -1, 2])('C6 弓高 %s 的弧墙按真实弧长等分，重开后从中段合并', /** offset 覆盖正反向弯曲及半圆 */ (offset) => {
+  const { store, level, operations, registry } = session()
+  const wall = createWallNode({ parentId: level, height: 3, start: [0, 0], end: [4, 0], curveOffset: offset })
+  expect(store.addNodes([{ ...wall, finish: 'oak' }]).success).toBe(true)
+  const before = store.getState()
+  const split = operations.prepareSplit(before, wall.id)!
+  expect(split).toBeDefined()
+  const publish = vi.fn()
+  const stop = store.subscribe(publish)
+  const length = Math.abs(offset) === 2 ? 2 * Math.PI : 10 * Math.atan(0.5)
+  const draft = split.evaluate([2, -offset], { mode: 'off', step: 0.5 }, 2)
+  expect(draft.result.status).toBe('clear')
+  expect(draft.candidate.cuts[0]).toBeCloseTo(length / 3, 10)
+  expect(split.commit({ ...draft.candidate, cuts: [0.04] })).toBeTruthy()
+  expect(publish).not.toHaveBeenCalled()
+  expect(split.commit(draft.candidate)).toBeNull()
+  const divided = store.getState()
+  const ids = Object.keys(divided.nodes).filter(/** 新段按原墙方向依次生成 */ (id) => !before.nodes[id])
+  expect(ids).toHaveLength(2)
+  expect(divided.nodes[wall.id]).toMatchObject({ start: wall.start, finish: 'oak' })
+  expect(divided.nodes[ids[1]!]).toMatchObject({ end: wall.end, finish: 'oak' })
+  expect(split.commit(draft.candidate)).toBeTruthy()
+  expect(publish).toHaveBeenCalledTimes(1)
+  stop()
+  expectHistoryRoundTrip(store, [before, divided])
+  const reopened = openSceneFile(serializeSceneFile(divided), registry)
+  const commands = createEditorOperations(reopened, registry, /** 重开后保持原工作层 */ () => level)
+  const loaded = reopened.getState()
+  const order = [ids[0]!, wall.id, ids[1]!]
+  expect(commands.commitWallMerge(loaded, order)).toBeNull()
+  const merged = reopened.getState()
+  expect(merged.nodes[ids[0]!]).toMatchObject({ start: wall.start, end: wall.end, finish: 'oak' })
+  expect(merged.nodes[ids[0]!]!.curveOffset).toBeCloseTo(offset, 10)
+  expect(commands.prepareSplit(merged, ids[0]!)).toBeDefined()
+  expectHistoryRoundTrip(reopened, [loaded, merged])
+})
+
+test('C6 闭环弧墙三等分后，直臂和对墙仍可调厚', /** 分别验证三面直墙，原子弧身份与弓高不变 */ () => {
+  const { store, level, operations } = session()
+  const corners = [[0, 0], [4, 0], [4, 4], [0, 4]] as const
+  const walls = corners.map(/** start 指向下一个矩形顶点，第一条边外弯 */ (start, i) =>
+    createWallNode({ parentId: level, height: 3, start, end: corners[(i + 1) % 4]!, curveOffset: i ? 0 : 0.4 }))
+  expect(store.addNodes(walls).success).toBe(true)
+  const split = operations.prepareSplit(store.getState(), walls[0]!.id)!
+  const draft = split.evaluate([2, -0.4], { mode: 'off', step: 0.5 }, 2)
+  expect(split.commit(draft.candidate)).toBeNull()
+  const divided = store.getState()
+  for (const wall of walls.slice(1)) {
+    expect(operations.commitWallThickness(divided, wall.id, 0.3), String(wall.start)).toBe(true)
+    for (const node of Object.values(divided.nodes))
+      if (node.id !== wall.id) expect(store.getState().nodes[node.id]).toBe(node)
+    expect(store.undo()).toBe(true)
+  }
+})
+
+test('C6 子弧可以独立调厚、改弯和拉直，修改后禁止误合并', /** 选靠端部的一段，远端仍有两个接点 */ () => {
+  const { store, level, operations, registry } = session()
+  const wall = createWallNode({ parentId: level, height: 3, start: [0, 0], end: [4, 0], curveOffset: 1 })
+  expect(store.addNodes([wall]).success).toBe(true)
+  const before = store.getState()
+  const split = operations.prepareSplit(before, wall.id)!
+  expect(split.commit({ ...split.node, cuts: [1, 2, 3] })).toBeNull()
+  const divided = store.getState()
+  const ids = Object.keys(divided.nodes).filter(/** 保留额外三段的独立身份 */ (id) => !before.nodes[id])
+  for (const action of ['厚度', '弓高', '拉直']) {
+    const changed = action === '厚度' ? operations.commitWallThickness(divided, wall.id, 0.3)
+      : operations.commitWallCurve(divided, wall.id, action === '拉直' ? 0 : 0.08)
+    expect(changed, action).toBe(true)
+    const edited = store.getState()
+    for (const id of ids) expect(edited.nodes[id]).toBe(divided.nodes[id])
+    expect(operations.commitWallMerge(edited, [wall.id, ...ids])).toBeTruthy()
+    expect(store.getState()).toBe(edited)
+    expect(openSceneFile(serializeSceneFile(edited), registry).getState()).toEqual(edited)
+    expect(store.undo()).toBe(true)
+  }
+  expect(operations.commitWallMerge(divided, [wall.id, ...ids])).toBeNull()
+})
+
+test.each([true, false])('C6 分支三角形的斜边允许垂直切缝与复原，墙身接入 %s', /** body 区分贯通墙与两个正式端点 */ (body) => {
+  const { store, level, operations } = session()
+  /** id 标记正式墙，start、end 为局部轴端 */
+  function edge(id: string, start: WallNode['start'], end: WallNode['end']) {
+    return { ...createWallNode({ parentId: level, height: 3, start, end }), id }
+  }
+  const sides = body ? [edge('AD', [0, 0], [4.5, 6])] : [edge('AC', [0, 0], [3, 4]), edge('CD', [3, 4], [4.5, 6])]
+  expect(store.addNodes([...sides, edge('AB', [0, 0], [6, 0]), edge('CB', [3, 4], [6, 0])]).success).toBe(true)
+  const before = store.getState()
+  const split = operations.prepareSplit(before, 'CB')!
+  expect(split.commit({ ...split.node, cuts: [2.5] })).toBeNull()
+  const divided = store.getState()
+  expect(divided.nodes.CB!.end).toEqual([4.5, 2])
+  const other = Object.keys(divided.nodes).find(/** 原墙之外只有一个新增 ID */ (id) => !before.nodes[id])!
+  expect(operations.commitWallMerge(divided, [other, 'CB'])).toBeNull()
+  const merged = store.getState()
+  expect(merged.nodes[other]).toEqual({ ...before.nodes.CB, id: other })
+  for (const side of sides) expect(merged.nodes[side.id]).toBe(before.nodes[side.id])
+  expectHistoryRoundTrip(store, [before, divided, merged])
+})
+
+test('C6 直弧相接的两臂都能切割，保留邻墙并可合并', /** 两侧分别从原墙开始，按实际命中点取中点 */ () => {
+  for (const curved of [true, false]) {
+    const { store, level, operations } = session()
+    const arc = createWallNode({ parentId: level, height: 3, start: [0, 0], end: [4, 0], curveOffset: 0.4 })
+    const line = createWallNode({ parentId: level, height: 3, start: [4, 0], end: [4, 4] })
+    expect(store.addNodes([arc, line]).success).toBe(true)
+    const before = store.getState()
+    const [wall, peer] = curved ? [arc, line] as const : [line, arc] as const
+    const edit = operations.prepareSplit(before, wall.id)!
+    expect(edit).toBeDefined()
+    const draft = edit.evaluate(curved ? [2, -0.4] : [4, 2], { mode: 'off', step: 0.5 }, 1)
+    expect(draft.result.status).toBe('clear')
+    expect(edit.commit(draft.candidate)).toBeNull()
+    const divided = store.getState()
+    const id = Object.keys(divided.nodes).find(/** 按文档差集取得后半段 */ (key) => !before.nodes[key])!
+    expect(divided.nodes[peer.id]).toBe(before.nodes[peer.id])
+    expect(operations.commitWallMerge(divided, [wall.id, id])).toBeNull()
+    expectHistoryRoundTrip(store, [before, divided, store.getState()])
+  }
+})
+
 test('A9-7c 乱序合并保留首选墙，重开后仍能切割、合并和推移', /** 走实际菜单命令与正式文件入口 */ () => {
   const { store, level, operations, registry } = session()
   expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [6, 3])).toBeNull()
@@ -2859,9 +3014,10 @@ test('A9-6 切点重复、过短、越界或截短接角时零写入', /** 同�
 })
 
 test.each([
-  [6, 0, 7, 0, 0.05],
-  [3, 3, 3, 4, 1],
-])('A9-6 三角形在 (%s, %s) 接续墙时禁止切缝偏离预览', /** 续墙可位于目标端或对角，distance 指定沿墙切点 */ (x, z, u, v, distance) => {
+  [6, 0, 7, 0, 0.05, false],
+  [3, 3, 3, 4, 0.1, false],
+  [3, 3, 3, 4, 1, true],
+])('A9-6 C6 三角形在 (%s, %s) 接续墙时禁止切缝偏离预览', /** 续墙可位于目标端或对角，distance 指定切点，clear 表示净长足够 */ (x, z, u, v, distance, clear) => {
   const { store, level, operations } = session()
   const walls = [[0, 0, 6, 0], [0, 0, 3, 3], [3, 3, 6, 0], [x, z, u, v]] as const
   const nodes = walls.map(/** 每条边使用同高直墙 */ ([x, z, u, v]) =>
@@ -2870,8 +3026,9 @@ test.each([
   expect(store.addNodes(nodes).success).toBe(true)
   const before = store.getState()
   const edit = operations.prepareSplit(before, nodes[0]!.id)!
-  expect(edit.commit({ ...edit.node, cuts: [distance] })).not.toBeNull()
-  expect(store.getState()).toBe(before)
+  expect(edit.commit({ ...edit.node, cuts: [distance] }) === null).toBe(clear)
+  if (clear) expect(store.getState().nodes[nodes[0]!.id]!.end).toEqual([distance, 0])
+  else expect(store.getState()).toBe(before)
 })
 
 test('B2 弧度菜单越界停在可提交边界，回移、再次改弯和拉直保持原身份', /** 矩形深度 0.7 m，内弯净空在 0.5 m 耗尽 */ () => {
@@ -4632,6 +4789,18 @@ test.each([-0.5, 0, 0.5])('C3 C5 双矩形下方外墙横坐标 %s，固定下�
     if (x) walls.push(segment('link',[Math.min(0,x),0],[Math.max(0,x),0]))
     expect(store.addNodes(walls).success).toBe(true)
     const before = store.getState()
+    /* C6 在同一组外凸、齐平与内收场景复验提交、撤销和重开，GH 不参与上方的切割 */
+    const cut = operations.prepareSplit(before, 'AB')!
+    expect(cut.commit({ ...cut.node, cuts: [2] })).toBeNull()
+    const divided = store.getState()
+    expect(divided.nodes.AB).toMatchObject({ end: [2, -3] })
+    expect(divided.nodes.GH).toBe(before.nodes.GH)
+    const tail = Object.keys(divided.nodes).find(/** 原终点属于后段 */ (id) => !before.nodes[id])!
+    const file = openSceneFile(serializeSceneFile(divided), registry)
+    const commands = createEditorOperations(file, registry, /** 复用首层 */ () => level)
+    expect(commands.commitWallMerge(file.getState(), ['AB', tail])).toBeNull()
+    expect(file.getState()).toEqual(before)
+    expect(store.undo()).toBe(true)
     /* C5 下方弧段与上方外墙、共墙可分别调整弓高，固定下框的正式节点 */
     for (const id of ['AB', 'AC', 'CD']) for (const offset of [0.2, -0.2]) {
       const edit = operations.prepareWallCurve(before, id)!

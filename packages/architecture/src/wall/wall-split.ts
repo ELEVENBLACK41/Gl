@@ -1,13 +1,14 @@
-/** 规划正式直墙的手动切割，预览只派生沿墙距离与分段，不生成正式 ID */
+/** 沿直墙或圆弧的真实中心线规划手动切割，预览只派生距离与分段，不生成正式 ID */
 /* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, getFloorContext, getSimpleRingWinding, type NodeRegistry, type SceneSnapshot } from '@gl/core'
-import { getWallGeometry } from './geometry.js'
-import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
+import { checkCurveNeighbors } from './definition.js'
+import { buildJoinedWallPlans } from './joins.js'
 import { createWallPolygonChanges } from './polygon-wall-network.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
-import { getWallIndependence, wallJunctionSegments, wallJunctionTolerance } from './wall-junctions.js'
-import { inspectConnections } from './wall-network.js'
+import { getWallCurveFrame, getWallCurveGeometry, projectToWallCurve } from './wall-curve.js'
+import { getWallIndependence, planWallCurveSplit, wallJunctionTolerance } from './wall-junctions.js'
+import { collectSeamNeighbors, inspectConnections } from './wall-network.js'
 
 const minLength = 0.05
 const maxCuts = 32
@@ -29,10 +30,9 @@ export function prepareWallSplit(wallId: string, snapshot: SceneSnapshot, regist
 export function getWallSplitAction(
   wall: WallNode, snapshot: SceneSnapshot, context: FloorContext, relation: Relation,
 ) {
-  if (wall.curveOffset) return { reason: '弧墙暂不支持切割' }
-  if (relation.curveWallId) return { reason: '暂不支持切割直弧接角墙组' }
   if (relation.hasAttachments) return { reason: '带挂载的墙暂不支持切割' }
-  const axis = getWallGeometry(wall)
+  if (wall.cutBridge) return { reason: '推墙产生的连接段须先回齐，不能直接切割' }
+  const axis = getWallCurveGeometry(wall, wall.curveOffset)
   if (!axis || axis.length < 2 * (minLength - wallJunctionTolerance))
     return { reason: '墙长不足 10 cm，无法切出两段' }
 
@@ -86,38 +86,35 @@ export function getWallSplitAction(
 
 /** wall 和 axis 给出切割方向，snapshot、context 及 connectedWallIds 锁定需复核的原墙网 */
 function createSplitPlan(
-  wall: WallNode, axis: NonNullable<ReturnType<typeof getWallGeometry>>,
+  wall: WallNode, axis: NonNullable<ReturnType<typeof getWallCurveGeometry>>,
   snapshot: SceneSnapshot, { nodesByLevel, footprints }: FloorContext, connectedWallIds: readonly string[],
 ) {
   const wallId = wall.id
-  const { length, normal, center } = axis
+  const { length, midpoint: center, chord: { normal } } = axis
   const [nx, nz] = normal
   /* 直接邻墙的远端可能触发三角闭环内缩，沿正式接缝收集整组，避免遗漏被分段的斜边 */
-  const related = new Set(connectedWallIds)
-  for (const id of related) {
-    const footprint: WallFootprint | undefined = footprints.get(id)
-    for (const other of footprint?.joinedWallIds ?? []) if (other !== wallId) related.add(other)
-  }
+  const floor = nodesByLevel.get(wall.parentId)!
+  const related = collectSeamNeighbors(floor, footprints, new Set([wallId]), connectedWallIds)
   const neighbors = Array.from(related, /** 同层接墙按原 ID 查找 */ (id) => snapshot.nodes[id] as WallNode)
 
   /** point 投影到原墙有向中心线，墙外落点钳制在端点供无效预览 */
   function station(point: FloorPlanPoint) {
+    if (axis.arc) return projectToWallCurve(axis, point)?.station ?? Number.NaN
     const distance = (point[0] - wall.start[0]) * nz - (point[1] - wall.start[1]) * nx
     return Math.max(0, Math.min(length, distance))
   }
   const anchors = [length / 2]
-  for (const node of nodesByLevel.get(wall.parentId) ?? []) {
+  for (const node of floor) {
     if (node.type !== wall.type || node.id === wall.id) continue
     const side = node as WallNode
     anchors.push(station(side.start), station(side.end))
   }
-  const joints: number[] = []
-  if (neighbors.length) {
-    for (const part of wallJunctionSegments([wall, ...neighbors.filter(/** 弧墙不能按空弦切分 */ side => !side.curveOffset)])) {
-      if (part.wall.id === wall.id && station(part.end) < length - wallJunctionTolerance)
-        joints.push(station(part.end))
-    }
-  }
+  /* 同一份正式墙网也包含弧端落在直墙墙身的接点，空弦不参与切割 */
+  const joints = !axis.arc && neighbors.length
+    ? inspectConnections(floor, wallId)!.parts.slice(0, -1)
+      .map(/** part 只取内部接点的有向距离 */ (part) => station(part.end.point))
+    : []
+  const hasCurves = !!axis.arc || neighbors.some(/** 邻弧按真实墙带校验 */ (side) => side.curveOffset)
 
   /** point 是墙面命中，cuts 是切线数，step 为网格间距，lines 开启中点及邻墙端点对齐 */
   function distances(point: FloorPlanPoint, cuts: number, step?: number, lines = false) {
@@ -154,13 +151,16 @@ function createSplitPlan(
         return { reason: '切点不能重复，每段至少 5 cm' } as const
       if (joints.some(/** 已有墙身接点不能再切出微小余段 */ (joint) => Math.abs(joint - d) < minLength))
         return { reason: '切点过于靠近已有接点' } as const
-      points.push([wall.start[0] + d * nz, wall.start[1] - d * nx])
+      points.push(getWallCurveFrame(axis, d / length)!.point)
       previous = d
     }
-    points.push(wall.end)
-    const segments = points.slice(1).map(/** 相邻段共享同一切点 */ (end, i) => ({ start: points[i]!, end }))
-    const split = { segments: [], splits: [{ wall, segments }] }
-    if (neighbors.length) {
+    const division = axis.arc ? planWallCurveSplit(wall, points.slice(1), nodesByLevel) : {
+      wall, stations: [0, ...cuts, length],
+      segments: points.map(/** start 为区间起点，下一段沿用同一切点 */ (start, i) => ({ start, end: points[i + 1] ?? wall.end })),
+    }
+    if ('kind' in division && division.kind === 'invalid') return { reason: division.reason } as const
+    const split = { segments: [], splits: [division] }
+    if (neighbors.length || axis.arc) {
       /* 切点贴近墙角可能截短斜接，局部重算后核对原邻墙轮廓 */
       let index = 0
       const changes = createWallPolygonChanges(wall.parentId, wall.height, split,
@@ -168,13 +168,24 @@ function createSplitPlan(
           let id: string
           do id = `split:${wall.id}:${++index}`
           while (Object.hasOwn(snapshot.nodes, id))
-          return { ...wall, id, start: [...input.start], end: [...input.end] }
+          return { ...wall, ...input, id, start: [...input.start], end: [...input.end] }
         },
       )
-      const after = buildJoinedWallPlans([...neighbors, ...changes.replacements, ...changes.additions])
       const parts = [...changes.replacements, ...changes.additions]
+      const local = [...neighbors, ...parts]
+      const after = buildJoinedWallPlans(local)
+      if (hasCurves && checkCurveNeighbors(local, nodesByLevel, after))
+        return { reason: '切割后弧墙接缝不完整或墙面穿插，请调整切点' } as const
       for (const [i, part] of parts.entries()) {
         const outline = after.get(part.id)?.outer
+        /* 弧带按左右采样对校验，邻段之间必须形成真实接缝，不能退回未收口的独立弧带 */
+        if (axis.arc) {
+          const previous = parts[i - 1]
+          if (!outline || (previous && (!after.get(part.id)?.joinedWallIds?.has(previous.id) ||
+              !after.get(previous.id)?.joinedWallIds?.has(part.id))))
+            return { reason: '子弧无法保持连续接缝，请调整切点' } as const
+          continue
+        }
         if (!outline) continue
         if (getSimpleRingWinding(outline) !== 1)
           return { reason: '切割后墙面无效，请远离接角' } as const

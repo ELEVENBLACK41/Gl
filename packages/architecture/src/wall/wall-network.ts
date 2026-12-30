@@ -3,7 +3,7 @@
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
-import { endKey } from './joins.js'
+import { endKey, type WallFootprint } from './joins.js'
 import { type WallNode, WallNodeSchema } from './schema.js'
 import { getWallCurveFrame, getWallCurveGeometry } from './wall-curve.js'
 import { wallJunctionSegments } from './wall-junctions.js'
@@ -218,6 +218,35 @@ export function inspectConnections(floor: readonly Readonly<BaseNode>[], wallId:
     networks.set(floor, inspect)
   }
   return inspect(wallId)
+}
+
+/** floor 的正式墙 id 与 other 在平端处直通时，只有无围合、无墙身接点的区间可停止向外重算 */
+export function isOpenContinuation(
+  floor: readonly Readonly<BaseNode>[], id: string, plan: WallFootprint, other: string,
+) {
+  if (!plan.continuations || ![...plan.continuations.values()].includes(other)) return false
+  const parts = inspectConnections(floor, id)?.parts
+  return parts?.length === 1 && parts[0]!.closedSides === 0
+}
+
+/** 沿 floor 的真实接点扩展 direct，保留临时墙身切点和闭环。footprints 提供平端边界，selected 由切割合并候选替换 */
+export function collectSeamNeighbors(
+  floor: readonly Readonly<BaseNode>[],
+  footprints: ReadonlyMap<string, WallFootprint>,
+  selected: ReadonlySet<string>,
+  direct: Iterable<string>,
+) {
+  const related = new Set(direct)
+  for (const id of related) {
+    const plan = footprints.get(id)
+    const network = inspectConnections(floor, id)
+    for (const other of network?.affectedIds ?? []) {
+      if (selected.has(other) || related.has(other)) continue
+      if (plan && isOpenContinuation(floor, id, plan, other)) continue
+      related.add(other)
+    }
+  }
+  return related
 }
 
 /** floor 是同一快照的楼层，ids 为本次要重算接缝的墙。补齐共用内缩结果的区间，不扩散到普通矩形链 */

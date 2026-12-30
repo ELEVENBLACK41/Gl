@@ -27,6 +27,7 @@ import {
   createWallPolygonValidator,
   getWallIndependence,
   planWallMerge,
+  prepareWallSplit,
   wallDefinition,
 } from '../src/index.js'
 import { getWallCurveFrame, getWallCurveGeometry } from '../src/wall/wall-curve.js'
@@ -643,6 +644,27 @@ test('B8-4 弧端接入不能挤掉支墙远端剩余纵边', /** 远端锐角�
   const next = createWallNode({ parentId: box.parentId, height: 3, start: branch.end, end: [2.1, 1.5] })
   const store = createSceneStore(snapshot, registry)
   expect(store.addNodes([head, tail, { ...branch, thickness: 0.1 }, next]).success).toBe(false)
+})
+
+test('C6 直墙接入弧身后，两侧子弧都能再切并合回，原支墙不可跨越', /** 两次分别切头尾，原 T 点接缝必须双向保留 */ () => {
+  const { snapshot, registry, box } = createCorner()
+  const { head, tail, branch } = splitCurveTee(box.parentId, 0.5, 2)
+  for (const wall of [head, tail]) {
+    const store = createSceneStore(snapshot, registry)
+    expect(store.addNodes([head, tail, branch]).success).toBe(true)
+    const before = store.getState()
+    expect(planWallMerge(head.id, tail.id, before, registry).status).toBe('invalid')
+    const edit = prepareWallSplit(wall.id, before, registry)!
+    const draft = edit.plan([edit.length / 2])
+    if (!draft.split) throw new Error(draft.reason)
+    const changes = createWallPolygonChanges(box.parentId, 3, draft.split)
+    expect(store.applyNodeChanges(changes.additions, changes.replacements).success).toBe(true)
+    const divided = store.getState()
+    const merged = planWallMerge(wall.id, changes.additions[0]!.id, divided, registry)
+    if (merged.status !== 'clear') throw new Error(merged.reason)
+    expect(store.applyNodeChanges([], merged.replacements, merged.deletionIds).success).toBe(true)
+    expect(store.getState().nodes[branch.id]).toBe(before.nodes[branch.id])
+  }
 })
 
 test('B8-4 不连续、过短、相切或异高的三墙接角不能提交或加载', /** 同一切点也要核对圆弧和真实墙面 */ () => {

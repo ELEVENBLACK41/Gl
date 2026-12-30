@@ -23,7 +23,7 @@ import { type WallNode, WallNodeSchema } from './schema.js'
 import { buildWallCurveFootprint, getWallCurveFootprint, getWallCurveOffset } from './wall-curve.js'
 import { getWallCurveCorner, getWallIndependence, touchesCurveEnd, wallOutlinesTouch } from './wall-junctions.js'
 import { hasFullFaces } from './wall-move.js'
-import { includeTriangleSides, inspectConnections } from './wall-network.js'
+import { includeTriangleSides, inspectConnections, isOpenContinuation } from './wall-network.js'
 
 type WallPlacement = Exclude<FloorPlacementResult, { status: 'unsupported' }> & {
   candidate: WallNode
@@ -116,13 +116,14 @@ export function prepareWallEdit(
   }
 }
 
-/** wall 只改弓高。context 和 snapshot 锁定接点与邻墙，避免取点时逐帧扫描整层重建墙网 */
-function curveScope(wall: WallNode, snapshot: SceneSnapshot, context: ReturnType<typeof getFloorContext>) {
+/** wall 固定端点改弯或调厚。context 和 snapshot 锁定接点与邻墙，避免取点时逐帧扫描整层重建墙网 */
+export function curveScope(wall: WallNode, snapshot: SceneSnapshot, context: ReturnType<typeof getFloorContext>) {
   const { nodesByLevel, footprints } = context
   const floor = nodesByLevel.get(wall.parentId)!
   const original: WallFootprint | undefined = footprints.get(wall.id)
   const direct = original?.joinedWallIds
-  if (!direct?.size || wall.arcSectionEnd || original?.arcSectionEnd) return
+  const sectionEnd = original?.arcSectionEnd ?? wall.arcSectionEnd
+  if (!direct?.size || (sectionEnd && direct.size <= 2)) return
   const parts = inspectConnections(floor, wall.id)?.parts
   /* 改弯会移动弦上的内部接点，必须先显式分段。接在其他墙身上的端点仍固定 */
   if (parts?.length !== 1) return
@@ -139,6 +140,7 @@ function curveScope(wall: WallNode, snapshot: SceneSnapshot, context: ReturnType
   includeTriangleSides(floor, scope)
   const component = new Set(scope)
   let complete = false
+  let clipped = false
   for (const id of component) {
     const node = snapshot.nodes[id] as WallNode
     const plan: WallFootprint | undefined = footprints.get(id)
@@ -151,7 +153,11 @@ function curveScope(wall: WallNode, snapshot: SceneSnapshot, context: ReturnType
         !plan.joinedWallIds!.has(other) || snapshot.nodes[other]?.height !== wall.height || nodesByLevel.get(other)?.length)) return
     }
     complete ||= !!(node.curveOffset && node !== wall) || !!plan.continuations
-    for (const other of plan.joinedWallIds) component.add(other)
+    for (const other of plan.joinedWallIds) {
+      if (component.has(other)) continue
+      if (!scope.has(id) && isOpenContinuation(floor, id, plan, other)) clipped = true
+      else component.add(other)
+    }
   }
   /* 拉直后可能恢复分段三角形的整圈内缩，仍按原 ID 订阅 */
   if (wall.curveOffset) {
@@ -174,7 +180,7 @@ function curveScope(wall: WallNode, snapshot: SceneSnapshot, context: ReturnType
     if (scope.has(id)) neighbors.push(node)
     else fixed.push(node)
   }
-  return { neighbors, fixed, direct, complete: local.size === component.size }
+  return { neighbors, fixed, direct, sectionEnd, complete: !clipped && local.size === component.size }
 }
 
 /**
@@ -224,7 +230,8 @@ export function prepareWallCornerCurve(
     const footprint = buildWallCurveFootprint(wall, curveOffset)
     if (!footprint)
       return { status: 'invalid' as const, reason: '当前弓高和墙厚无法生成有效弧墙轮廓' }
-    const candidate = { ...wall, curveOffset, ...(section && { arcSectionEnd: section.endpoint }) }
+    const arcSectionEnd = section?.endpoint ?? scope?.sectionEnd
+    const candidate = { ...wall, curveOffset, ...(arcSectionEnd && { arcSectionEnd }) }
     return { status: 'candidate' as const, candidate, footprint }
   }
 

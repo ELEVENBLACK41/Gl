@@ -420,6 +420,68 @@ async function openMergeScene(
   return plan
 }
 
+/** page 通过真实弧带拾取，检查双视口切线、取消、分段多选与合并历史 */
+test('S3-C6 圆弧滚轮三等分，在三维合并后撤销并继续切割', async ({ page }) => {
+  const plan = await openMergeScene(page, {
+    arc: { start: [-2, 0], end: [2, 0], curveOffset: 1 },
+  })
+  const scene = page.getByLabel('3D 视图')
+  const paths = plan.locator('[data-plan-node-id] path')
+  const cuts = plan.locator('[data-wall-cut]')
+  const labels = scene.locator('[data-wall-cut-label]')
+  const split = page.getByRole('button', { name: '切割墙体', exact: true })
+  /** x 为弧上的水平坐标，沿圆方程定位实际墙面，避开弦和两端手柄 */
+  async function point(x: number) {
+    return paths.first().evaluate(/** path 提供楼层到屏幕的变换，u 是横坐标 */ (path, u) => {
+      const p = new DOMPoint(u, 1.5 - Math.sqrt(6.25 - u * u)).matrixTransform((path as SVGPathElement).getScreenCTM()!)
+      return { x: p.x, y: p.y }
+    }, x)
+  }
+  const middle = await point(0)
+  const left = await point(-1.55)
+  const right = await point(1.55)
+  await page.mouse.click(middle.x, middle.y)
+  await split.click()
+  await expect(cuts).toHaveCount(1)
+  await expect(labels).toHaveCount(2)
+  await page.mouse.move(middle.x, middle.y)
+  await page.mouse.wheel(0, -60)
+  await expect(cuts).toHaveCount(2)
+  await expect(labels).toHaveText('1.545 m × 3')
+  const first = await cuts.first().evaluate(/** mark 为径向切线，读取楼层中心与真实切向 */ (mark) => {
+    const matrix = (mark as SVGGElement).transform.baseVal.consolidate()!.matrix
+    return { x: matrix.e, z: matrix.f, slope: matrix.b / matrix.a }
+  })
+  expect(Math.hypot(first.x, first.z - 1.5)).toBeCloseTo(2.5, 5)
+  expect(first.slope).toBeCloseTo(first.x / (1.5 - first.z), 5)
+  await page.keyboard.press('Escape')
+  await expect(paths).toHaveCount(1)
+  await split.click()
+  await page.mouse.move(middle.x, middle.y)
+  await page.mouse.wheel(0, -60)
+  await expect(cuts).toHaveCount(2)
+  await page.mouse.click(middle.x, middle.y)
+  await expect(paths).toHaveCount(3)
+  await page.mouse.click(left.x, left.y)
+  await page.keyboard.down('Control')
+  await page.mouse.click(right.x, right.y)
+  await expect(page.getByRole('button', { name: '合并墙体' })).toHaveCount(0)
+  await page.mouse.click(middle.x, middle.y)
+  await page.keyboard.up('Control')
+  await expect(plan.locator('[data-merge-part]')).toHaveCount(3)
+  await scene.hover({ position: { x: 100, y: 240 } })
+  await scene.getByRole('button', { name: '合并墙体' }).click()
+  await expect(paths).toHaveCount(1)
+  await expect(plan.locator('[data-wall-selection="arc"]')).toHaveCount(1)
+  await page.keyboard.press('Control+z')
+  await expect(paths).toHaveCount(3)
+  await page.mouse.click(right.x, right.y)
+  await split.click()
+  await expect(cuts).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(paths).toHaveCount(3)
+})
+
 /** page 用异厚直角复核多选范围，实际外角超出所选墙的半厚度 */
 test('S3-A9-7c 平面合并保留异厚邻墙外角，撤销恢复两段', async ({ page }) => {
   const plan = await openMergeScene(page, {

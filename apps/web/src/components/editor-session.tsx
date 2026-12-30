@@ -321,11 +321,11 @@ function EditableSite({
     ],
   )
 
-  /** nodeId 来自当前视口，只有工作层直墙之间的 Ctrl 点击才切换多选成员 */
+  /** nodeId 来自当前视口，同层墙体可用 Ctrl 切换多选成员，合并资格由建筑包判定 */
   function selectNode(nodeId: string | null, additive: boolean) {
     const node = nodeId ? levels.snapshot.nodes[nodeId] : undefined
-    const extend = additive && selectedNode?.type === wallDefinition.type && !selectedNode.curveOffset &&
-      node?.type === wallDefinition.type && !node.curveOffset && node.parentId === activeLevelId
+    const extend = additive && selectedNode?.type === wallDefinition.type &&
+      node?.type === wallDefinition.type && node.parentId === activeLevelId
     selectLevelNode(nodeId, extend)
   }
 

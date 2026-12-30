@@ -17,7 +17,7 @@ import { buildJoinedWallPlans, type WallFootprint } from './joins.js'
 import type { WallNode } from './schema.js'
 import { getWallBranch, hasBranchJoin, hasBranchOutline } from './wall-branch-move.js'
 import { getWallCurveFootprint } from './wall-curve.js'
-import { prepareWallEdit, type WallEditResult } from './wall-edit.js'
+import { curveScope, prepareWallEdit, type WallEditResult } from './wall-edit.js'
 import {
   getWallCorner,
   getWallIndependence,
@@ -244,9 +244,15 @@ function prepareConnectedThickness(
   if (source?.type !== wallDefinition.type) return
   const wall = source as WallNode
   const context = getFloorContext(snapshot, registry)
-  const simple = thicknessGroup(wall, context)
-  const shared = simple ? undefined : sharedThicknessGroup(wall, snapshot, context)
-  const prepared = simple ?? shared
+  const originalPlan: WallFootprint | undefined = context.footprints.get(wallId)
+  /* 相邻子弧在长链中可分别拥有不同的局部接角标识，沿用改弯的真实邻墙集合 */
+  const adjacent = [...(originalPlan?.joinedWallIds ?? [])]
+  const chain = adjacent.some(/** id 为同一接点的邻弧或另一端接弧的直臂 */ (id) =>
+    (context.footprints.get(id) as WallFootprint | undefined)?.curveWallId,
+  ) ? curveScope(wall, snapshot, context) : undefined
+  const simple = chain ? undefined : thicknessGroup(wall, context)
+  const shared = simple || chain ? undefined : sharedThicknessGroup(wall, snapshot, context)
+  const prepared = chain ? { ...chain, branch: false } : simple ?? shared
   if (!prepared) {
     if (context.nodesByLevel.get(wallId)?.length) return
     return {
@@ -255,18 +261,18 @@ function prepareConnectedThickness(
     }
   }
   const { neighbors, fixed, branch } = prepared
-  const originalPlan: WallFootprint | undefined = context.footprints.get(wallId)
   const curveWallId = originalPlan?.curveWallId
   const group = [wall, ...neighbors]
   const ids = new Set(group.map(/** 排除整组旧墙带，避免新旧接缝互撞 */ (node) => node.id))
   /* 固定链只取与两臂远端相接的墙参与收口，其余边沿用正式轮廓检查净空 */
   const fixedIds = new Set(fixed.map(/** side 保留正式占用 */ (side) => side.id))
-  const ends = simple?.section?.fixed ?? simple?.ends ?? shared?.ends ?? (fixed.length > 2 ? [fixed[0]!, fixed.at(-1)!] : fixed)
+  const ends = chain?.fixed ?? simple?.section?.fixed ?? simple?.ends ?? shared?.ends ?? (fixed.length > 2 ? [fixed[0]!, fixed.at(-1)!] : fixed)
   let obstacles: ReturnType<typeof getFloorPlacementObstacles> | undefined
 
   /** candidate 只替换主墙厚度，邻墙原节点参与收口，首次实际拖动时才收集同层障碍 */
   function check(candidate: WallNode): ThicknessResult {
-    if (simple?.section) candidate = { ...candidate, arcSectionEnd: simple.section.endpoint }
+    const arcSectionEnd = simple?.section?.endpoint ?? chain?.sectionEnd
+    if (arcSectionEnd) candidate = { ...candidate, arcSectionEnd }
     const local = [candidate, ...neighbors]
     const plans = buildJoinedWallPlans([...local, ...ends])
     /* 局部计算可能不含固定墙的另一端，不把它的临时轮廓交给视口 */
@@ -278,10 +284,10 @@ function prepareConnectedThickness(
       if (branch && (!plan || !hasBranchJoin(node, local, plan) || !hasBranchOutline(plan)))
         return { status: 'invalid', reason: '调厚后分支墙段过短或接缝不完整，请回拖' }
       /* 弧墙组任一角求解失败时仍可能留下平端弧带或局部直墙接缝，不能把它们当作完整候选 */
-      if (curveWallId && plan?.curveWallId !== curveWallId)
+      if (!chain && curveWallId && plan?.curveWallId !== curveWallId)
         return { status: 'invalid', reason: '当前厚度无法保留弧墙接角或净空' }
       const original: WallFootprint | undefined = context.footprints.get(node.id)
-      if (shared) {
+      if (shared || chain) {
         const ids = original!.joinedWallIds!
         if (
           ids.size !== plan?.joinedWallIds?.size ||

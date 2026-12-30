@@ -1,5 +1,5 @@
 /** 按正式墙带显示多选范围和分段标注，为合并菜单提供资格与整组锚点 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import {
   planWallMerge,
@@ -95,7 +95,8 @@ function WallGroupPlan({
       )}
       {parts.map(
         /** part 的端点与尺寸保持原始 ID，反向存储时读数仍在同一侧 */ (part) => {
-          const { wall, center, length, angle, path } = part
+          const { wall, center, angle, path, curve } = part
+          const length = curve?.length ?? part.length
           const degrees = (angle * 180) / Math.PI + (Math.cos(angle + heading) < 0 ? 180 : 0)
           const half = (length * pixelsPerMeter) / 2
           const edge = (wall.thickness * pixelsPerMeter) / 2
@@ -112,8 +113,8 @@ function WallGroupPlan({
                 transform={`translate(${center}) rotate(${degrees}) scale(${scale})`}
                 strokeWidth={1}
               >
-                <path d={`M${-half} ${offset}H${half}`} />
-                {[-half, half].map(
+                {!curve && <path d={`M${-half} ${offset}H${half}`} />}
+                {!curve && [-half, half].map(
                   /** x 为局部端点，绘制量测延伸线与斜刻度 */ (x) => (
                     <path
                       key={x}
@@ -206,7 +207,7 @@ export function prepareWallMergePreview(
   const parts: Part[] = []
   for (const id of ids) {
     const node = snapshot.nodes[id]
-    if (node?.type !== wallDefinition.type || node.parentId !== activeLevelId || node.curveOffset)
+    if (node?.type !== wallDefinition.type || node.parentId !== activeLevelId)
       return
     const part = display(node as WallNode, footprints.get(id))
     if (!part) return

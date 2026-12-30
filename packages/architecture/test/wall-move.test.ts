@@ -759,9 +759,13 @@ test.each([5, 10])(
     const move = jointMove('end', ...walls, branch)!
     const result = move.validate([x + 0.5, 5.5])
     if (result.status !== 'clear') throw new Error(result.status)
+    const original = buildJoinedWallPlans([...walls, branch])
     for (const wall of walls.slice(2)) {
       expect(move.related).toContain(wall)
-      expect(result.changed.has(wall.id)).toBe(true)
+      /* C6 普通切缝保持垂直，只有顶角、支墙影响到的内缩端需要刷新 */
+      const fixed = [wall.start, wall.end].every(/** 两端都不是底角或支墙接点 */ ([u]) => ![0, x, count * 2].includes(u))
+      expect(result.changed.has(wall.id)).toBe(!fixed)
+      if (fixed) expect(result.footprints.get(wall.id)?.outer).toEqual(original.get(wall.id)?.outer)
     }
     expect(result.footprints).toEqual(
       buildJoinedWallPlans([...result.replacements, ...walls.slice(2), branch]),

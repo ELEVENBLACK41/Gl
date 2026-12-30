@@ -53,7 +53,7 @@ interface WallPlan {
   segments: readonly WallSegment[]
   insertions?: readonly WallSegment[]
   splits: readonly (
-    | { wall: WallNode; segments: readonly WallSegment[] }
+    | { wall: WallNode; segments: readonly WallSegment[]; stations?: readonly number[] }
     | Extract<ReturnType<typeof planWallCurveSplit>, { kind: 'ready' }>
   )[]
 }
@@ -493,7 +493,7 @@ export function createWallPolygonValidator(
   }
 }
 
-/** 将 plan 中的草稿按 levelId 和 height 建墙，create 区分临时与正式节点，弧长区间只随变更返回 */
+/** 将 plan 中的草稿按 levelId 和 height 建墙，create 区分临时与正式节点，有向区间只随变更返回 */
 export function createWallPolygonChanges(
   levelId: string,
   height: number,
@@ -505,7 +505,8 @@ export function createWallPolygonChanges(
     (segment) => create({ ...segment, parentId: levelId, height }),
   )
   const replacements: WallNode[] = []
-  let curveRanges: { sourceId: string; wallId: string; from: number; to: number }[] | undefined
+  const ranges: { sourceId: string; wallId: string; from: number; to: number }[] = []
+  const curveRanges: typeof ranges = []
   for (const split of plan.splits) {
     const { wall, segments } = split
     const { parentId, height: wallHeight, thickness } = wall
@@ -514,7 +515,7 @@ export function createWallPolygonChanges(
       let part: WallNode
       if (i === 0) {
         part = { ...wall, end: [...segment.end] }
-        if ('stations' in split) part.curveOffset = split.segments[0]!.curveOffset
+        if ('kind' in split) part.curveOffset = split.segments[0]!.curveOffset
         /* 拉直后的接点按端序继承，原终点只归最后一段 */
         if (wall.arcSectionEnd === 'end' && segments.length > 1) delete part.arcSectionEnd
         replacements.push(part)
@@ -527,14 +528,15 @@ export function createWallPolygonChanges(
         if (wall.arcSectionEnd === 'end' && i === segments.length - 1) part = { ...part, arcSectionEnd: 'end' }
         additions.push(part)
       }
-      if ('stations' in split) {
-        curveRanges ??= []
-        curveRanges.push({
+      if (split.stations) {
+        const range = {
           sourceId: wall.id, wallId: part.id,
           from: split.stations[i]!, to: split.stations[i + 1]!,
-        })
+        }
+        ranges.push(range)
+        if (wall.curveOffset) curveRanges.push(range)
       }
     }
   }
-  return { additions, replacements, ...(curveRanges && { curveRanges }) }
+  return { additions, replacements, ranges, ...(curveRanges.length && { curveRanges }) }
 }

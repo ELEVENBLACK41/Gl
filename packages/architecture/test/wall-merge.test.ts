@@ -1,9 +1,10 @@
-/** 验证直墙合并保留原方向、远端收口和节点身份，阻止误删带属性或引用的墙段 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/** 验证直墙及同圆子弧合并保留原方向、远端收口和节点身份，阻止误删带属性或引用的墙段 */
+/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
 
 import { NodeRegistry, type SceneSnapshot } from '@gl/core'
 import { expect, test } from 'vitest'
 import {
+  createWallNode,
   createWallPolygonChanges,
   planWallMerge,
   prepareWallSplit,
@@ -59,10 +60,45 @@ test('四种端序和两种选择顺序始终保留首选墙方向', /** 反转�
             { ...keep, start: forward ? a.start : b.end, end: forward ? b.end : a.start },
           ],
           deletionIds: [remove.id],
+          ranges: [keep, remove].map(/** wall 按原端序记录在保留墙上的有向区间 */ (wall) => ({
+            sourceId: wall.id, wallId: keep.id,
+            from: forward ? wall.start[0] : 5 - wall.start[0],
+            to: forward ? wall.end[0] : 5 - wall.end[0],
+          })),
         })
         expect(snapshot).toEqual(before)
       }
     }
+  }
+})
+
+test.each([0, 1, -1])('C6 弓高 %s 的墙在远坐标切割并逆序合并，有向区间与 ID 一一对应', /** offset 同时覆盖直墙和两侧弯曲 */ (offset) => {
+  const wall = createWallNode({ parentId: a.parentId, height: 3, start: [10000, 10000], end: [10003.2, 10002.4], curveOffset: offset })
+  const edit = prepareWallSplit(wall.id, scene(wall), registry)!
+  const draft = edit.plan([1, 2.5])
+  if (!draft.split) throw new Error(draft.reason)
+  const changes = createWallPolygonChanges(wall.parentId, 3, draft.split)
+  const parts = [...changes.replacements, ...changes.additions]
+  const stations = [0, 1, 2.5, edit.length]
+  for (const [i, part] of parts.entries()) {
+    const range = changes.ranges[i]!
+    expect(range).toMatchObject({ sourceId: wall.id, wallId: part.id })
+    expect(range.from).toBeCloseTo(stations[i]!, 9)
+    expect(range.to).toBeCloseTo(stations[i + 1]!, 9)
+  }
+  const middle = parts[1]!
+  const keep = { ...middle, start: middle.end, end: middle.start, curveOffset: -(middle.curveOffset ?? 0) }
+  const tail = parts[2]!
+  const first = parts[0]!
+  const result = planWallMerge(keep.id, [tail.id, first.id], scene(keep, tail, first), registry)
+  if (result.status !== 'clear') throw new Error(result.reason)
+  expect(result.replacements[0]).toMatchObject({ start: wall.end, end: wall.start, id: keep.id })
+  expect(result.replacements[0]!.curveOffset).toBeCloseTo(-offset, 9)
+  for (const range of result.ranges) {
+    const i = parts.findIndex(/** part 为切割时的区间 */ (part) => part.id === range.sourceId)
+    expect(range.wallId).toBe(keep.id)
+    expect(range.from).toBeCloseTo(edit.length - stations[i === 1 ? 2 : i]!, 9)
+    expect(range.to).toBeCloseTo(edit.length - stations[i === 1 ? 1 : i + 1]!, 9)
   }
 })
 
