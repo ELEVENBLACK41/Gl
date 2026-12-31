@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * 最后修改时间：2026-12-07；Edit By 性感蟑螂-Sliye
+ * 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye
  * 按北京当地时刻绘制天空、体积云、恒星和场景光照
  */
 import { createPortal, useFrame, useThree } from '@react-three/fiber'
@@ -16,6 +16,7 @@ import { Color, MathUtils, Matrix4, type Mesh, Scene as ThreeScene, Vector3 } fr
 import { AtmosphereSky, skyExposure } from '../systems/environment_sys/atmosphere'
 import { CloudEffects, CloudGround } from '../systems/environment_sys/clouds'
 import { Lighting } from '../systems/environment_sys/lighting'
+import { getFallbackNightWeight, type NightLighting } from '../systems/environment_sys/night-weight'
 
 /* 北京市中心参考点，按 WGS84 椭球面高 0 米建立北、上、东局部坐标系 */
 const beijingOrigin = new Geodetic(MathUtils.degToRad(116.4074),MathUtils.degToRad(39.9042),0,).toECEF()
@@ -25,17 +26,19 @@ const beijingFrame = Ellipsoid.WGS84.getNorthUpEastFrame(beijingOrigin)
 const starsFrame = new Matrix4().extractRotation(beijingFrame).transpose()
 const localUpECEF = new Vector3().setFromMatrixColumn(beijingFrame, 1)
 
-/* date 为宿主时间戳，cloudCoverage 为云量比例，shadowRadius 为阴影覆盖半径，groundColor 为远景地表的主题色
+/** date 为宿主时间戳，nightLighting 提供夜间权重和回退时刻，cloudCoverage 为云量比例，shadowRadius 为阴影覆盖半径，groundColor 为远景地表的主题色
  * onFirstFrame 在光照就绪或切到基础照明后通知视口显示画布
  */
 export const Scene = ({
   date = Date.UTC(2026, 10, 26, 4),
+  nightLighting,
   cloudCoverage = 0.2,
   shadowRadius = 0,
   groundColor,
   onFirstFrame,
 }: {
   date?: number
+  nightLighting?: NightLighting
   cloudCoverage?: number
   shadowRadius?: number
   groundColor?: string
@@ -113,6 +116,9 @@ export const Scene = ({
   useFrame(({ gl, scene, camera }) => {
     const autoClear = gl.autoClear
     try {
+      /** 降级后没有 Lighting，在前景绘制前同步同一个权重 */
+      if (textures === null && nightLighting)
+        nightLighting.weight.value = getFallbackNightWeight(nightLighting)
       if (textures) gl.clearDepth()
       gl.autoClear = !textures
       gl.render(scene, camera)
@@ -149,6 +155,7 @@ export const Scene = ({
       
       {/* 场景光照根据北京当地的日月方向更新构件阴影和夜间补光 */}
       <Lighting
+        nightWeight={nightLighting?.weight}
         atmosphereRef={atmosphereRef}
         localUpECEF={localUpECEF}
         starsFrame={starsFrame}

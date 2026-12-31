@@ -3,30 +3,42 @@
 
 import { readFile } from 'node:fs/promises'
 import { expect, type Page, test } from '@playwright/test'
-import type { Mesh, MeshStandardMaterial, Scene } from 'three'
+import type { Mesh, MeshStandardMaterial, Scene, WebGLRenderer } from 'three'
 
 declare global {
   interface Window {
     roomScenes: Set<Scene>
+    roomRenderer: WebGLRenderer
   }
 }
 
-/** page 通过 Three 自带的观察事件收集真实场景，仅在当前测试页面安装 */
-async function observeScenes(page: Page) {
+/** page 通过 Three 观察事件收集真实场景，fallback 仅在降级用例中模拟大气预计算失败 */
+async function observeScenes(page: Page, fallback = false) {
   await page.addInitScript(
-    /** 在画布创建前订阅场景，避免向业务组件注入测试状态 */
-    () => {
+    /** 在画布创建前订阅场景，failReadback 指定是否中断首次纹理读回 */
+    (failReadback) => {
       const scenes = new Set<Scene>()
       const tools = new EventTarget()
       tools.addEventListener(
         'observe',
-        /** event 同时会报告渲染器，只收集场景 */ (event) => {
-          const scene = (event as CustomEvent<Scene>).detail
-          if (scene.isScene) scenes.add(scene)
+        /** event 同时报告渲染器，保留它以便核对实际送入 GPU 的夜灯权重 */ (event) => {
+          const target = (event as CustomEvent<Scene | WebGLRenderer>).detail
+          if ('isScene' in target) scenes.add(target)
+          if (!('getContext' in target)) return
+          window.roomRenderer = target
+          if (failReadback) {
+            const read = target.readRenderTargetPixelsAsync
+            /** 只使第一次读回失败，后续绘制恢复真实接口 */
+            target.readRenderTargetPixelsAsync = async () => {
+              target.readRenderTargetPixelsAsync = read
+              throw new Error('模拟大气预计算读回失败')
+            }
+          }
         },
       )
       Object.assign(window, { __THREE_DEVTOOLS__: tools, roomScenes: scenes })
     },
+    fallback,
   )
 }
 
@@ -73,6 +85,13 @@ async function checkFloors(page: Page, count: number) {
                   }
                   mesh.geometry.computeBoundingBox()
                   const { min, max } = mesh.geometry.boundingBox!
+                  /** 矩形推墙和分室后，四米层高的灯仍在各自净区中心，离地 3.6 米 */
+                  const offset = mesh.geometry.getAttribute('roomLightOffset')
+                  for (let i = 0; i < position.count; i++) {
+                    if (Math.abs(position.getX(i) - offset.getX(i) * 3.6 - (min.x + max.x) / 2) > 1e-5 ||
+                      Math.abs(position.getY(i) + offset.getY(i) * 3.6 - (min.y + max.y) / 2) > 1e-5)
+                      throw new Error('自动灯未跟随房间净区')
+                  }
                   floors.push(bounds(min.x, -max.y, max.x - min.x, max.y - min.y))
                 },
               )
@@ -97,6 +116,71 @@ async function checkFloors(page: Page, count: number) {
     )
     .toEqual({ count, aligned: true, repeats: [[1 / 2.4, 1 / 2.4]] })
 }
+
+/** page 在单室切换时间，fallback 区分基础照明和真实日照，核对日夜变化不占用撤销步骤 */
+async function checkRoomNight(page: Page, fallback: boolean) {
+  await observeScenes(page, fallback)
+  await page.goto('/editor')
+  /** name 为工具栏上的操作 */
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Split').click()
+  if (!(await button('Rectangle').isVisible())) await button('Build').click()
+  await button('Rectangle').click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  await plan.click({ position: { x: 105, y: 308 } })
+  await plan.click({ position: { x: 390, y: 592 } })
+  await page.keyboard.press('Escape')
+  await checkFloors(page, 1)
+  await expect(page.getByText('天空光照加载失败，已使用基础照明')).toHaveCount(fallback ? 1 : 0)
+  /** 读取两个完成面的实际绘制参数，编译失败或着色器没有消费权重时断言不能通过 */
+  const weight = () => page.evaluate(
+    /** 仅检查房间完成面，跳过天空和预览 */
+    () => {
+      const renderer = window.roomRenderer
+      const gl = renderer.getContext()
+      const weights: number[] = []
+      for (const scene of window.roomScenes) {
+        for (const object of scene.getObjectsByProperty('type', 'Mesh')) {
+          const mesh = object as Mesh
+          if (!mesh.geometry.hasAttribute('roomLightOffset')) continue
+          const state = renderer.properties.get(mesh.material) as { currentProgram?: { program: WebGLProgram } }
+          const program = state.currentProgram?.program
+          if (!program) continue
+          const location = gl.getUniformLocation(program, 'roomNightWeight')
+          if (location) weights.push(gl.getUniform(program, location) as number)
+        }
+      }
+      return weights.length === 2 && weights[0] === weights[1] ? weights[0] : undefined
+    },
+  )
+  await expect.poll(weight).toBe(0)
+  await page.getByRole('button', { name: /^天空，/ }).click()
+  const arc = page.getByRole('slider', { name: '太阳轨迹' })
+  await arc.press('End')
+  await expect.poll(weight).toBe(1)
+  for (let i = 0; i < 7; i++) await arc.press('PageDown')
+  await expect(arc).toHaveAttribute('aria-valuetext', '16:59')
+  /** 北京示例日 16:59 的实际太阳高度与日落后七分钟的回退曲线应可区分 */
+  await expect.poll(weight).toBeCloseTo(fallback ? 0.138 : 0.275, 3)
+  await arc.press('PageDown')
+  await expect.poll(weight).toBe(0)
+  await arc.press('Home')
+  await expect.poll(weight).toBe(1)
+  for (let i = 0; i < 7; i++) await arc.press('PageUp')
+  await expect.poll(weight).toBeLessThan(1)
+  await expect.poll(weight).toBeGreaterThan(0)
+  await arc.press('PageUp')
+  await expect.poll(weight).toBe(0)
+  await button('关闭天空面板').click()
+  await button('撤销').click()
+  await expect(plan.locator('[data-plan-underlay-id]')).toHaveCount(0)
+}
+
+/** page 使用正常大气预计算 */
+test('M5-3d-1 单室夜灯随太阳高度往返，不写历史', ({ page }) => checkRoomNight(page, false))
+
+/** page 在大气预计算失败后继续调节时刻 */
+test('M5-3d-1 基础照明按示例日出日落交接夜灯', ({ page }) => checkRoomNight(page, true))
 
 /** page 从空楼层建立房间，确认只有宿主轮廓的底图不占用普通构件的命中层 */
 test('M5-3a 矩形闭合铺地，贯通分室，撤销重做后仍可放置和选择 Block', async ({ page }) => {

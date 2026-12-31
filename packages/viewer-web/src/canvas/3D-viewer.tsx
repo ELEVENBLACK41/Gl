@@ -1,5 +1,5 @@
 /** 管理三维编辑画布、相机导航与工作面输入
- * 最后修改时间：2026-12-15；Edit By 性感蟑螂-Sliye
+ * 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye
  */
 
 'use client'
@@ -9,6 +9,7 @@ import { Canvas, type RootState, type RootStore, useFrame, useThree } from '@rea
 import { type ComponentRef, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { trackShortClicks } from '../interaction/short-click'
 import { Scene } from '../renderers/sky'
+import type { NightLighting } from '../systems/environment_sys/night-weight'
 import { CameraOrientation, CameraOrientationReadout } from './camera-orientation'
 import type { PlanReference } from './plan-reference'
 import { createScenePointerEvents, type ScenePointerOptions } from './scene-pointer-events'
@@ -20,6 +21,7 @@ interface ViewerProps {
   referenceRotation: number
   cameraOffset?: [number, number, number]
   atmosphereDate?: number
+  nightLighting?: NightLighting
   cloudCoverage?: number
   shadowRadius?: number
   groundColor?: string
@@ -123,9 +125,9 @@ function ReferenceOrbitControls({
   )
 }
 
-/*
+/**
  * 以 referenceOrigin 和 referenceRotation 定位观察基准，cameraOffset 指定初始相机相对参考点的偏移
- * atmosphereDate 指定天空预览的毫秒时间戳
+ * atmosphereDate 指定天空预览的毫秒时间戳，nightLighting 提供材质共享权重和降级所需的当地时刻
  * cloudCoverage 指定 0 到 1 的云层覆盖率
  * groundColor 控制场景基准面颜色，children 由宿主提供场景内容
  * navigation 可接入取景同步，navigationBlocked 在手柄使用投影时暂停导航
@@ -139,6 +141,7 @@ export function Viewer({
   cameraOffset,
   groundColor,
   atmosphereDate,
+  nightLighting,
   cloudCoverage,
   shadowRadius,
   navigation,
@@ -258,6 +261,7 @@ export function Viewer({
         <Scene
           onFirstFrame={startup ? undefined : setStartup}
           date={atmosphereDate}
+          nightLighting={nightLighting}
           cloudCoverage={cloudCoverage}
           shadowRadius={shadowRadius}
           groundColor={groundColor}

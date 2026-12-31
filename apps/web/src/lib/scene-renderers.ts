@@ -3,7 +3,7 @@
 
 import { getRoomMeasurements } from '@gl/architecture'
 import { type RoomLabel, roomDisplay, wallDisplay } from '@gl/architecture/render'
-import type { FloorPlanPolygon } from '@gl/core'
+import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
 import { blockDisplay } from '@gl/nodes/render'
 import type { PlanNodeRenderer, SceneNodeRenderer } from '@gl/viewer-web'
 import { memo } from 'react'
@@ -61,17 +61,19 @@ function createPlanRenderers(): ReadonlyMap<string, PlanNodeRenderer> {
 
 export const planRenderers = createPlanRenderers()
 
-/** levels 只读正式快照，所有可见层铺地，只给活动层显示标签 */
+/** levels 只读正式快照，所有可见层共用已求解的净区和灯位，只给活动层显示标签 */
 export function getRoomDisplay(levels: ReturnType<typeof getSceneLevels>) {
   const { activeLevelId, levelLayers, footprints, snapshot } = levels
   let plans: Map<string, FloorPlanPolygon> | undefined
+  const lightAnchors = new Map<string, FloorPlanPoint>()
   const labels: RoomLabel[] = []
   for (const layer of levelLayers) {
     for (const [id, measurement] of getRoomMeasurements(layer.nodes)) {
       plans ??= new Map(footprints)
       plans.set(id, measurement.footprint)
+      lightAnchors.set(id, measurement.anchor)
       if (layer.id === activeLevelId) labels.push(roomDisplay.label(snapshot.nodes[id]!, measurement))
     }
   }
-  return { displayFootprints: plans ?? footprints, labels }
+  return { displayFootprints: plans ?? footprints, labels, lightAnchors }
 }

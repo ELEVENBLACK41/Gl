@@ -1,11 +1,12 @@
 /**
- * 最后修改时间：2026-12-04；Edit By 性感蟑螂-Sliye
+ * 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye
  * 根据当地日月方向更新场景灯光与构件阴影范围
  */
 import { useFrame } from '@react-three/fiber'
 import { type AtmosphereApi, SkyLight, SunLight } from '@takram/three-atmosphere/r3f'
 import { type ComponentRef, type RefObject, useRef, useState } from 'react'
 import { type AmbientLight, type DirectionalLight, MathUtils, type Matrix4, Mesh, Sphere, type Vector3 } from 'three'
+import { getNightWeight } from './night-weight'
 
 /* light 使用以场地原点为中心、半径为 extent 的正交阴影范围 */
 function fitShadowCamera(light: DirectionalLight, extent: number) {
@@ -17,12 +18,13 @@ function fitShadowCamera(light: DirectionalLight, extent: number) {
   camera.updateProjectionMatrix()
 }
 
-/* atmosphereRef 提供日月方向，localUpECEF 和 starsFrame 用于换算当地高度与方向，shadowRadius 为场地阴影半径 */
-export function Lighting({ atmosphereRef, localUpECEF, starsFrame, shadowRadius }: {
+/** atmosphereRef 提供日月方向，localUpECEF 和 starsFrame 换算当地高度与方向，shadowRadius 为阴影半径，nightWeight 同步构件材质 */
+export function Lighting({ atmosphereRef, localUpECEF, starsFrame, shadowRadius, nightWeight }: {
   atmosphereRef: RefObject<AtmosphereApi | null>
   localUpECEF: Vector3
   starsFrame: Matrix4
   shadowRadius: number
+  nightWeight?: { value: number }
 }) {
   const sunRef = useRef<ComponentRef<typeof SunLight>>(null)
   const moonRef = useRef<DirectionalLight>(null)
@@ -51,7 +53,8 @@ export function Lighting({ atmosphereRef, localUpECEF, starsFrame, shadowRadius 
     fitShadowCamera(sun, extent)
     fitShadowCamera(moon, extent)
     const sunHeight = localUpECEF.dot(atmosphere.sunDirection)
-    const night = 1 - MathUtils.smoothstep(sunHeight, -0.105, 0)
+    const night = getNightWeight(sunHeight)
+    if (nightWeight) nightWeight.value = night
     moon.position.copy(atmosphere.moonDirection).transformDirection(starsFrame)
     const moonWeight = night * MathUtils.smoothstep(moon.position.y, 0, 0.09)
     moon.intensity = 0.55 * moonWeight

@@ -129,7 +129,7 @@ function EditableSite({
     y,
     z,
   } = levels
-  const { displayFootprints, labels } = useMemo(
+  const { displayFootprints, labels, lightAnchors } = useMemo(
     /** 同一正式快照只组装一份显示数据，工具继续使用原始占地 */
     () => getRoomDisplay(levels),
     [levels],
@@ -226,6 +226,8 @@ function EditableSite({
   const palette = useSitePalette()
   const [cloudCover, setCloudCover] = useState<CloudCover>(0)
   const [time, setTime] = useState<string>(daylightPreview.times[1])
+  /** 每个会话独享一份权重，拖动时刻只更新绘制参数，不重建完成面 */
+  const [nightWeight] = useState({ value: 0 })
   const belowSite = referenceOrigin[1] < siteReference.origin[1]
   const { capturedNode, cancel, meshMode, mesh, hoverComponent, selectComponent } = toolSession
   const { selectedNodeIds, actionError } = selection
@@ -636,6 +638,9 @@ function EditableSite({
             <RoomFloorMaterialProvider
               color={displayFootprints !== footprints ? palette?.roomFloorColor : undefined}
               ceilingColor={palette?.roomCeilingColor}
+              nightLightColor={palette?.roomNightLightColor}
+              nightWeight={nightWeight}
+              lightAnchors={lightAnchors}
             >
               {/* 由宿主为三维视口统一提供墙面与封边的主题颜色 */}
               <WallMaterialProvider palette={palette}>
@@ -647,6 +652,7 @@ function EditableSite({
                 referenceRotation={referenceRotation}
                 cameraOffset={[0, 20, 14]}
                 atmosphereDate={Date.parse(`2026-11-26T${time}:00+08:00`)}
+                nightLighting={{ weight: nightWeight, time, ...daylightPreview.arc }}
                 cloudCoverage={cloudCover / 100}
                 shadowRadius={(drag.draft?.valid ? drag.draft.points : boundary)?.reduce(
                   /* radius 为已覆盖的半径，场地顶点使用以世界原点为基准的米制坐标 */
