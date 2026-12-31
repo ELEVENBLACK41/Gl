@@ -289,6 +289,77 @@ test('M5-3a 矩形闭合铺地，贯通分室，撤销重做后仍可放置和�
   await checkNightSurfaces(page)
 })
 
+/** page 在分屏画出中心位于原点的四米层高房间，在相机运动帧内检查标签，不等静止后补帧 */
+test('M5-3b 三维平移、旋转和缩放时标签中心与当帧锚点对齐', async ({ page }) => {
+  await observeScenes(page)
+  await page.goto('/editor')
+  /** name 为工具栏操作 */
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Split').click()
+  if (!(await button('Rectangle').isVisible())) await button('Build').click()
+  await button('Rectangle').click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  await plan.click({ position: { x: 105, y: 308 } })
+  await plan.click({ position: { x: 390, y: 592 } })
+  await page.keyboard.press('Escape')
+  const scene = page.getByLabel('3D 视图')
+  const label = scene.locator('[data-room-label]')
+  await expect(label).toBeVisible()
+  const samples = await label.evaluateHandle(
+    /** element 是当前三维标签，使用主场景绘制时的相机独立计算屏幕位置 */
+    (element) => {
+      const renderer = window.roomRenderer
+      const main = [...window.roomScenes].find(
+        /** 只有楼层场景包含正式地板 */
+        (item) => item.getObjectsByProperty('type', 'Mesh').some(
+          /** object 为真实场景网格 */ (object) => (object as Mesh).geometry.type === 'ShapeGeometry',
+        ),
+      )!
+      const initial = element.getBoundingClientRect()
+      const frames = [{ x: initial.left + initial.width / 2, y: initial.top + initial.height / 2, error: 0 }]
+      /** camera 取自本次前景绘制，锚点在默认层高的 65% 处 */
+      main.onBeforeRender = (_renderer, _scene, camera) => {
+        const canvas = renderer.domElement.getBoundingClientRect()
+        const p = camera.position.clone().set(0, 2.6, 0).project(camera)
+        const x = canvas.left + (1 + p.x) * canvas.width / 2
+        const y = canvas.top + (1 - p.y) * canvas.height / 2
+        const rect = element.getBoundingClientRect()
+        frames.push({ x, y, error: Math.hypot(rect.left + rect.width / 2 - x, rect.top + rect.height / 2 - y) })
+      }
+      return frames
+    },
+  )
+  const box = (await scene.locator('canvas').first().boundingBox())!
+  const x = box.x + box.width * 0.7
+  const y = box.y + box.height * 0.65
+  /** minimum 为本次手势要求的最小屏幕位移，防止静止帧误通过 */
+  async function checkMotion(minimum: number) {
+    await expect.poll(
+      /** 慢帧可能合并多个输入，等主场景实际移动后再读取全部误差 */
+      () => samples.evaluate(/** list 首项为上一手势结束时的基准 */ (list) => {
+        const first = list[0]!
+        const last = list.at(-1)!
+        return Math.hypot(last.x - first.x, last.y - first.y)
+      }),
+    ).toBeGreaterThan(minimum)
+    const error = await samples.evaluate(/** 保留末帧供下一次手势对照 */ (list) => {
+      const maximum = Math.max(...list.map(/** frame 对应主场景一次绘制 */ (frame) => frame.error))
+      list.splice(0, list.length - 1)
+      return maximum
+    })
+    expect(error).toBeLessThan(1)
+  }
+  for (const button of ['right', 'left'] as const) {
+    await page.mouse.move(x, y)
+    await page.mouse.down({ button })
+    await page.mouse.move(x - 90, y + 30, { steps: 16 })
+    await page.mouse.up({ button })
+    await checkMotion(button === 'right' ? 30 : 2)
+  }
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 120)
+  await checkMotion(2)
+})
+
 /** page 在分屏创建房间，验证手势草稿与正式改名始终按原 ID 同步 */
 test('M5-3b 标签同步改名、推墙预览、取消与切层', async ({ page }) => {
   await page.goto('/editor')

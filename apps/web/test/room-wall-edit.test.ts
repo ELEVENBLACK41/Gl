@@ -17,7 +17,7 @@ import {
 } from '@gl/architecture'
 import { roomDisplay } from '@gl/architecture/render'
 import { getFloorContext, type FloorPlanPoint } from '@gl/core'
-import { createBlockNode, createDefaultScene, levelDefinition } from '@gl/nodes'
+import { blockDefinition, createBlockNode, createDefaultScene, levelDefinition } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
 import { rectangleTool, wallTool } from '../src/lib/drawing-tools'
 import { createEditorOperations } from '../src/lib/editor-operations'
@@ -913,4 +913,141 @@ test('M5-3b 共墙两侧分别按房间 ID 预览推墙与调厚净面积', /** 
   for (const room of thicker.roomMeasurements!.values()) expect(room.area).toBeCloseTo(2.75 * 3.8)
   expect(publish).toHaveBeenCalledTimes(1)
   expect(store.getState()).toBe(before)
+})
+
+/** 改名和移动无关物件不重算未变的占地，换房间边界必须重新匹配同一个 Block */
+test('M5-3d-3 复用正式占地，跨室、撤销、失围和重开与全量受光一致', () => {
+  const { store, registry, level, operations } = fixture()
+  const block = createBlockNode({ parentId: level, position: [5, 0, 2] })
+  const other = createBlockNode({ parentId: level, position: [1, 0, 1] })
+  expect(store.addNodes([block, other]).success).toBe(true)
+  /** snapshot 使用真实 Store 或独立重开的新身份 */
+  function read(snapshot = store.getState()) {
+    const floor = getFloorContext(snapshot, registry).nodesByLevel.get(level)!
+    const lights = roomDisplay.createLightReceivers()
+    lights.addLevel(floor, getRoomMeasurements(floor), snapshot)
+    return { walls: lights.walls, blocks: lights.blocks, anchors: lights.lightAnchors }
+  }
+  const volume = vi.spyOn(blockDefinition, 'getFloorPlacementVolume')
+  try {
+    const initial = read()
+    expect(volume).toHaveBeenCalledTimes(2)
+    expect(store.updateNode('living', { name: '书房' })).toBe(true)
+    expect(read().walls.get('AB')).toBe(initial.walls.get('AB'))
+    expect(volume).toHaveBeenCalledTimes(2)
+    expect(store.updateNode(other.id, { position: [1, 0, 2] })).toBe(true)
+    expect(read().walls.get('AB')).toBe(initial.walls.get('AB'))
+    expect(volume).toHaveBeenCalledTimes(3)
+    expect(store.undo()).toBe(true)
+    expect(read()).toEqual(initial)
+    expect(volume).toHaveBeenCalledTimes(3)
+  } finally {
+    volume.mockRestore()
+  }
+  expect(operations.commitTwoPointDrawing(wallTool, level, [3, 0], [3, 4])).toBeNull()
+  const split = read()
+  const right = split.blocks.get(block.id)!
+  expect(right.anchor[0]).toBeCloseTo(4.5)
+  expect(split.blocks.get(other.id)!.anchor[0]).toBeCloseTo(1.5)
+  expect(store.updateNode(block.id, { position: [1, 0, 3] })).toBe(true)
+  expect(read().blocks.get(block.id)!.anchor[0]).toBeCloseTo(1.5)
+  expect(store.undo()).toBe(true)
+  expect(read()).toEqual(split)
+  expect(store.updateNode(right.id, { enclosureStatus: 'open', edges: [] })).toBe(true)
+  const open = read()
+  expect(open.blocks.has(block.id)).toBe(false)
+  expect(open.blocks.has(other.id)).toBe(true)
+  expect(open).toEqual(read(openSceneFile(serializeSceneFile(store.getState()), registry).getState()))
+  expect(store.undo()).toBe(true)
+  expect(read()).toEqual(split)
+})
+
+/** 长墙保持原 ID，左室失围后 A 面首段为空，右室仍在相同的第二段 */
+test('M5-3d-3 等长稀疏墙段不继承已失围的夜灯', () => {
+  const { store, registry, level, room, wall } = fixture('legacy')
+  /** id 和 number 是本层正式身份，spans 按内侧环序给出原墙站距 */
+  function enclosed(id: string, number: number, spans: [string, number, number][]) {
+    return {
+      ...room, id, number,
+      edges: spans.map(
+        /** 每段使用同一方向的原墙区间 */
+        ([wallId, from, to]) => ({ edgeId: id + wallId, spans: [{ wallId, from, to }] }),
+      ),
+    }
+  }
+  const left = enclosed('left', 1, [['AB', 0, 3], ['mid', 0, 4], ['CD', 3, 6], ['DA', 0, 4]])
+  const right = enclosed('right', 2, [['AB', 3, 6], ['CB', 4, 0], ['CD', 0, 3], ['mid', 4, 0]])
+  expect(store.addNodes([wall('mid', [3, 0], [3, 4]), left, right]).success).toBe(true)
+  /** 每次从当前快照组装两侧区间 */
+  function sides() {
+    const snapshot = store.getState()
+    const floor = getFloorContext(snapshot, registry).nodesByLevel.get(level)!
+    const lights = roomDisplay.createLightReceivers()
+    lights.addLevel(floor, getRoomMeasurements(floor), snapshot)
+    return lights.walls.get('AB')!
+  }
+  const before = sides()
+  expect(before.a[0]?.id).toBe(left.id)
+  expect(store.updateNode(left.id, { enclosureStatus: 'open', edges: [] })).toBe(true)
+  const after = sides()
+  expect(after).not.toBe(before)
+  expect(after.a).toHaveLength(2)
+  expect(after.a[0]).toBeUndefined()
+  expect(after.a[1]?.id).toBe(right.id)
+  expect(store.undo()).toBe(true)
+  expect(sides()).toEqual(before)
+})
+
+/** 推首间时远处的净区和灯位须沿用原对象，墙网越界时仍须拒绝整个批次 */
+test('正式推墙只重新量测受影响的独立墙组，失效范围包含新旧位置和墙厚', () => {
+  const { store, registry, level, operations, wall, publish } = fixture()
+  const draw = operations.commitTwoPointDrawing
+  expect(draw(rectangleTool, level, [10, 0], [16, 4])).toBeNull()
+  expect(draw(rectangleTool, level, [0, 10], [6, 14])).toBeNull()
+  const loose = wall('loose', [20, 1], [20, 3])
+  expect(store.addNode(loose).success).toBe(true)
+  /** snapshot 取同层正式量测，重开时用新对象对照 */
+  function read(snapshot = store.getState()) {
+    return getRoomMeasurements(getFloorContext(snapshot, registry).nodesByLevel.get(level)!)
+  }
+  const original = store.getState()
+  const before = read()
+  expect(before.size).toBe(3)
+  publish.mockClear()
+  expect(operations.commitWallCornerMove(original, 'AB', -0.5)).toBe(true)
+  const moved = store.getState()
+  const after = read()
+  expect(after.get('living')!.area).toBeCloseTo(5.8 * 4.3)
+  for (const [id, measurement] of before) {
+    if (id !== 'living') expect(after.get(id)).toBe(measurement)
+  }
+  expect(after).toEqual(read(openSceneFile(serializeSceneFile(moved), registry).getState()))
+  /** 孤墙进入净区、轴线仍在室外但厚墙挤入、整段穿过外框都必须被正式校验拦住 */
+  for (const replacement of [
+    wall('loose', [12, 1], [12, 3]),
+    { ...wall('loose', [16.5, 1], [16.5, 3]), thickness: 1.4 },
+    wall('loose', [9, 2], [17, 2]),
+  ]) {
+    expect(store.applyNodeChanges([], [replacement]).success).toBe(false)
+    expect(store.getState()).toBe(moved)
+    for (const [id, measurement] of read()) expect(measurement).toBe(after.get(id))
+  }
+  expect(publish).toHaveBeenCalledTimes(1)
+  expect(store.undo()).toBe(true)
+  expect(read()).toEqual(before)
+  expect(store.redo()).toBe(true)
+  expect(read()).toEqual(after)
+  /** 极厚的远墙只扩张自己的投影，不能让其他墙组之间的空带消失 */
+  expect(store.updateNode('loose', { start: [60, 1], end: [60, 3], thickness: 8 })).toBe(true)
+  const distant = read()
+  for (const [id, measurement] of after) expect(distant.get(id)).toBe(measurement)
+  /** 支墙接入再撤离，只有实际被挖去凹口的房间需要重新匹配 */
+  expect(store.applyNodeChanges([], [wall('loose', [13, 0], [13, 2])]).success).toBe(true)
+  const branch = read()
+  for (const [id, measurement] of distant) {
+    if (measurement.anchor[0] > 10) expect(branch.get(id)!.area).toBeLessThan(measurement.area)
+    else expect(branch.get(id)).toBe(measurement)
+  }
+  expect(store.applyNodeChanges([], [loose]).success).toBe(true)
+  expect(read()).toEqual(distant)
 })

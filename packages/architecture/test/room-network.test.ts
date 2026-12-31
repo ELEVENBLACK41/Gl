@@ -1,10 +1,11 @@
 /** 验证楼层直墙网分室、墙侧归属、实际净区与 S3 拓扑的一致性 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import { expect, test } from 'vitest'
 import { getRoomAdjacencies } from '../src/room/room-adjacency.js'
 import { getRoomBoundaries, type RoomBoundary } from '../src/room/room-boundary.js'
+import { getGroupedInteriors } from '../src/room/room-face-groups.js'
 import { getRoomInteriors } from '../src/room/room-interior.js'
 import { createWallNode } from '../src/wall/create.js'
 import { buildWallNetwork } from '../src/wall/wall-network.js'
@@ -183,4 +184,40 @@ test('M5-1c 拒绝同侧区间重叠，异侧只按正长度交集建立邻接',
   expect(shared([side(0, 3), side(6, 3)])).toEqual([])
   expect(shared([side(0, 6), side(3, 0), side(6, 3)])).toHaveLength(2)
   expect(getRoomBoundaries([...frame, wall('overlap', [0, 0], [2, 0])])).toEqual([])
+})
+
+/** 同一组冻结墙反复增减邻墙，直接对照原整层求解，包括无效原因、分段方向和支墙回程 */
+test('独立墙组与整层追面一致，嵌套、邻接和未切交点不会丢失', () => {
+  /** dx、dz 为整体平移量，scale 控制内外环大小，prefix 保持各环身份独立 */
+  function outline(prefix: string, dx: number, dz: number, scale = 1) {
+    return frame.map(
+      /** side 为矩形外框的一条有向边 */
+      (side) => wall(prefix + side.id,
+        [dx + side.start[0] * scale, dz + side.start[1] * scale],
+        [dx + side.end[0] * scale, dz + side.end[1] * scale]),
+    )
+  }
+  const base = [...outline('far', 20, 0), ...outline('lower', 0, 9), ...outline('near', 0, 0)]
+  /** 同一层的面输出顺序不参与认领，按原环首墙和站距配对 */
+  function ordered(rooms: ReturnType<typeof getRoomInteriors>) {
+    return rooms.sort(/** a、b 为原始有向边界 */ (a, b) =>
+      JSON.stringify(a.boundary.spans).localeCompare(JSON.stringify(b.boundary.spans)))
+  }
+  const partition = wall('partition', [3, 4], [3, 0])
+  for (const extra of [
+    [], [partition], [wall('stub', [3, 0], [3, 2])], outline('hole', 1, 1, 0.25),
+    [partition, wall('cross', [0, 2], [6, 2])],
+    [wall('close', [3, 1e-9], [3, 2])], [wall('slant', [0, 0], [1, 2])],
+    [{ ...wall('arc', [1, 1], [4, 1]), curveOffset: 0.5 }], [],
+  ]) {
+    const walls = [...base, ...extra]
+    for (const side of walls) {
+      Object.freeze(side.start)
+      Object.freeze(side.end)
+      Object.freeze(side)
+    }
+    const original = [...walls]
+    expect(ordered(getGroupedInteriors(walls))).toEqual(ordered(getRoomInteriors(walls)))
+    expect(walls).toEqual(original)
+  }
 })

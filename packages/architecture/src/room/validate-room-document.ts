@@ -9,7 +9,8 @@ import { type WallNode, WallNodeSchema } from '../wall/schema.js'
 import { wallJunctionTolerance } from '../wall/wall-junctions.js'
 import { getRoomAdjacencies } from './room-adjacency.js'
 import type { RoomBoundary } from './room-boundary.js'
-import { getRoomInteriors } from './room-interior.js'
+import { getGroupedInteriors } from './room-face-groups.js'
+import type { getRoomInteriors } from './room-interior.js'
 import { type RoomNode, RoomNodeSchema } from './schema.js'
 
 type Span = RoomBoundary['spans'][number]
@@ -146,7 +147,7 @@ function indexFaces(walls: WallNode[], interiors?: ReturnType<typeof getRoomInte
     return cached.faces
 
   const faces: FaceIndex = new Map()
-  for (const interior of interiors ?? getRoomInteriors(walls)) {
+  for (const interior of interiors ?? getGroupedInteriors(walls)) {
     const ring = normalizedRing(interior.boundary.spans)
     const key = ring[0]!.wallId
     const candidates = faces.get(key) ?? []

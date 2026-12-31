@@ -7,6 +7,7 @@ import {
   type FloorPlanPoint,
   getAxisAlignedBounds,
   getVolumeCorners,
+  isSceneSnapshot,
   overlapsFloorVolumes,
   type SceneSnapshot,
 } from '@gl/core'
@@ -25,6 +26,31 @@ export interface WallLights {
   readonly b: (RoomLight | undefined)[]
 }
 
+type SceneNode = SceneSnapshot['nodes'][string]
+/** 只以 Store 发布的节点为键。撤销可复用旧占地，同 ID 的新几何或重开文档不会命中 */
+const blockBounds = new WeakMap<SceneNode, ReturnType<typeof getAxisAlignedBounds>>()
+const wallLights = new WeakMap<SceneNode, WallLights>()
+
+/** previous、next 按原墙分段排列，空位表示这一段没有室内光，不能用跳过稀疏项的 every */
+function sameSide(previous: WallLights['a'], next: WallLights['a']) {
+  if (previous.length !== next.length) return false
+  for (let i = 0; i < next.length; i++) {
+    const a = previous[i]
+    const b = next[i]
+    if (a === b) continue
+    if (
+      !a ||
+      !b ||
+      a.id !== b.id ||
+      a.height !== b.height ||
+      a.anchor[0] !== b.anchor[0] ||
+      a.anchor[1] !== b.anchor[1]
+    )
+      return false
+  }
+  return true
+}
+
 /** 每次组装可见楼层时独立创建，墙段序号只在本次接角结果内使用 */
 export function createLightReceivers() {
   const walls = new Map<string, WallLights>()
@@ -38,6 +64,8 @@ export function createLightReceivers() {
     snapshot: SceneSnapshot,
   ) {
     if (!measurements.size) return
+    const published = isSceneSnapshot(snapshot)
+    const levelWalls = new Map<string, WallLights>()
     const objects = nodes.filter(
       /** node 只处理本层可接入光照的构件 */ (node) => node.type === blockDefinition.type,
     )
@@ -49,10 +77,10 @@ export function createLightReceivers() {
       /** 沿用求净区时的走向和原墙分段，支墙的去程与回程分别认领两面 */
       for (const edge of boundary.walk ?? boundary.spans) {
         const { wallId, from, to } = 'span' in edge ? edge.span : edge
-        const sides: WallLights = walls.get(wallId) ?? { a: [], b: [] }
+        const sides: WallLights = levelWalls.get(wallId) ?? { a: [], b: [] }
         const side = from < to ? sides.a : sides.b
         side['partIndex' in edge ? edge.partIndex : 0] = light
-        walls.set(wallId, sides)
+        levelWalls.set(wallId, sides)
       }
       if (!objects.length) continue
       const { x, z } = getAxisAlignedBounds({ footprint, minY: 0, maxY: height })
@@ -85,12 +113,27 @@ export function createLightReceivers() {
         end: [x[1], z[1]] as const,
       })
     }
+    /** 两侧都完成认领后再比对，避免改名和移动物件使墙体重写顶点缓冲 */
+    for (const [id, sides] of levelWalls) {
+      const wall = snapshot.nodes[id]!
+      const previous = published && wallLights.get(wall)
+      if (previous && sameSide(previous.a, sides.a) && sameSide(previous.b, sides.b)) {
+        walls.set(id, previous)
+      } else {
+        if (published) wallLights.set(wall, sides)
+        walls.set(id, sides)
+      }
+    }
     if (!objects.length) return
     const query = createSegmentRangeQuery(rooms)
     for (const node of objects) {
-      const bounds = getAxisAlignedBounds(
-        blockDefinition.getFloorPlacementVolume(node as BlockNode),
-      )
+      /** 复用几何范围，仍按当前净区重新判定归属，隔墙贯通时未移动的物件也能换房 */
+      const cacheable = published && snapshot.nodes[node.id] === node
+      let bounds = cacheable ? blockBounds.get(node) : undefined
+      if (!bounds) {
+        bounds = getAxisAlignedBounds(blockDefinition.getFloorPlacementVolume(node as BlockNode))
+        if (cacheable) blockBounds.set(node, bounds)
+      }
       const { x, y, z } = bounds
       const candidates = query({ start: [x[0], z[0]], end: [x[1], z[1]] })
       for (const { start, end, light, outside } of candidates) {

@@ -12,7 +12,7 @@ import {
   TooltipTrigger,
 } from '@gl/ui-web/components/tooltip'
 import { type PlanProjection, type PlanReference, ScenePlanOverlay } from '@gl/viewer-web'
-import { useSyncExternalStore } from 'react'
+import { type ReactNode, useRef, useSyncExternalStore } from 'react'
 import type { InspectNode } from '../lib/node-inspection'
 import { placeRoomLabels } from '../lib/room-label-layout'
 
@@ -34,6 +34,14 @@ function subscribeIdle() {
   return idle
 }
 
+type LabelSlot = ReturnType<typeof placeRoomLabels>[number]
+
+/** element 是当前房间的三维按钮。slot 缺失时立即隐藏离屏标签，避免旧位置仍能接收点击 */
+function positionLabel(element: HTMLButtonElement, slot?: LabelSlot) {
+  element.style.display = slot ? '' : 'none'
+  if (slot) element.style.transform = `translate3d(${slot.x}px, ${slot.y}px, 0)`
+}
+
 /** labels 只含活动层，preview 由推墙或调厚会话提供，view 与 reference 分别对应二维和三维 */
 export function RoomLabels(
   props: Props &
@@ -46,6 +54,8 @@ export function RoomLabels(
     ),
 ) {
   const { labels, nodes, preview, selected, onSelect, view, reference } = props
+  const elements = useRef(new Map<string, HTMLButtonElement>())
+  const positions = useRef(new Map<string, LabelSlot>())
   const draft = useSyncExternalStore(
     preview?.subscribe ?? subscribeIdle,
     preview?.getSnapshot ?? idle,
@@ -60,15 +70,36 @@ export function RoomLabels(
       )
     : labels
 
-  /** projection 仅用于本视口，禁用交互时把点击交还绘墙、摆放和手柄 */
-  function render(projection: PlanProjection) {
+  /** projection 仅用于本视口，previous 为同一批业务数据上次生成的三维内容 */
+  function render(projection: PlanProjection, previous?: ReactNode) {
     const slots = placeRoomLabels(current, projection)
+    if (projection.kind === '3d') {
+      const last = positions.current
+      const next = new Map<string, LabelSlot>()
+      let changed = slots.length !== last.size
+      for (const slot of slots) {
+        const id = slot.label.id
+        next.set(id, slot)
+        if (last.get(id)?.tier !== slot.tier) changed = true
+      }
+      positions.current = next
+      for (const [id, element] of elements.current) positionLabel(element, next.get(id))
+      if (!changed && previous !== undefined) return previous
+    }
     const buttons = slots.map(
       /** tier 只决定是否显示整行文字，色点复用同一个选择入口 */
       ({ label, tier, x, y, width, height }) => {
         const button = (
           <Button
             key={label.id}
+            ref={view ? undefined : /** element 挂载时读取最新投影，避免换档时写回先前帧的坐标 */ (element) => {
+              if (!element) {
+                elements.current.delete(label.id)
+                return
+              }
+              elements.current.set(label.id, element)
+              positionLabel(element, positions.current.get(label.id))
+            }}
             type="button"
             variant="ghost"
             data-room-label={label.id}
@@ -77,7 +108,7 @@ export function RoomLabels(
             aria-pressed={selected === label.id}
             disabled={!onSelect}
             className="absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer gap-1.5 rounded-full border px-2.5 py-0 text-xs leading-4 whitespace-nowrap shadow-sm select-none disabled:opacity-100 data-[tier=dot]:p-0"
-            style={{ left: x, top: y, width, height, pointerEvents: onSelect ? 'auto' : 'none' }}
+            style={{ left: view ? x : 0, top: view ? y : 0, width, height, pointerEvents: onSelect ? 'auto' : 'none' }}
             onPointerDown={/** event 不触发画布下方的手势 */ (event) => event.stopPropagation()}
             onClick={
               /** 按稳定 ID 选择房间 */ (event) => {

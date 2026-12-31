@@ -1,5 +1,5 @@
 /** 公开文档、节点注册、摆放查询与网格吸附能力 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 export {
   checkFloorPlacement,
@@ -40,7 +40,7 @@ export { cornerTurn, getSimpleRingWinding } from './spatial/geometry/simple-ring
 export { buildSolidColumns } from './spatial/geometry/solid-columns.js'
 export { measureNearestAxisAngle, measurePlanSegment } from './spatial/measurement/plan-segment.js'
 export { snapAlongSegment, snapPointToGrid } from './spatial/snapping/grid-snapping.js'
-export { createSceneStore, type SceneSnapshot } from './store/scene-store.js'
+export { createSceneStore, isSceneSnapshot, type SceneSnapshot } from './store/scene-store.js'
 
 import type { NodeRegistry } from './registry/registry.js'
 import { validateSceneDocument as validate } from './validation/scene-document.js'
