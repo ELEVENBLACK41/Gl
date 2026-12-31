@@ -16,7 +16,7 @@ import {
   wallOutlinesTouch,
   wallRangesOverlap,
 } from '../wall/wall-junctions.js'
-import { pointAt, rectangleSides } from './room-creation.js'
+import { pointAt } from './room-creation.js'
 import type { RoomBoundary } from './room-boundary.js'
 import { containsPoint, getRoomInteriors } from './room-interior.js'
 import { type RoomNode, RoomNodeSchema } from './schema.js'
@@ -140,7 +140,7 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
       for (const room of owners.get(wall.id) ?? []) affected.add(room)
     }
     if (!affected.size) return
-    const reason = '推墙和调厚须保留原有矩形房间边界'
+    const reason = '推墙和调厚须保留原有房间边界'
     if (additions.length || deletionIds.length) return { reason }
     const next = new Map<string, WallNode>()
     for (const wall of replacements) next.set(wall.id, wall)
@@ -181,7 +181,7 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
       (boundary) => {
         const actual = normalizedRing(boundary.spans)
         const owner = rings.find(/** ring 保留本次候选的有向区间 */ ({ ring }) => sameRing(actual, ring))
-        if (!owner || !rectangleSides(boundary, next)) return false
+        if (!owner) return false
         ownersByBoundary.set(boundary, owner.id)
         return true
       },

@@ -1,5 +1,5 @@
 /** 统一三种画法的重叠检查、新旧墙分段与占用复核，规划 Polygon 闭合 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -499,21 +499,27 @@ export function createWallPolygonValidator(
     const changes = planWallIntersections(segments, walls.values(), curveRings, thickness)
     if (changes.kind === 'invalid') return changes
     const splits = connection ? [...changes.splits, connection.split] : changes.splits
-    /* 仅有墙的旧档也能被贯通，两个接点都可能是既有墙端，未必需要切割 */
-    if (drawing && shape === 'line' && !checkRooms && walls.size >= 4) {
-      const { start, end } = segments[0]!
-      let a = false
-      let b = false
-      for (const wall of walls.values()) {
-        a ||= wallStation(wall, start) !== null
-        b ||= wallStation(wall, end) !== null
-        if (a && b) break
-      }
-      checkRooms = (a && b) || splits.length >= 2
-    }
     if (rooms && splits.some(/** 切在房间使用范围外也可能改变区间原点 */ ({ wall }) => rooms.owners.has(wall.id))) {
       if (!drawing) return { kind: 'invalid' as const, reason: '暂不支持拖动端点拆分房间边界' }
       checkRooms = true
+    }
+    /* 纯新增由正式提交按新墙认领。切开旧墙时须先排除旧墙子段，单端 T 接无法围合 */
+    if (drawing && splits.length && !checkRooms) {
+      if (shape !== 'line' || changes.insertions.length >= 3) checkRooms = true
+      else {
+        const { start, end } = segments[0]!
+        let a = false
+        let b = false
+        for (const wall of walls.values()) {
+          a ||= wallStation(wall, start) !== null
+          b ||= wallStation(wall, end) !== null
+          /* 每个内切点已把新墙多分成一段，加上两个端点的接触数，至少两处才可能围合 */
+          if (changes.insertions.length - 1 + Number(a) + Number(b) >= 2) {
+            checkRooms = true
+            break
+          }
+        }
+      }
     }
     const plan = { segments, insertions: changes.insertions, splits }
     const conflict = hasConflict(plan, pending, checkRooms)

@@ -1,19 +1,24 @@
-/** 按新增隔墙的双侧邻接识别矩形子室，分配继承关系和编号，预览不生成正式身份 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/** 协调借墙新建与矩形分室，分配继承关系和编号，预览不生成正式身份 */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, FloorPlanRing } from '@gl/core'
+import { isRectangle } from '../wall/draft.js'
 import type { WallNode } from '../wall/schema.js'
 import { wallJunctionTolerance } from '../wall/wall-junctions.js'
 import { getRoomAdjacencies } from './room-adjacency.js'
 import type { RoomBoundary } from './room-boundary.js'
-import { rectangleSides, roomNumberAllocator } from './room-creation.js'
+import {
+  compareChild,
+  newRoomFaces,
+  rectangleSides,
+  type RoomFace as Child,
+  roomNumberAllocator,
+} from './room-creation.js'
 import { containsPoint, getRoomInteriors } from './room-interior.js'
 import { type RoomNode, RoomNodeSchema } from './schema.js'
 import { normalizedRing, sameRing } from './validate-room-document.js'
 
 type Interior = Extract<ReturnType<typeof getRoomInteriors>[number], { status: 'ready' }>
-type Sides = NonNullable<ReturnType<typeof rectangleSides>>
-type Child = { interior: Interior; sides: Sides }
 
 /** a、b 为楼层局部点，等距或等面积时先比较 X 再比较 Z */
 function comparePoint(a: FloorPlanPoint, b: FloorPlanPoint) {
@@ -83,15 +88,6 @@ function inheritancePoint(old: Interior): FloorPlanPoint {
   return best
 }
 
-/** a、b 依次比较规范环的转角，不用墙 ID、环首或绘制方向决定编号 */
-function compareChild(a: Child, b: Child) {
-  for (const [i, side] of a.sides.entries()) {
-    const difference = comparePoint(side.start, b.sides[i]!.start)
-    if (difference) return difference
-  }
-  return 0
-}
-
 /* 只在同一份原墙网内复用旧净区和继承点，任何墙体编辑都会更换索引 */
 const originalFaces = new WeakMap<
   ReadonlyMap<string, WallNode>,
@@ -157,7 +153,7 @@ function inheritEdges(room: RoomNode, child: Child, newEdges: Set<RoomNode['edge
 }
 
 /**
- * interiors 来自候选 walls，inserted 只含真正新画的隔墙。先查隔墙双侧，再按旧矩形归组并验证完整覆盖
+ * interiors 来自候选 walls，inserted 只含真正新画的墙。先查隔墙双侧，再按旧矩形归组并验证完整覆盖
  * original 为旧墙网，rooms 为映射后的旧房间，before 为其原始记录。numbers 含失围占号，height 是本次层高
  */
 export function planRoomPartitions(
@@ -171,22 +167,13 @@ export function planRoomPartitions(
   height: number,
 ) {
   const children = new Map<RoomBoundary, Child>()
-  for (const interior of interiors) {
-    if (interior.status !== 'ready') continue
-    const { boundary } = interior
-    if (!boundary.spans.some(/** 旧环和支墙不产生新房 */ (span) => inserted.has(span.wallId)))
-      continue
-    if (
-      boundary.spans.some(
-        /** 隔墙与原围护均须齐顶 */ (span) => walls.get(span.wallId)!.height !== height,
-      )
-    )
-      continue
-    const sides = rectangleSides(boundary, walls)
-    if (sides) children.set(boundary, { interior, sides })
-  }
   const replacements = new Map<string, RoomNode>()
   const pending = new Map<Child, RoomNode | undefined>()
+  /* 借用旧墙不要求背面已有房间。仅真正新画的围护能创建候选，原环仍由统一校验复核 */
+  for (const child of newRoomFaces(interiors, walls, inserted, height)) {
+    children.set(child.interior.boundary, child)
+    pending.set(child, undefined)
+  }
   const adjacency = getRoomAdjacencies(
     children.size
       ? interiors.map(/** 实际墙侧同时包括未分割的原房间 */ (face) => face.boundary)
@@ -195,33 +182,16 @@ export function planRoomPartitions(
   if (adjacency.status === 'invalid') return { reason: adjacency.reason }
   const divided = new Set<Child>()
   for (const { wallId, left, right } of adjacency.adjacencies) {
+    if (!inserted.has(wallId)) continue
     const a = children.get(left)
     const b = children.get(right)
-    if (inserted.has(wallId)) {
-      if (a && b) {
-        divided.add(a)
-        divided.add(b)
-      }
-      continue
+    if (a && b && isRectangle(a.sides) && isRectangle(b.sides)) {
+      divided.add(a)
+      divided.add(b)
     }
-    /* 外侧借墙只新增贴邻原房间的矩形。反侧必须仍为正式旧环，不能借此补建无关旧档 */
-    if (!!a === !!b) continue
-    const adjacent = normalizedRing((a ? right : left).spans)
-    if (
-      rooms.some(
-        /** 原环已按本次切点换算 */ (room) =>
-          sameRing(
-            normalizedRing(room.edges.flatMap(/** 取完整边界 */ (edge) => edge.spans)),
-            adjacent,
-          ),
-      )
-    )
-      pending.set((a ?? b)!, undefined)
   }
   const newEdges = new Set<RoomNode['edges'][number]>()
   if (divided.size) {
-    /* 子室也可能贴邻未参与分割的房间，优先按原房间继承，不能再以借墙身份新建一次 */
-    for (const child of divided) pending.delete(child)
     let oldFaces = originalFaces.get(original)
     if (!oldFaces) {
       oldFaces = getRoomInteriors([...original.values()])
@@ -259,6 +229,7 @@ export function planRoomPartitions(
       for (const child of group) {
         divided.delete(child)
         if (room && child === keep) {
+          pending.delete(child)
           replacements.set(room.id, { ...room, edges: inheritEdges(room, child, newEdges) })
         } else pending.set(child, room)
       }

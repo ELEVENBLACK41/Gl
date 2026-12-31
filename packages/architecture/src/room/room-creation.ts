@@ -1,5 +1,5 @@
-/** 规划直墙闭合出的矩形房间，提供分室共用的逻辑边和同层编号 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/** 规划直墙闭合出的多边形房间，提供分室共用的逻辑边和同层编号 */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -16,11 +16,17 @@ function parallel(a: FloorPlanPoint, b: FloorPlanPoint) {
   return Math.abs(a[0] * b[1] - a[1] * b[0]) <= 1e-10
 }
 
-/** boundary 为直墙环，walls 按正式 ID 索引。由最小转角起步，避免环首把同一直边截成两条 */
-export function rectangleSides(
+/** 仅矩形分室沿用正交限制，boundary 和 walls 来自同一份原墙网 */
+export function rectangleSides(boundary: RoomBoundary, walls: ReadonlyMap<string, WallNode>) {
+  const sides = roomSides(boundary, walls)
+  return sides && isRectangle(sides) ? sides : undefined
+}
+
+/** boundary 为直墙环，walls 按墙 ID 索引。由最小转角起步，避免环首把同一直边截成两条 */
+function roomSides(
   boundary: RoomBoundary,
   walls: ReadonlyMap<string, WallNode>,
-): { start: FloorPlanPoint; spans: RoomNode['edges'][number]['spans'] }[] | undefined {
+): { start: FloorPlanPoint; end: FloorPlanPoint; spans: RoomNode['edges'][number]['spans'] }[] | undefined {
   const parts = boundary.spans.map(
     /** span 只使用原墙在本房间内的有向区间 */ (span) => {
       const wall = walls.get(span.wallId)!
@@ -30,7 +36,7 @@ export function rectangleSides(
   )
   let first = -1
   for (const [i, part] of parts.entries()) {
-    /* 分段点可能因投影舍入比两端更靠左，不能作为矩形的起始转角 */
+    /* 分段点可能因投影舍入比两端更靠左，不能作为环的起始转角 */
     if (parallel(parts.at(i - 1)!.normal, part.normal)) continue
     const [x, z] = part.start
     const head = parts[first]?.start
@@ -46,7 +52,40 @@ export function rectangleSides(
       last.spans.push(...part.spans)
     } else sides.push(part)
   }
-  return isRectangle(sides) ? sides : undefined
+  return sides.length >= 3 ? sides : undefined
+}
+
+/** interiors 与 walls 取自同一候选墙网，inserted 排除旧墙切段，height 限定齐顶的围护 */
+export function newRoomFaces(
+  interiors: ReturnType<typeof getRoomInteriors>,
+  walls: ReadonlyMap<string, WallNode>,
+  inserted: ReadonlySet<string>,
+  height: number,
+) {
+  const candidates = []
+  for (const interior of interiors) {
+    if (interior.status !== 'ready') continue
+    const { boundary } = interior
+    if (!boundary.spans.some(/** 仅围护区间参与认领 */ (span) => inserted.has(span.wallId))) continue
+    if (boundary.spans.some(/** 旧墙也须齐顶 */ (span) => walls.get(span.wallId)!.height !== height))
+      continue
+    const sides = roomSides(boundary, walls)
+    if (sides) candidates.push({ interior, sides })
+  }
+  return candidates
+}
+
+export type RoomFace = ReturnType<typeof newRoomFaces>[number]
+
+/** a、b 按规范环上的转角逐个比较，同起点时也不依赖随机墙 ID 或绘制顺序 */
+export function compareChild(a: RoomFace, b: RoomFace) {
+  for (let i = 0; i < Math.min(a.sides.length, b.sides.length); i++) {
+    const [x, z] = a.sides[i]!.start
+    const [u, v] = b.sides[i]!.start
+    const difference = x - u || z - v
+    if (difference) return difference
+  }
+  return a.sides.length - b.sides.length
 }
 
 /** wall 为正式直墙，distance 从原墙起点量取，完整端点沿用原值 */
@@ -108,36 +147,17 @@ export function prepareRoomAdditions(
   }
   if (!added.size) return []
 
-  /* 只增墙时，新独立环必含至少一段新墙。旧环即使从未建房也不参与本次分配 */
+  /* 量测前先跳过无关旧环，分支墙网只按真实围护判断，支墙往返不在 spans 中 */
   const interiors = getRoomInteriors(
     [...walls.values()],
     plans,
-    /** walk 仅存在于分支墙网，分室和共墙引用留给后续变更规划 */
-    ({ walk, spans }) =>
-      !walk && spans.some(/** 匹配本次墙网差集 */ (span) => added.has(span.wallId)),
+    /** spans 按有向边界匹配本次墙网差集 */
+    ({ spans }) => spans.some(/** 只看新增墙 */ (span) => added.has(span.wallId)),
   )
-  const candidates = []
-  for (const interior of interiors) {
-    if (interior.status !== 'ready') continue
-    const { boundary, area } = interior
-    if (
-      boundary.spans.some(
-        /** 旧墙也须齐顶 */ (span) => walls.get(span.wallId)!.height !== levelHeight,
-      )
-    )
-      continue
-    const sides = rectangleSides(boundary, walls)
-    if (!sides) continue
-    const [x, z] = sides[0]!.start
-    candidates.push({ x, z, key: sides[0]!.spans[0]!.wallId, sides, area })
-  }
-  candidates.sort(
-    /** a、b 先按楼层局部位置，再按规范环首的原墙身份排列 */
-    (a, b) => a.x - b.x || a.z - b.z || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-  )
+  const candidates = newRoomFaces(interiors, walls, added, levelHeight).sort(compareChild)
   const nextNumber = roomNumberAllocator(used)
   return candidates.map(
-    /** sides 已按环序排列，area 只供预览，编号游标仅在本次规划内前进 */ ({ sides, area }) => {
+    /** sides 已按环序排列，area 只供预览，编号游标仅在本次规划内前进 */ ({ sides, interior: { area } }) => {
       const assigned = nextNumber()
       /** 确认才创建房间和逻辑边，避免在拖动期间消耗正式 ID */
       function create(): RoomNode {

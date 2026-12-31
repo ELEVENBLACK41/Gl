@@ -1,5 +1,5 @@
 /** 验证双视口共用草稿与历史、正式墙拾取、遮挡和 Box 贴墙摆放 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import { readFile } from 'node:fs/promises'
 import { expect, type Page, test } from '@playwright/test'
@@ -420,13 +420,33 @@ async function openMergeScene(
   return plan
 }
 
-/** page 导入只有四面墙的旧场景，两个对角 [x, z]、[u, v] 按楼层米制坐标给出，继续验证自由墙编辑 */
-async function openLegacyRectangle(page: Page, [x, z]: [number, number], [u, v]: [number, number]) {
+/** page 导入由两个对角 [x, z]、[u, v] 指定的旧外框，extra 为同高且未认领的既有墙段 */
+async function openLegacyRectangle(
+  page: Page,
+  [x, z]: [number, number],
+  [u, v]: [number, number],
+  extra: Record<string, { start: number[]; end: number[] }> = {},
+) {
   return openMergeScene(page, {
     wall_AB: { start: [x, z], end: [u, z], height: 4 },
     wall_BC: { start: [u, z], end: [u, v], height: 4 },
     wall_CD: { start: [u, v], end: [x, v], height: 4 },
     wall_DA: { start: [x, v], end: [x, z], height: 4 },
+    ...Object.fromEntries(Object.entries(extra).map(
+      /** 旧墙同高才能验证完整接缝、局部补墙和收段 */
+      ([id, wall]) => [id, { ...wall, height: 4 }],
+    )),
+  })
+}
+
+/** page 导入上下相邻的纯墙旧档，left、right 是共墙端点，depth 为下间进深，offset 是左侧外凸量 */
+async function openLegacyPair(page: Page, left: number, right: number, depth: number, offset = 0) {
+  const x = left - offset
+  return openLegacyRectangle(page, [left, -3], [right, 0], {
+    ...(offset ? { wall_GD: { start: [x, 0], end: [left, 0] } } : {}),
+    wall_CF: { start: [right, 0], end: [right, depth] },
+    wall_FE: { start: [right, depth], end: [x, depth] },
+    wall_EG: { start: [x, depth], end: [x, 0] },
   })
 }
 
@@ -577,14 +597,8 @@ test('S3-A9-7c 旋转楼栋内斜墙的合并菜单和单选菜单保持相同�
 
 /** page 模拟旧主题缺少切割色，双矩形底边从非法切点恢复到十一等分时两侧应同步恢复 */
 test('S3-A9-6 旧主题下切线从错误状态恢复为有效色', async ({ page }) => {
-  const plan = await openLegacyRectangle(page, [-3, -3], [2.5, 0])
+  const plan = await openLegacyPair(page, -3, 2.5, 2)
   const scene = page.getByLabel('3D 视图')
-  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
-  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
-  await tool.click()
-  for (const [x, y] of [[141, 450], [336, 521]] as const)
-    await plan.click({ position: { x, y } })
-  await page.keyboard.press('Escape')
   const paths = plan.locator('[data-plan-node-id] path')
   await expect(paths).toHaveCount(7)
   const colors = await page.evaluate(/** 只覆盖当前测试页的主题变量 */ () => {
@@ -2381,14 +2395,8 @@ for (const shape of ['Wall', 'Rectangle', 'Triangle', 'Pentagon', 'L'] as const)
 
 /** page 从齐平七墙分别在两侧推移，临时连接墙只在确认后进入正式拾取 */
 test('S3-A9-4 单段推移双向补墙，取消与历史不残留草稿', async ({ page }) => {
-  const plan = await openLegacyRectangle(page, [-2, -3], [2, 0])
+  const plan = await openLegacyPair(page, -2, 2, 3)
   const scene = page.getByLabel('3D 视图')
-  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
-  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
-  await tool.click()
-  for (const [x, y] of [[177, 450], [319, 557]] as const)
-    await plan.click({ position: { x, y } })
-  await page.keyboard.press('Escape')
   const paths = plan.locator('[data-plan-node-id] path')
   const bridge = plan.locator('[data-wall-bridge]')
   await expect(paths).toHaveCount(7)
@@ -2775,14 +2783,8 @@ test('S3-B8-4 子段独立改弯、调厚、拉直后重开仍可弯曲', async 
 
 /** page 从外凸半米开始，反复跨点时只切换临时墙，取消与一次撤销都恢复原墙 ID */
 test('S3-A9-5 双视口回齐收墙与跨点换墙只提交一次', async ({ page }) => {
-  const plan = await openLegacyRectangle(page, [-2, -3], [2, 0])
+  const plan = await openLegacyPair(page, -2, 2, 3, 0.5)
   const scene = page.getByLabel('3D 视图')
-  const tool = page.getByRole('button', { name: 'Rectangle', exact: true })
-  if (!(await tool.isVisible())) await page.getByRole('button', { name: 'Build', exact: true }).click()
-  await tool.click()
-  for (const [x, y] of [[159, 450], [319, 557]] as const)
-    await plan.click({ position: { x, y } })
-  await page.keyboard.press('Escape')
   const walls = plan.locator('[data-plan-node-id]')
   const bridge = plan.locator('[data-wall-bridge]')
   /** 按正式 ID 对照每一面墙的接角 */
@@ -3875,9 +3877,11 @@ test('M5-2d 三维矩形与平面逐墙、多边形闭合同步建房', async ({
   }
 })
 
-/* page 在同一个分屏平面图内借用旧外框绘制两条对角线，分别命中交点两侧 */
+/** page 在已有对角线的纯墙旧档画另一条对角线，分别命中交点两侧 */
 test('交叉的对角墙可逐段选中，另一半不跟随高亮', async ({ page }) => {
-  const plan = await openLegacyRectangle(page, [-3, -3], [3, 3])
+  const plan = await openLegacyRectangle(page, [-3, -3], [3, 3], {
+    wall_AC: { start: [-3, -3], end: [3, 3] },
+  })
   const walls = plan.locator('[data-plan-node-id]')
   const tool = page.getByRole('button', { name: 'Wall', exact: true })
   if (!(await tool.isVisible()))
@@ -3886,11 +3890,8 @@ test('交叉的对角墙可逐段选中，另一半不跟随高亮', async ({ pa
   async function pick(x: number, y: number) {
     await plan.click({ position: { x, y } })
   }
-  await expect(walls).toHaveCount(4)
-  await tool.click()
-  await pick(141, 344)
-  await pick(354, 556)
   await expect(walls).toHaveCount(5)
+  await tool.click()
   await pick(141, 556)
   await pick(354, 344)
   await expect(walls).toHaveCount(8)

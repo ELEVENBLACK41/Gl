@@ -1,7 +1,7 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
-import { buildRectangleWallSegments, collectWallSnapTargets, createWallCurveValidator, createWallEndpointValidator, createWallNode, createWallPolygonValidator, createWallThicknessValidator, roomDefinition, type WallNode, wallDefinition } from '@gl/architecture'
+import { collectWallSnapTargets, createWallCurveValidator, createWallEndpointValidator, createWallNode, createWallPolygonValidator, createWallThicknessValidator, roomDefinition, type WallNode, wallDefinition } from '@gl/architecture'
 import {
   CONTACT_TOLERANCE,
   checkFloorPlacement,
@@ -57,18 +57,18 @@ function session() {
   return { registry, store, level, selection, operations, upper: levels[1]!.id }
 }
 
-/** 在 store 的 level 层按对角 first、opposite 构造旧档四墙，后续接墙、切割与改弯仍走真实命令 */
+/** 在 store 的 level 层用 first、opposite 构造纯墙旧档，复用正式矩形的借墙、切割和区间映射 */
 function addLegacyRectangle(
   store: ReturnType<typeof createSceneStore>,
   level: string,
   first: WallNode['start'],
   opposite: WallNode['end'],
 ) {
-  const walls = buildRectangleWallSegments(first, opposite).map(
-    /** segment 沿用矩形工具的墙序及默认首层高度 */
-    (segment) => createWallNode({ ...segment, parentId: level, height: 4 }),
-  )
-  expect(store.addNodes(walls).success).toBe(true)
+  const validate = createWallPolygonValidator(Object.values(store.getState().nodes), level)
+  const plan = validate([first], opposite, 'rectangle')
+  if (plan.kind !== 'close') throw new Error('旧档矩形未能闭合')
+  const { additions, replacements } = rectangleTool.createNodes(level, 4, plan)
+  expect(store.applyNodeChanges(additions, replacements).success).toBe(true)
 }
 
 /** 按确认顺序传入 steps，检查 store 每次跳转只发布一次，并恢复对应的完整冻结快照 */
@@ -187,7 +187,8 @@ test('矩形交叉墙提交一次，四个半段独立拾取且重开后保留 I
   addLegacyRectangle(store, level, [-3, -2], [3, 2])
   const room = store.getState()
   expect(getFloorContext(room, registry).footprints.size).toBe(4)
-  expect(draw(wallTool, level, [-3, -2], [3, 2])).toBeNull()
+  /** 首条对角线属于旧档，仅第二笔交叉使用新建命令，避免预先认领三角形 */
+  expect(store.addNode(createWallNode({ parentId: level, height: 4, start: [-3, -2], end: [3, 2] })).success).toBe(true)
   const diagonal = store.getState()
   const plans = getFloorContext(diagonal, registry).footprints
   expect(plans.size).toBe(5)
@@ -231,9 +232,9 @@ test('矩形交叉墙提交一次，四个半段独立拾取且重开后保留 I
 
 /** 以两层楼、分段共墙和旧 Box 验证手动文件只保留正式数据 */
 test('H5 文件迁移后保留墙网、拓扑和扩展字段，新文档历史隔离', () => {
-  const { store, registry, operations, level, upper } = session()
+  const { store, registry, level, upper } = session()
   addLegacyRectangle(store, level, [0, 0], [4, 4])
-  expect(operations.commitTwoPointDrawing(rectangleTool, level, [4, 1], [7, 3])).toBeNull()
+  addLegacyRectangle(store, level, [4, 1], [7, 3])
   const original = store.getState()
   const data = JSON.parse(serializeSceneFile(original))
   expect(data.schemaVersion).toBe(3)
@@ -600,7 +601,7 @@ test.each(['端盖', '墙在前', '障碍在前', '斜接'])('C7 端点扫掠与
 test('C7 异厚错台能跨过补墙尚未形成的区间', /** 邻墙 0.30 m 比选段厚，合法内推仍能形成短墙 */ () => {
   const { store, level, registry, operations } = session()
   addLegacyRectangle(store, level, [0, -3], [4, 0])
-  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+  addLegacyRectangle(store, level, [0, 0], [4, 3])
   const [upper, lower] = Object.values(store.getState().nodes).filter(/** 取两段左外墙 */ (n) =>
     n.type === wallDefinition.type && (n as WallNode).start[0] === 0 && (n as WallNode).end[0] === 0)
   expect(store.updateNode(upper!.id, { thickness: 0.3 })).toBe(true)
@@ -954,7 +955,7 @@ test('A9-4 齐平处只推下段，确认时只分配一个 ID，八墙一次发
   for (const d of [-0.5, 0.5]) {
     const { level, registry, store, operations } = session()
     addLegacyRectangle(store, level, [0, -3], [4, 0])
-    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+    addLegacyRectangle(store, level, [0, 0], [4, 3])
     const before = store.getState()
     const levels = getSceneLevels(before, registry, level)
     const walls = levels.levelNodes.filter(/** 本层正式墙 */ (node) => node.type === wallDefinition.type) as WallNode[]
@@ -1006,7 +1007,7 @@ test('A9-4 齐平处只推下段，确认时只分配一个 ID，八墙一次发
 test('B8-1 外凸 GH 单独改弯、重开、拉直再跨点内收', /** 从双矩形的齐平七墙开始，接缝预览须与正式墙网逐墙一致 */ () => {
   const { level, registry, store, operations } = session()
   addLegacyRectangle(store, level, [0, -3], [4, 0])
-  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+  addLegacyRectangle(store, level, [0, 0], [4, 3])
   const initial = store.getState()
   const walls = getSceneLevels(initial, registry, level).levelNodes.filter(
     /** 只取当前楼层的正式墙 */ (node) => node.type === wallDefinition.type,
@@ -1065,7 +1066,7 @@ test('B8-1 外凸 GH 单独改弯、重开、拉直再跨点内收', /** 从双�
 test.each([-0.75, -0.5])('B9 外凸墙下端 X 为 %s 时改弯、调厚、拉直并回齐', /** x 区分拖斜路径和原位改弯对照 */ (x) => {
   const { level, registry, store, operations } = session()
   addLegacyRectangle(store, level, [0, -3], [4, 0])
-  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+  addLegacyRectangle(store, level, [0, 0], [4, 3])
   const initial = store.getState()
   const wall = getSceneLevels(initial, registry, level).levelNodes.find(
     /** 原 CE 从下向上，外推后起点为 H */ (node) => String(node.start) === '0,3' && String(node.end) === '0,0',
@@ -1150,7 +1151,7 @@ test('B8-1 齐平与内收段共用 T 接，弯曲、反向、拉直保留三面
   for (const inset of [0, 0.5]) {
     const { level, registry, store, operations } = session()
     addLegacyRectangle(store, level, [0, -3], [4, 0])
-    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+    addLegacyRectangle(store, level, [0, 0], [4, 3])
     const initial = store.getState()
     const wall = getSceneLevels(initial, registry, level).levelNodes.find(
       /** 原 CE 从左下角指向共墙 */ (node) => node.type === wallDefinition.type &&
@@ -1402,7 +1403,7 @@ test('B8-4 空弦不切，穿弧、相切、近端和落点新增障碍均不能
 test.each([-0.5, 0.5])('B8-3 错台 %s m 的短段独立改弯、调厚、拉直与回齐保护', /** offset 控制外凸 GC 或内收 CG */ (offset) => {
   const { level, registry, store, operations } = session()
   addLegacyRectangle(store, level, [0, -3], [4, 0])
-  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+  addLegacyRectangle(store, level, [0, 0], [4, 3])
   const initial = store.getState()
   const side = getSceneLevels(initial, registry, level).levelNodes.find(
     /** 下方左墙由底端指向共墙 */ (node) => String(node.start) === '0,3' && String(node.end) === '0,0',
@@ -1465,10 +1466,10 @@ test.each([null, [0, 0], [8, 0], [4, -3], [4, 3]])(
     const grid = !!tip
     const { level, registry, store, operations } = session()
     addLegacyRectangle(store, level, [0, -3], [4, 0])
-    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+    addLegacyRectangle(store, level, [0, 0], [4, 3])
     if (grid)
       for (const z of [-3, 0])
-        expect(operations.commitTwoPointDrawing(rectangleTool, level, [4, z], [8, z + 3])).toBeNull()
+        addLegacyRectangle(store, level, [4, z], [8, z + 3])
     const before = store.getState()
     const walls = getSceneLevels(before, registry, level).levelNodes.filter(
       /** 仅比较本层正式墙 */ (node) => node.type === wallDefinition.type,
@@ -1525,7 +1526,7 @@ test.each([null, [0, 0], [8, 0], [4, -3], [4, 3]])(
 test.each([-1, 1])('B8-2 共墙两侧拒绝撞物和零净空，方向 %d', /** sign 指向需要检查的房间 */ (sign) => {
   const { level, store, operations } = session()
   addLegacyRectangle(store, level, [0, -1], [4, 0])
-  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 1])).toBeNull()
+  addLegacyRectangle(store, level, [0, 0], [4, 1])
   const before = store.getState()
   const wall = Object.values(before.nodes).find(/** 两侧共用的完整墙段 */ (node) =>
     node.type === wallDefinition.type && (node as WallNode).start[1] === 0 && (node as WallNode).end[1] === 0) as WallNode
@@ -1551,7 +1552,7 @@ test('B8-1 下方局部弧墙不锁住上方 AB 的对称调厚', /** 对照截�
   for (const offset of [-0.5, 0, 0.5]) {
     const { level, registry, store, operations } = session()
     addLegacyRectangle(store, level, [0, -3], [4, 0])
-    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+    addLegacyRectangle(store, level, [0, 0], [4, 3])
     const initial = store.getState()
     const walls = getSceneLevels(initial, registry, level).levelNodes.filter(
       /** 只取当前楼层的墙 */ (node) => node.type === wallDefinition.type,
@@ -1595,7 +1596,7 @@ test('A9-5 从两侧错台重开后回齐或跨点，仅最终落点进入历史
   for (const offset of [-0.5, 0.5]) {
     const { level, registry, store, operations } = session()
     addLegacyRectangle(store, level, [0, -3], [4, 0])
-    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+    addLegacyRectangle(store, level, [0, 0], [4, 3])
     const initial = store.getState()
     const walls = getSceneLevels(initial, registry, level).levelNodes.filter(
       /** 本层正式墙 */ (node) => node.type === wallDefinition.type,
@@ -1965,7 +1966,7 @@ test('A10-4 内外错台调厚后重开，保护短段直到恢复原厚', /** o
   for (const offset of [-0.5, 0.5]) {
     const { level, registry, store, operations } = session()
     addLegacyRectangle(store, level, [0, -3], [4, 0])
-    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+    addLegacyRectangle(store, level, [0, 0], [4, 3])
     const initial = store.getState()
     const side = getSceneLevels(initial, registry, level).levelNodes.find(
       /** node 定位从 E 到 C 的左下段 */ (node) => String(node.start) === '0,3' && String(node.end) === '0,0',
@@ -2055,7 +2056,7 @@ test('A10-5 异厚矩形连续调厚、推墙、拖角、减薄和再推，历�
 test('A10-5 局部外墙改厚拖角后可恢复并回齐，跨点只替换旧短段', /** CE 改为斜墙后按新法向减薄 */ () => {
   const { level, registry, store, operations } = session()
   addLegacyRectangle(store, level, [0, -3], [4, 0])
-  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [4, 3])).toBeNull()
+  addLegacyRectangle(store, level, [0, 0], [4, 3])
   const initial = store.getState()
   const side = getSceneLevels(initial, registry, level).levelNodes.find(
     /** node 是从 E 指向 C 的下段 */ (node) => String(node.start) === '0,3' && String(node.end) === '0,0',
@@ -2139,7 +2140,6 @@ test('A10-6 共享墙输入原文和双侧预览，等值、非法、取消与�
 test('A7 整边和局部共墙一次提交，重开反推保留各区间 ID 和固定对边', /** 复用矩形工具的拆分与接角，原首段持有扩展字段 */ () => {
   for (const inset of [0, 1]) {
     const { level, registry, store, operations } = session()
-    const draw = operations.commitTwoPointDrawing
     addLegacyRectangle(store, level, [0, 0], [4, 3])
     const original = Object.values(store.getState().nodes).find(
       /** node 是第一间矩形的右边 */ (node) => {
@@ -2149,7 +2149,7 @@ test('A7 整边和局部共墙一次提交，重开反推保留各区间 ID 和�
       },
     )!
     expect(store.updateNode(original.id, { finish: 'oak' })).toBe(true)
-    expect(draw(rectangleTool, level, [4, inset], [8, 3 - inset])).toBeNull()
+    addLegacyRectangle(store, level, [4, inset], [8, 3 - inset])
     const before = store.getState()
     const levels = getSceneLevels(before, registry, level)
     const walls = levels.levelNodes
@@ -3064,7 +3064,7 @@ test('A9-7c 过期快照、切层和受保护墙段拒绝整组提交', /** 无�
 test('A9-6a 双矩形任一边单切后，其余六面墙仍可推移', /** 横墙、竖墙和共墙使用同一组原始 ID */ () => {
   const { store, level, operations, registry } = session()
   addLegacyRectangle(store, level, [0, -3], [6, 0])
-  expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [6, 3])).toBeNull()
+  addLegacyRectangle(store, level, [0, 0], [6, 3])
   const original = store.getState()
   const walls = getSceneLevels(original, registry, level).levelNodes.filter(
     /** 本层七面正式墙 */ (node) => node.type === wallDefinition.type,
@@ -3094,7 +3094,7 @@ test('A9-6a、A9-6b、A9-6c 底边等分后逐墙推移，切点与历史身份�
   for (const count of [1, 10]) {
     const { store, registry, level, operations } = session()
     addLegacyRectangle(store, level, [0, -3], [5.5, 0])
-    expect(operations.commitTwoPointDrawing(rectangleTool, level, [0, 0], [5.5, 2])).toBeNull()
+    addLegacyRectangle(store, level, [0, 0], [5.5, 2])
     const initial = store.getState()
     const walls = getSceneLevels(initial, registry, level).levelNodes.filter(
       /** 仅检查本层正式墙 */ (node) => node.type === wallDefinition.type,

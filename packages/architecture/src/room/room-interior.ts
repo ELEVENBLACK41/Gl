@@ -1,5 +1,5 @@
 /** 从直墙有向区间和支墙的实际内侧墙面派生净轮廓、净面积和室内显示锚点 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -84,7 +84,7 @@ function convexCorners(outer: FloorPlanRing) {
   return corners.length >= 3 ? corners : undefined
 }
 
-/** outer 提供实际净区的全部边，corners 只包含凸环转角。三角形取内心，支墙凹环取室内截线中点 */
+/** outer 提供实际净区的全部边，corners 只包含凸环转角。三角形取内心，凹环取室内截线中点 */
 function measureInterior(outer: FloorPlanRing, corners: FloorPlanRing | undefined) {
   const [x, z] = (corners ?? outer)[0]!
   let doubleArea = 0
@@ -141,7 +141,7 @@ export function containsPoint(ring: FloorPlanRing, point: FloorPlanPoint) {
   return inside
 }
 
-/** outer 是支墙形成的简单凹环。沿最宽的无顶点高度带取横截线，在最长的室内区间中点放置锚点 */
+/** outer 是简单凹环。沿最宽的无顶点高度带取横截线，在最长的室内区间中点放置锚点 */
 function branchAnchor(outer: FloorPlanRing): FloorPlanPoint | undefined {
   const heights = outer
     .map(/** 取楼层局部 Z */ (point) => point[1])
@@ -228,7 +228,6 @@ export function getRoomInteriors(
     /** boundary 按有向区间走内侧，支墙回程经过同一正式墙的另一侧 */ (boundary): RoomInterior => {
       const faces = []
       const ids = new Set<string>()
-      let hasInset = false
       for (const edge of boundary.walk ?? boundary.spans) {
         const { wallId, from, to } = 'span' in edge ? edge.span : edge
         const part = 'span' in edge ? edge.partIndex : 0
@@ -258,13 +257,11 @@ export function getRoomInteriors(
             return { status: 'invalid', boundary, reason: '相邻墙面未连续收口' }
           /* 原路折返和异厚台阶均沿实际端盖闭合，墙带只扣一次 */
           outer.push(previous.end)
-          hasInset = true
         }
         outer.push(start)
       }
-      const corners = convexCorners(outer)
-      if ((!corners && !hasInset) || getSimpleRingWinding(outer) !== 1)
-        return { status: 'invalid', boundary, reason: '净轮廓退化或暂不支持凹形净区' }
+      if (getSimpleRingWinding(outer) !== 1)
+        return { status: 'invalid', boundary, reason: '净轮廓退化、自交或方向错误' }
 
       /* 旧直墙半厚下溢时无可用墙带。仅用中心线定位受影响的净区，不能将其视为空地 */
       for (const wall of unresolved) {
@@ -279,7 +276,7 @@ export function getRoomInteriors(
         if (interferesWithRoom(room, other))
           return { status: 'invalid', boundary, reason: '净区内还有墙体，暂不支持内孔或多片净区' }
       }
-      const measurement = measureInterior(outer, corners)
+      const measurement = measureInterior(outer, convexCorners(outer))
       return measurement
         ? { status: 'ready', boundary, footprint, ...measurement }
         : { status: 'invalid', boundary, reason: '净区无法容纳有效内部点' }

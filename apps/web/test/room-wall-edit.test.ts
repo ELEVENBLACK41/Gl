@@ -1,4 +1,4 @@
-/** 以真实墙体预览、编辑命令和 v3 文档复验矩形房间的联动与拒绝路径 */
+/** 以真实墙体预览、编辑命令和 v3 文档复验直墙房间的联动与拒绝路径 */
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -820,6 +820,70 @@ test.each([0, 1])('M5-2f 从原房间外侧借墙闭合新矩形，端部缩进 
   expect(store.undo()).toBe(true)
   expect(store.getState()).toBe(before)
 })
+
+test.each(['Wall', 'Polygon', 'Rectangle'])(
+  'M5-4a %s 借旧墙中段闭合，只认领新增面并保留历史',
+  /** tool 以同样的墙网闭合相邻空间，旧墙子段不算新增围护 */
+  (tool) => {
+    const { store, level, rooms, operations, registry } = fixture('legacy')
+    const points = [[6, 1], [10, 1], [10, 3], [6, 3]] as const
+    const draw = operations.commitTwoPointDrawing
+    if (tool === 'Wall') {
+      expect(draw(wallTool, level, points[0], points[1])).toBeNull()
+      expect(draw(wallTool, level, points[1], points[2])).toBeNull()
+      expect(rooms()).toHaveLength(0)
+    }
+    const before = store.getState()
+    if (tool === 'Wall') expect(draw(wallTool, level, points[2], points[3])).toBeNull()
+    else if (tool === 'Polygon') expect(operations.commitPolygon(level, points.slice(0, 3), points[3])).toBeNull()
+    else expect(draw(rectangleTool, level, points[0], points[2])).toBeNull()
+    const after = store.getState()
+    expect(rooms()).toHaveLength(1)
+    const room = rooms()[0] as RoomNode
+    expect(room.edges).toHaveLength(4)
+    expect(getRoomMeasurements(Object.values(after.nodes)).get(room.id)?.area).toBeCloseTo(6.84, 9)
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(before)
+    expect(store.redo()).toBe(true)
+    expect(openSceneFile(serializeSceneFile(store.getState()), registry).getState()).toEqual(after)
+  },
+)
+
+test('M5-4a 旧档三角形接单端支墙不占号，接通顶点才形成两个新面', /** 仅有三面原墙，底边只切一次 */ () => {
+  const { store, operations, level, rooms, wall } = fixture('legacy')
+  const base = wall('base', [10, 0], [14, 0])
+  const tip = [10, 3] as const
+  expect(store.addNodes([base, wall('slope', [14, 0], tip), wall('left', tip, [10, 0])]).success).toBe(true)
+  const draw = operations.commitTwoPointDrawing
+  expect(draw(wallTool, level, [12, 0], [12, -2])).toBeNull()
+  expect(rooms()).toHaveLength(0)
+  expect(store.undo()).toBe(true)
+  expect(draw(wallTool, level, tip, [12, 0])).toBeNull()
+  const created = rooms() as RoomNode[]
+  expect(created.map(/** 只认领新墙两侧，原有四墙旧环不占号 */ (room) => room.number)).toEqual([1, 2])
+  for (const room of created) expect(room.edges).toHaveLength(3)
+})
+
+test.each(['Wall', 'Polygon'])('M5-4a %s 借客厅反向墙段围合带斜边的凹室',
+  /** tool 分别按独立墙段和连续折线接入同一段共墙 */
+  (tool) => {
+    const { store, level, rooms, operations, registry } = fixture()
+    const points = [[6, 1], [11, 0], [11, 5], [9, 5], [9, 3], [6, 3]] as const
+    if (tool === 'Wall') {
+      for (let i = 1; i < points.length; i++)
+        expect(operations.commitTwoPointDrawing(wallTool, level, points[i - 1]!, points[i]!)).toBeNull()
+    } else expect(operations.commitPolygon(level, points.slice(0, -1), points.at(-1)!)).toBeNull()
+    expect(rooms()).toHaveLength(2)
+    const after = store.getState()
+    const old = after.nodes.living as RoomNode
+    expect(old).toMatchObject({ name: '客厅', number: 16, floor: { finish: 'oak' } })
+    const room = rooms().find(/** 只检查新增房间 */ (node) => node.id !== old.id) as RoomNode
+    expect(room.edges).toHaveLength(6)
+    const shared = old.edges[0]!.spans[1]!
+    expect(room.edges.at(-1)!.spans).toEqual([{ wallId: shared.wallId, from: shared.to, to: shared.from }])
+    expect(openSceneFile(serializeSceneFile(after), registry).getState()).toEqual(after)
+  },
+)
 
 test('M5-3a 地板随墙厚和支墙更新，分室历史与重开只铺有效净区', /** 在同一楼层依次更新正式快照 */ () => {
   const { store, operations, registry, level } = fixture()

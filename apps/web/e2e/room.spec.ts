@@ -217,6 +217,53 @@ async function checkNightSurfaces(page: Page) {
   ).toEqual({ walls: 16 * 6, blocks: 1 })
 }
 
+/** page 用真实折线围合 U 形，包围盒中心落在室外，分别从标签投影与地板顶点回推锚点 */
+test('M5-4a 凹室双视口显示同一房间，标签和夜灯避开凹口', async ({ page }) => {
+  await observeScenes(page)
+  await page.goto('/editor')
+  /** name 指定工具栏中的操作 */
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Split').click()
+  if (!(await button('Polygon').isVisible())) await button('Build').click()
+  await button('Polygon').click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  for (const [x, y] of [
+    [105, 308], [390, 308], [390, 592], [301, 592], [301, 397],
+    [194, 397], [194, 592], [105, 592], [105, 308],
+  ] as const) await plan.click({ position: { x, y } })
+  await page.keyboard.press('Escape')
+  const path = plan.locator('[data-plan-underlay-id] path')
+  await expect(path).toBeVisible()
+  const flat = page.getByLabel('2D 视图').locator('[data-room-label]')
+  const scene = page.getByLabel('3D 视图').locator('[data-room-label]')
+  await expect(flat).toBeVisible()
+  await expect(scene).toHaveAttribute('data-room-label', (await flat.getAttribute('data-room-label'))!)
+  await expect.poll(
+    /** 将屏幕标签中心还原到 SVG 净区，灯位用实际地板顶点的归一化偏移独立计算 */
+    () => flat.evaluate(/** label 为二维标签，区域与三维楼层均以米计 */ (label) => {
+      const ring = document.querySelector<SVGPathElement>('[data-plan-underlay-id] path')!
+      const box = ring.getBBox()
+      if (ring.isPointInFill(new DOMPoint(box.x + box.width / 2, box.y + box.height / 2))) return false
+      const rect = label.getBoundingClientRect()
+      const center = new DOMPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+        .matrixTransform(ring.getScreenCTM()!.inverse())
+      if (!ring.isPointInFill(center)) return false
+      for (const item of window.roomScenes) {
+        for (const object of item.getObjectsByProperty('type', 'Mesh')) {
+          const mesh = object as Mesh
+          if (mesh.geometry.type !== 'ShapeGeometry' || !(mesh.material as MeshStandardMaterial).map) continue
+          const position = mesh.geometry.getAttribute('position')
+          const offset = mesh.geometry.getAttribute('roomLightOffset')
+          const x = position.getX(0) - offset.getX(0) * 3.6
+          const z = -position.getY(0) - offset.getY(0) * 3.6
+          return ring.isPointInFill(new DOMPoint(x, z)) && Math.hypot(center.x - x, center.y - z) < 0.05
+        }
+      }
+      return false
+    }),
+  ).toBe(true)
+})
+
 /** page 从空楼层建立房间，确认只有宿主轮廓的底图不占用普通构件的命中层 */
 test('M5-3a 矩形闭合铺地，贯通分室，撤销重做后仍可放置和选择 Block', async ({ page }) => {
   await observeScenes(page)
