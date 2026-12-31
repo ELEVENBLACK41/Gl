@@ -96,15 +96,15 @@ function hasOutsideConnection(
   )
 }
 
-/** walls 为正式墙。沿有界面读取有向区间，支墙只参与占地，弧墙不得按弦围合 */
-export function getRoomBoundaries(walls: readonly WallNode[]): RoomBoundary[] {
+/** walls 为正式墙。返回有界面，exteriors 按原墙索引整组反向环，供外层房间按需量测孔壁 */
+export function getRoomBoundaries(walls: readonly WallNode[], exteriors?: Map<string, RoomBoundary>): RoomBoundary[] {
   let index: ReturnType<typeof indexWallChain> | undefined
   const boundaries: RoomBoundary[] = []
   const inspect = buildWallNetwork(
     walls,
     /** ring 和 referenceArea 来自墙网，isolated 跳过额外路径，isSpur 识别同面的往返臂 */
     (ring, referenceArea, isolated, isSpur) => {
-      if (!Number.isFinite(referenceArea)) return
+      if (!Number.isFinite(referenceArea) || (referenceArea < 0 && !exteriors)) return
       index ??= indexWallChain(walls, new Map())
       const points: FloorPlanPoint[] = []
       const spans: RoomSpan[] = []
@@ -119,11 +119,13 @@ export function getRoomBoundaries(walls: readonly WallNode[]): RoomBoundary[] {
         const spur = !isolated && isSpur(arm)
         if (!isolated) walk.push({ span, partIndex, spur })
         if (spur) continue
-        if (arm.curved && !appendRoomArc(points, wall, span)) return
-        points.push(toward)
+        if (referenceArea > 0) {
+          if (arm.curved && !appendRoomArc(points, wall, span)) return
+          points.push(toward)
+        }
         spans.push(span)
       }
-      if (getSimpleRingWinding(points) !== 1) return
+      if (!spans.length || (referenceArea > 0 && getSimpleRingWinding(points) !== 1)) return
       const levelId = index.byId.get(ring[0]!.wallId)!.parentId
       boundaries.push({ levelId, referenceArea, spans, ...(!isolated && { walk }) })
     },
@@ -155,6 +157,10 @@ export function getRoomBoundaries(walls: readonly WallNode[]): RoomBoundary[] {
           unsafe.set(wallId, blocked)
         }
         if (blocked.has('partIndex' in edge ? edge.partIndex : 0)) return false
+      }
+      if (boundary.referenceArea < 0) {
+        for (const { span } of boundary.walk!) exteriors!.set(span.wallId, boundary)
+        return false
       }
       return true
     },

@@ -70,17 +70,19 @@ export function createLightReceivers() {
       /** node 只处理本层可接入光照的构件 */ (node) => node.type === blockDefinition.type,
     )
     const rooms = []
-    for (const [id, { anchor, footprint, boundary }] of measurements) {
+    for (const [id, { anchor, footprint, boundary, holeBoundaries }] of measurements) {
       const height = (snapshot.nodes[id] as RoomNode).ceiling.height
       const light = { id, anchor, height }
       lightAnchors.set(id, anchor)
-      /** 沿用求净区时的走向和原墙分段，支墙的去程与回程分别认领两面 */
-      for (const edge of boundary.walk ?? boundary.spans) {
-        const { wallId, from, to } = 'span' in edge ? edge.span : edge
-        const sides: WallLights = levelWalls.get(wallId) ?? { a: [], b: [] }
-        const side = from < to ? sides.a : sides.b
-        side['partIndex' in edge ? edge.partIndex : 0] = light
-        levelWalls.set(wallId, sides)
+      /** 孔环反向走外墙皮，内室沿正向走内墙皮，两侧按各自的房间分配灯位 */
+      for (const ring of holeBoundaries ? [boundary, ...holeBoundaries] : [boundary]) {
+        for (const edge of ring.walk ?? ring.spans) {
+          const { wallId, from, to } = 'span' in edge ? edge.span : edge
+          const sides: WallLights = levelWalls.get(wallId) ?? { a: [], b: [] }
+          const side = from < to ? sides.a : sides.b
+          side['partIndex' in edge ? edge.partIndex : 0] = light
+          levelWalls.set(wallId, sides)
+        }
       }
       if (!objects.length) continue
       const { x, z } = getAxisAlignedBounds({ footprint, minY: 0, maxY: height })
@@ -109,6 +111,8 @@ export function createLightReceivers() {
       rooms.push({
         light,
         outside,
+        holes: footprint.holes?.map(/** 整个孔都在外间受光范围之外，跨孔构件也要排除 */ (outer) =>
+          getAxisAlignedBounds({ footprint: { outer }, minY: 0, maxY: 1 })),
         start: [x[0], z[0]] as const,
         end: [x[1], z[1]] as const,
       })
@@ -136,7 +140,7 @@ export function createLightReceivers() {
       }
       const { x, y, z } = bounds
       const candidates = query({ start: [x[0], z[0]], end: [x[1], z[1]] })
-      for (const { start, end, light, outside } of candidates) {
+      for (const { start, end, light, outside, holes } of candidates) {
         if (
           y[0] < -CONTACT_TOLERANCE ||
           y[1] > light.height + CONTACT_TOLERANCE ||
@@ -146,13 +150,14 @@ export function createLightReceivers() {
           z[1] > end[1] + CONTACT_TOLERANCE
         )
           continue
-        if (outside) {
+        if (outside || holes) {
           const projection = getAxisAlignedBounds({
             footprint: bounds.footprint ?? { outer: getVolumeCorners(bounds) },
             minY: 0,
             maxY: 1,
           })
-          if (overlapsFloorVolumes(outside, projection)) continue
+          if (outside && overlapsFloorVolumes(outside, projection)) continue
+          if (holes?.some(/** 按真实占地排除孔内及跨孔物件 */ (hole) => overlapsFloorVolumes(hole, projection))) continue
         }
         blocks.set(node.id, light)
         break

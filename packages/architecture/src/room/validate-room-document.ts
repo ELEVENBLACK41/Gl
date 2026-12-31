@@ -170,6 +170,7 @@ function findInterior(faces: FaceIndex, ring: Span[]) {
 /** 正式房间与墙体候选共用楼层局部净区，面积单位为平方米 */
 export interface RoomMeasurement {
   readonly footprint: FloorPlanPolygon
+  readonly holeBoundaries?: readonly RoomBoundary[]
   readonly area: number
   readonly anchor: FloorPlanPoint
 }
@@ -222,6 +223,8 @@ export function validateEnclosures(
       context.addIssue({ code: 'custom', path, message: match.reason })
     } else {
       claimed.set({ levelId: room.parentId, spans: ring, referenceArea: match.boundary.referenceArea }, room)
+      /** 直接孔壁也参与墙侧互斥，内间可以认领反侧，同侧冲突仍定位到对应房间 */
+      for (const hole of match.holeBoundaries ?? []) claimed.set({ ...hole }, room)
     }
   }
   /* 只在匹配几何时吸收投影误差，实际认领区间必须严格互斥 */

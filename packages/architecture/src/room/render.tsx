@@ -15,6 +15,7 @@ import {
   LinearFilter,
   LinearMipmapLinearFilter,
   MeshStandardMaterial,
+  Path,
   RepeatWrapping,
   Shape,
   ShapeGeometry,
@@ -158,11 +159,13 @@ export function RoomFloorRenderer({
     /** 沿净区环序保留短支墙的凹口，旋转后正面朝上 */
     () => {
       if (!footprint) return
-      const shape = new ShapeGeometry(
-        new Shape(
-          footprint.outer.map(/** x、z 为楼层局部米制坐标 */ ([x, z]) => new Vector2(x, -z)),
-        ),
-      )
+      /** 外环和孔壁都从楼层 XZ 转入同一局部平面，避免天花和地板的孔位错开 */
+      function vector([x, z]: FloorPlanPoint) {
+        return new Vector2(x, -z)
+      }
+      const contour = new Shape(footprint.outer.map(vector))
+      for (const hole of footprint.holes ?? []) contour.holes.push(new Path(hole.map(vector)))
+      const shape = new ShapeGeometry(contour)
       const position = shape.getAttribute('position')
       const offsets = new Float32BufferAttribute(position.count * 4, 4)
       if (anchor) {

@@ -47,6 +47,13 @@ test('M5-3b 完整显示或只显示色点，长名称不截断', /** 窄房间�
   expect(placeRoomLabels([long], { ...view, width: 160 })).toHaveLength(0)
 })
 
+test('M5-4c 标签锚点在室内但文字横跨孔边时只显示色点', /** 外框空间充足，孔壁距离锚点仅二十像素 */ () => {
+  const room = label(300)
+  const footprint = { ...room.footprint, holes: [[[220, 80], [220, 220], [300, 220], [300, 80]]] } as const
+  for (const kind of ['2d', '3d'] as const)
+    expect(placeRoomLabels([{ ...room, footprint }], { ...view, kind })[0]?.tier).toBe('dot')
+})
+
 test('M5-3b 平视下多个标签允许原位重叠，不偏移也不降级', /** 前后房间投影到同一位置 */ () => {
   const scene: PlanProjection = {
     ...view,

@@ -21,7 +21,7 @@ import { pointAt } from './room-creation.js'
 import { appendRoomArc, type RoomBoundary, roomWallLength } from './room-boundary.js'
 import { containsPoint, getRoomInteriors } from './room-interior.js'
 import { type RoomNode, RoomNodeSchema } from './schema.js'
-import { normalizedRing, type RoomMeasurement, sameRing, validateEdges } from './validate-room-document.js'
+import { getRoomMeasurements, normalizedRing, type RoomMeasurement, sameRing, validateEdges } from './validate-room-document.js'
 
 type Floor = readonly Readonly<BaseNode>[]
 type Span = RoomNode['edges'][number]['spans'][number]
@@ -140,6 +140,8 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
     )
   }
 
+  let holeParents: Map<string, RoomNode> | undefined
+
   /** replacements 已通过接角与碰撞复核，footprints 为原快照墙带。新增 additions 或收掉 deletionIds 需另行迁移引用 */
   function update(
     replacements: readonly WallNode[],
@@ -147,9 +149,22 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
     additions: readonly WallNode[] = [],
     deletionIds: readonly string[] = [],
   ) {
+    /* 只在第一次预览时查正式净区。外间仅依赖孔壁，不占用内室的逻辑边和共墙编辑身份 */
+    if (!holeParents) {
+      holeParents = new Map()
+      const measurements = getRoomMeasurements(floor)
+      for (const room of rooms) {
+        for (const hole of measurements.get(room.id)?.holeBoundaries ?? []) {
+          for (const edge of hole.walk ?? hole.spans)
+            holeParents.set('span' in edge ? edge.span.wallId : edge.wallId, room)
+        }
+      }
+    }
     const affected = new Set<RoomNode>()
     for (const wall of replacements) {
       for (const room of owners.get(wall.id) ?? []) affected.add(room)
+      const parent = holeParents.get(wall.id)
+      if (parent) affected.add(parent)
     }
     if (!affected.size) return
     const reason = '编辑墙体须保留原有房间边界'

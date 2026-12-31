@@ -128,6 +128,26 @@ test.each([true, false])('四房共墙反向 %s，熄灭一室保留另外三间
   geometry.dispose()
 })
 
+/** 嵌套内圈正向存储。外室灯只能照到内圈背面，不能照到孔内或跨孔的物件 */
+test('M5-4c 内外间各认领孔壁一侧，熄灭内间时外灯不串入', () => {
+  const inner = [
+    wall([2, 2], [6, 2]), wall([6, 2], [6, 6]),
+    wall([6, 6], [2, 6]), wall([2, 6], [2, 2]),
+  ]
+  const inside = createBlockNode({ parentId: 'level', position: [4, 0, 4] })
+  const outside = createBlockNode({ parentId: 'level', position: [1, 0, 4] })
+  const across = createBlockNode({ parentId: 'level', position: [4, 0, 4], size: [7, 1, 1] })
+  for (const off of [undefined, '4,4']) {
+    const result = receivers([...outer, ...inner], [inside, outside, across], off)
+    const faces = result.walls.get(inner[0]!.id)!
+    expect(faces.a[0]?.id).toBe(off ? undefined : '4,4')
+    expect(faces.b[0]).toBeDefined()
+    expect(result.blocks.get(outside.id)).toBe(faces.b[0])
+    expect(result.blocks.get(inside.id)).toBe(faces.a[0])
+    expect(result.blocks.has(across.id)).toBe(false)
+  }
+})
+
 /** 支墙形成凹口，长条的四个角都在室内也不能跨过墙身，贴墙则允许 */
 test('支墙两面属于同一室，越墙、越顶、室外物件不受光', () => {
   const spur = wall([4, 0], [4, 3])

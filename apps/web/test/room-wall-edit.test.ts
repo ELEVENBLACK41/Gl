@@ -1002,6 +1002,119 @@ test.each(['Wall', 'Polygon'])('M5-4a %s 借客厅反向墙段围合带斜边的
   },
 )
 
+test.each(['Rectangle', 'Polygon'])('M5-4c %s 嵌套建房保留外间身份，孔洞随内墙编辑和历史更新',
+  /** tool 复用同一室内闭环，外间不重建也不重复分号 */
+  (tool) => {
+    const { operations, registry, store, level, rooms, publish } = fixture()
+    const before = store.getState()
+    const points = [[2, 1], [4, 1], [4, 3], [2, 3]] as const
+    if (tool === 'Polygon') {
+      const { nodesByLevel, footprints } = getFloorContext(before, registry)
+      const check = createWallPolygonValidator(nodesByLevel.get(level)!, level, { registry, height: 4, nodesByLevel, footprints })
+      for (let i = 1; i < points.length; i++) expect(check(points.slice(0, i), points[i]!).kind).toBe('append')
+      expect(operations.commitPolygon(level, points, points[0])).toBeNull()
+    } else expect(operations.commitTwoPointDrawing(rectangleTool, level, points[0], points[2])).toBeNull()
+    const after = store.getState()
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(after.nodes.living).toBe(before.nodes.living)
+    expect(rooms()).toHaveLength(2)
+    const inner = rooms().find(/** 新房间按独立身份占号 */ (node) => node.id !== 'living') as RoomNode
+    expect(inner.number).toBe(1)
+    const measured = getRoomMeasurements(Object.values(after.nodes))
+    expect(measured.get('living')!.area).toBeCloseTo(17.2, 9)
+    expect(measured.get(inner.id)!.area).toBeCloseTo(3.24, 9)
+    const id = inner.edges[0]!.spans[0]!.wallId
+    const preview = createWallThicknessValidator(id, after, registry)
+    if (preview.status !== 'ready') throw new Error(preview.reason)
+    const change = preview.validateValue(0.4)
+    expect(change.roomMeasurements?.get('living')?.area).toBeCloseTo(16.98, 9)
+    expect(operations.commitWallThickness(after, id, 0.4)).toBe(true)
+    const thick = store.getState()
+    expect(getRoomMeasurements(Object.values(thick.nodes)).get('living')!.area).toBeCloseTo(16.98, 9)
+    expect(openSceneFile(serializeSceneFile(thick), registry).getState()).toEqual(thick)
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(after)
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(before)
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(after)
+    expect(store.addNode({ ...inner, id: 'duplicate', number: 2 }).success).toBe(false)
+    expect(store.getState()).toBe(after)
+    expect(store.redo()).toBe(true)
+    expect(store.getState()).toBe(thick)
+  },
+)
+
+test('M5-4c 旧档内圈不补建房间，直接孔壁须与外间齐顶', /** 分别验证重开、非法提交和合法占用 */ () => {
+  const { store, registry, wall, rooms } = fixture()
+  const old = [
+    wall('i1', [2, 1], [4, 1]), wall('i2', [4, 1], [4, 3]),
+    wall('i3', [4, 3], [2, 3]), wall('i4', [2, 3], [2, 1]),
+  ]
+  const before = store.getState()
+  const low = old.map(/** 三米墙不能支撑四米顶面 */ (side) => ({ ...side, height: 3 }))
+  expect(store.addNodes(low).success).toBe(false)
+  expect(store.getState()).toBe(before)
+  const document = JSON.parse(serializeSceneFile(before))
+  for (const side of low) document.nodes[side.id] = side
+  expect(/** 加载走同一完整校验 */ () => openSceneFile(JSON.stringify(document), registry)).toThrow('齐平')
+  expect(store.addNodes(old).success).toBe(true)
+  expect(rooms()).toHaveLength(1)
+  const reopened = openSceneFile(serializeSceneFile(store.getState()), registry)
+  const floors = getRoomFloorPlans(Object.values(reopened.getState().nodes))
+  expect(floors.size).toBe(1)
+  expect(floors.get('living')?.holes).toHaveLength(1)
+})
+
+test('M5-4c 余片不等宽时拒绝整次提交，已有重做分支保持不变', /** 内圈上下两侧同时贴到外间净边 */ () => {
+  const { store, operations, level, rooms, publish } = fixture()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [2, 1], [4, 3])).toBeNull()
+  expect(store.undo()).toBe(true)
+  const before = store.getState()
+  publish.mockClear()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [1, 0.2], [3, 3.8])).toContain('分片')
+  expect(store.getState()).toBe(before)
+  expect(publish).not.toHaveBeenCalled()
+  expect(store.redo()).toBe(true)
+  expect(rooms()).toHaveLength(2)
+})
+
+test('M5-4c 先建内间再围外间，外间分室后孔洞只归包含它的子室', /** 已有客厅保留编号、装修及引用，外间只新建一次 */ () => {
+  const { operations, store, level, rooms, registry } = fixture()
+  const before = store.getState()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [-2, -2], [12, 6])).toBeNull()
+  const nested = store.getState()
+  expect(nested.nodes.living).toBe(before.nodes.living)
+  const parent = rooms().find(/** 取新增的外间 ID */ (node) => node.id !== 'living')!
+  expect(parent.number).toBe(1)
+  expect(getRoomMeasurements(Object.values(nested.nodes)).get(parent.id)!.area).toBeCloseTo(13.8 * 7.8 - 6.2 * 4.2, 9)
+  expect(operations.commitTwoPointDrawing(wallTool, level, [8, -2], [8, 6])).toBeNull()
+  const divided = store.getState()
+  expect(divided.nodes.living).toBe(before.nodes.living)
+  expect(divided.nodes[parent.id]!.number).toBe(1)
+  const result = [...getRoomMeasurements(Object.values(divided.nodes)).values()]
+  expect(result).toHaveLength(3)
+  const perforated = result.filter(/** 只有左室可扣除原客厅占地 */ (r) => r.footprint.holes?.length)
+  expect(perforated).toHaveLength(1)
+  expect(perforated[0]!.area).toBeCloseTo(9.8 * 7.8 - 6.2 * 4.2, 9)
+  expect(openSceneFile(serializeSceneFile(divided), registry).getState()).toEqual(divided)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(nested)
+})
+
+test('M5-4c 内室分割不能抢走外间的身份或把共墙当成第二个孔', /** 外间净面积与饰面不随内室划分改变 */ () => {
+  const { operations, store, level, rooms } = fixture()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [1, 1], [5, 3])).toBeNull()
+  const before = store.getState()
+  expect(operations.commitTwoPointDrawing(wallTool, level, [3, 1], [3, 3])).toBeNull()
+  const after = store.getState()
+  expect(after.nodes.living).toBe(before.nodes.living)
+  expect(rooms()).toHaveLength(3)
+  const outer = getRoomMeasurements(Object.values(after.nodes)).get('living')!
+  expect(outer.footprint.holes).toHaveLength(1)
+  expect(outer.area).toBeCloseTo(12.8, 9)
+})
+
 test('M5-3a 地板随墙厚和支墙更新，分室历史与重开只铺有效净区', /** 在同一楼层依次更新正式快照 */ () => {
   const { store, operations, registry, level } = fixture()
   /** snapshot 为当前或重新加载的场景，按宿主的楼层分组读取净区 */

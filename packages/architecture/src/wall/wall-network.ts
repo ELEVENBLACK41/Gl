@@ -1,5 +1,5 @@
 /** 从正式墙段派生局部编辑范围，临时交点和围合关系只属于本次墙网 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
@@ -38,7 +38,7 @@ function opposite(a: Arm, b: Arm) {
   return x * u + z * v < 0 && Math.abs(x * v - z * u) <= 1e-10
 }
 
-/** ring 按面在左的方向行进，area 为中心线围合面积，isolated 表示无分支，isSpur 判断区间是否在本面往返 */
+/** ring 按面在左的方向行进，area 为有向面积，负值表示外侧。isolated 表示无分支，isSpur 判断区间是否在本面往返 */
 type WallFaceVisitor = (
   ring: readonly Arm[], area: number, isolated: boolean, isSpur: (edge: Arm) => boolean,
 ) => void
@@ -82,8 +82,15 @@ function traceFaces(
       next.delete(arm)
       arm = following
     } while (arm !== first)
-    /* 正向为有界面。保留面身份，伸入面内又原路折返的支墙两侧属于同一面 */
-    if (area <= 0) continue
+    /* 反向环给出整个连通墙组的外侧。仅供嵌套扣孔使用，不改变 S3 的围合侧数 */
+    if (area <= 0) {
+      if (area < 0 && visitFace) {
+        const outside = new Set(ring)
+        visitFace(ring, area / 2, false,
+          /** 外伸支墙按实际去程和回程收口，不作为另一个围合 */ (edge) => outside.has(twins.get(edge)!))
+      }
+      continue
+    }
     for (const edge of ring) faces.set(edge, first)
     visitFace?.(
       ring,

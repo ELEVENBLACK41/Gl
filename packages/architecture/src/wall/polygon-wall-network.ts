@@ -353,12 +353,13 @@ export function createWallPolygonValidator(
       },
     )
     const { additions, replacements } = changes
-    if (checkRooms && rooms) {
+    /* 开放折线仍检查接角和占用，闭合或借墙结束时再检查内圈，不能把首笔草稿当成正式孤墙 */
+    if (checkRooms && rooms && !open) {
       const inserted = new Set(additions.filter(/** 旧墙子段不能充当新增隔墙 */ (wall) => !sources.has(wall.id))
         .map(/** 只使用本轮草稿标识 */ (wall) => wall.id))
       const mapped = planRoomWallRanges(rooms, changes, placement?.footprints, { inserted, height })
       if (!mapped.rooms) return { reason: mapped.reason }
-      if (ends.size && !open) {
+      if (ends.size) {
         /* 借用的每面弧墙都必须在本次新增围护中，不能用无关的新房间放行自由弧端 */
         const missing = new Set(ends)
         for (const room of mapped.created)

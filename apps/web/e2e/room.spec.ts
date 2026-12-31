@@ -407,6 +407,72 @@ test('M5-3b 三维平移、旋转和缩放时标签中心与当帧锚点对齐',
   await checkMotion(2)
 })
 
+/** page 从空场景围合两个同心矩形，逐三角形核对三维地板、天花和二维孔洞 */
+test('M5-4c 内室单独铺地，外间扣除整圈外墙皮，撤销重做恢复孔洞', async ({ page }) => {
+  await observeScenes(page)
+  await page.goto('/editor')
+  /** name 是工具栏或历史操作的可见名称 */
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Split').click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const floors = plan.locator('[data-plan-underlay-id]')
+  if (!(await button('Rectangle').isVisible())) await button('Build').click()
+  await button('Rectangle').click()
+  await plan.click({ position: { x: 105, y: 308 } })
+  await plan.click({ position: { x: 390, y: 592 } })
+  await expect(floors).toHaveCount(1)
+  const id = await floors.getAttribute('data-plan-underlay-id')
+  const outer = plan.locator(`[data-plan-underlay-id="${id}"] path`)
+  const before = await outer.getAttribute('d')
+  await plan.click({ position: { x: 176, y: 379 } })
+  await plan.click({ position: { x: 319, y: 521 } })
+  await page.keyboard.press('Escape')
+  await expect(floors).toHaveCount(2)
+  await expect(outer).toHaveAttribute('d', /M.*Z.*M.*Z/)
+  const flat = page.getByLabel('2D 视图').locator(`[data-room-label="${id}"]`)
+  await expect(flat).toHaveAccessibleName('Room 1 · 43.2 m²')
+  await expect.poll(
+    /** 按楼层局部米制坐标读取实际三角网，验证孔中点仅被一个二维路径覆盖 */
+    () => page.evaluate(/** 核对当前帧地板的三角形面积与天花几何引用 */ () => {
+      const areas: number[] = []
+      for (const scene of window.roomScenes) {
+        for (const object of scene.getObjectsByProperty('type', 'Mesh')) {
+          const mesh = object as Mesh
+          const geometry = mesh.geometry
+          if (geometry.type !== 'ShapeGeometry' || !(mesh.material as MeshStandardMaterial).map) continue
+          if (!mesh.parent!.children.some(/** 天花应共享整份带孔网格 */ (item) =>
+            item !== mesh && (item as Mesh).geometry === geometry)) continue
+          const index = geometry.index!
+          const points = geometry.getAttribute('position')
+          let area = 0
+          for (let i = 0; i < index.count; i += 3) {
+            const a = index.getX(i)
+            const b = index.getX(i + 1)
+            const c = index.getX(i + 2)
+            const x = points.getX(a)
+            const y = points.getY(a)
+            area += Math.abs((points.getX(b) - x) * (points.getY(c) - y) -
+              (points.getX(c) - x) * (points.getY(b) - y)) / 2
+          }
+          areas.push(Number(area.toFixed(3)))
+        }
+      }
+      const paths = document.querySelectorAll<SVGPathElement>('[data-plan-underlay-id] path')
+      const center = Array.from(paths).filter(/** 同心矩形的中心是楼层原点 */ (path) =>
+        path.isPointInFill(new DOMPoint(0, 0)))
+      return { areas: areas.sort(), count: center.length }
+    }),
+  ).toEqual({ areas: [14.44, 43.2], count: 1 })
+  await flat.click()
+  await expect(page.getByText('48 m', { exact: true })).toBeVisible()
+  await button('撤销').click()
+  await expect(floors).toHaveCount(1)
+  await expect(outer).toHaveAttribute('d', before!)
+  await button('重做').click()
+  await expect(floors).toHaveCount(2)
+  await expect(outer).toHaveAttribute('d', /M.*Z.*M.*Z/)
+})
+
 /** page 在分屏中弯曲上边，预览只改标签读数，确认后两侧完成面和历史仍属于原房间 */
 test('M5-4b 房间弧墙预览、取消、确认和拉直同步两侧净区', async ({ page }) => {
   await observeScenes(page)

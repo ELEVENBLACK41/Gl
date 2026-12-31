@@ -1,9 +1,9 @@
 /** 验证实际接角墙面围成的净区、净距、内部锚点和无有效净空时的结果 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, measurePlanSegment } from '@gl/core'
 import { expect, test } from 'vitest'
-import { getRoomInteriors } from '../src/room/room-interior.js'
+import { containsPoint, getRoomInteriors } from '../src/room/room-interior.js'
 import { createWallNode } from '../src/wall/create.js'
 import { buildJoinedWallPlans } from '../src/wall/joins.js'
 import type { WallNode } from '../src/wall/schema.js'
@@ -210,6 +210,62 @@ test.each([
     })
   },
 )
+
+/** x、z 是中心线左上角，size 为正方形边长 */
+function square(x: number, z: number, size: number) {
+  return enclose([[x, z], [x + size, z], [x + size, z + size], [x, z + size]])
+}
+
+test('M5-4c 三层嵌套和并列孔只扣直接外墙皮，锚点不在孔内', /** 轮换墙序并反向存储，额外楼层不参与 */ () => {
+  const walls = [...square(0, 0, 14), ...square(2, 2, 8), ...square(4, 4, 4), ...square(11, 3, 2)]
+  for (const group of [walls, [...walls].reverse().map(/** 墙和环均反向 */ (w) => ({ ...w, start: w.end, end: w.start }))]) {
+    const rooms = getRoomInteriors([...group, ...square(1, 1, 1).map(/** 上层独立 */ (w) => ({ ...w, parentId: 'up' }))])
+      .filter(/** 按层定位测试结果 */ (room) => room.boundary.levelId === 'floor')
+      .sort(/** 从外框到最小一间 */ (a, b) => b.boundary.referenceArea - a.boundary.referenceArea)
+    expect(rooms).toHaveLength(4)
+    for (const [i, room] of rooms.entries()) {
+      if (room.status !== 'ready') throw new Error(room.reason)
+      const { outer, holes = [] } = room.footprint
+      expect(holes).toHaveLength([2, 1, 0, 0][i]!)
+      expect(room.area).toBeCloseTo([13.8 ** 2 - 8.2 ** 2 - 2.2 ** 2, 7.8 ** 2 - 4.2 ** 2, 3.8 ** 2, 1.8 ** 2][i]!, 9)
+      expect(containsPoint(outer, room.anchor)).toBe(true)
+      for (const hole of holes) expect(containsPoint(hole, room.anchor)).toBe(false)
+    }
+  }
+})
+
+test('M5-4c 内室贯通共墙后仍只留一个孔，筛选外间时不能漏孔', /** 内室两净区之间的共墙只占地一次 */ () => {
+  const outer = square(0, 0, 10)
+  const inner = square(2, 2, 6)
+  const cross = createWallNode({ parentId: 'floor', height: 4, start: [5, 2], end: [5, 8] })
+  const walls = [...outer, ...inner, cross]
+  const rooms = getRoomInteriors(walls)
+  expect(rooms).toHaveLength(3)
+  const only = getRoomInteriors(walls, undefined, /** 仅重算外间 */ (ring) => ring.referenceArea === 100)
+  expect(only).toHaveLength(1)
+  expect(only[0]).toMatchObject({ status: 'ready', area: expect.closeTo(9.8 ** 2 - 6.2 ** 2, 9) })
+  expect(only[0]).toEqual(rooms.find(/** 与全层求解一致 */ (room) => room.boundary.referenceArea === 100))
+})
+
+test.each([-0.5, 0.5])('M5-4c 孔壁弓高 %s 时只沿实际外弧扣孔', /** rise 为内间第一面墙的有向弓高 */ (rise) => {
+  const inner = square(3, 3, 4)
+  inner[0] = { ...inner[0]!, curveOffset: rise }
+  const walls = [...square(0, 0, 10), ...inner]
+  const plans = buildJoinedWallPlans(walls)
+  const [outer] = getRoomInteriors(walls, plans, /** 只量测大房间 */ (ring) => ring.referenceArea === 100)
+  if (outer?.status !== 'ready') throw new Error('外间未形成带孔净区')
+  const hole = outer.footprint.holes![0]!
+  const strip = plans.get(inner[0]!.id)!.outer
+  for (const point of strip.slice(0, strip.length / 2)) expect(hole).toContainEqual(point)
+  expect(containsPoint(hole, [5, 2.9 - rise / 2])).toBe(rise > 0)
+  expect(containsPoint(hole, outer.anchor)).toBe(false)
+})
+
+test('M5-4c 内圈墙带封死窄通道时拒绝整个外间', /** 两侧余片不等宽，禁止只返回较大片 */ () => {
+  const walls = [...square(0, 0, 10), ...enclose([[1, 0.2], [4, 0.2], [4, 9.8], [1, 9.8]])]
+  const room = getRoomInteriors(walls).find(/** 按中心线取外间 */ (r) => r.boundary.referenceArea === 100)
+  expect(room).toMatchObject({ status: 'invalid', reason: expect.stringContaining('分片') })
+})
 
 test('M5-1b 内部孤墙或墙带伸入时不沿用整间面积，异层与外侧不受影响', /** 外墙中心线不必进入净区 */ () => {
   const walls = enclose([

@@ -231,12 +231,12 @@ export const inspectRoom: InspectNode = (node, levels, operations) => {
   const level = levels.levelGroups
     .find(/** group 是当前楼栋 */ (group) => group.id === levels.building?.id)
     ?.levels.find(/** item 是房间所在楼层 */ (item) => item.id === room.parentId)
-  const { outer } = measurement.footprint
-  const perimeter = outer.reduce(
-    /** sum 累加内墙面净长，point 与前一点形成第 i 条边 */ (sum, point, i) =>
-      sum + measurePlanSegment(outer.at(i - 1)!, point)!.length,
-    0,
-  )
+  const { outer, holes = [] } = measurement.footprint
+  /** 周长统计本房间实际接触的墙面，直接孔的外墙皮也计入一次 */
+  let perimeter = 0
+  for (const ring of [outer, ...holes])
+    for (const [i, point] of ring.entries())
+      perimeter += measurePlanSegment(ring.at(i - 1)!, point)!.length
   return {
     title: (
       /** 标题直接编辑正式名称，撤销和重做时同步重置输入 */

@@ -40,6 +40,14 @@ function clearance(ring: FloorPlanRing, point: FloorPlanPoint) {
   return containsPoint(ring, point) ? minimum : -minimum
 }
 
+/** interior 为有效净区，point 到孔壁和外边界取最小净距，落入孔内时返回负值 */
+function roomClearance(interior: Interior, point: FloorPlanPoint) {
+  let distance = clearance(interior.footprint.outer, point)
+  for (const hole of interior.footprint.holes ?? [])
+    distance = Math.min(distance, -clearance(hole, point))
+  return distance
+}
+
 /** old 是编辑前的真实净区。矩形最大内切圆的圆心在线段上，支墙造成凹口时按毫米精度细分 */
 function inheritancePoint(old: Interior): FloorPlanPoint {
   const ring = old.footprint.outer
@@ -50,16 +58,16 @@ function inheritancePoint(old: Interior): FloorPlanPoint {
   const width = Math.max(...xs) - x
   const depth = Math.max(...zs) - z
   const radius = Math.min(width, depth) / 2
-  if (Math.abs(width * depth - old.area) <= wallJunctionTolerance * Math.max(width, depth))
+  if (!old.footprint.holes?.length && Math.abs(width * depth - old.area) <= wallJunctionTolerance * Math.max(width, depth))
     return [x + radius, z + radius]
 
   const precision = 0.001
   let best = old.anchor
-  let distance = Math.round(clearance(ring, best) / precision)
+  let distance = Math.round(roomClearance(old, best) / precision)
   /** cx、cz 是候选格中心，half 是半边长。距离上界不足时不再展开，先查较小的 X、Z */
   function search(cx: number, cz: number, half: number) {
     const point: FloorPlanPoint = [cx, cz]
-    const d = clearance(ring, point)
+    const d = roomClearance(old, point)
     const score = Math.round(d / precision)
     if (d > 0 && (score > distance || (score === distance && comparePoint(point, best) < 0))) {
       best = point
@@ -103,7 +111,7 @@ function survivor(old: Interior, group: Child[]) {
     seeds.set(old, seed)
   }
   for (const child of group) {
-    if (clearance(child.interior.footprint.outer, seed) > wallJunctionTolerance) return child
+    if (roomClearance(child.interior, seed) > wallJunctionTolerance) return child
   }
   return group.sort(
     /** a、b 按净面积降序，并列按规范位置排序 */ (a, b) => {
@@ -204,6 +212,8 @@ export function planRoomPartitions(
       const outline = sides.map(/** 按原墙轴复核子区全部转角 */ (side) => side.start)
       const group = [...divided].filter(
         /** child 不能越过旧墙或借用相邻房间的面积 */ (child) =>
+          !old.footprint.holes?.some(/** 孔内子室只向直接所属房间继承 */ (hole) =>
+            containsPoint(hole, child.interior.anchor)) &&
           child.sides.every(
             /** 允许共用外墙轴 */ (side) =>
               clearance(outline, side.start) >= -wallJunctionTolerance,

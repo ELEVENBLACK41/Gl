@@ -84,6 +84,15 @@ export function placeRoomLabels(labels: readonly RoomLabel[], view: PlanProjecti
         const xs = outer.map(/** point 是净区顶点的屏幕坐标 */ (point) => point[0])
         full = Math.max(...xs) - Math.min(...xs) >= width * 0.7
       }
+      for (const hole of label.footprint.holes ?? []) {
+        if (!full) break
+        const pixels: PlanPoint[] = []
+        for (const point of hole) {
+          const pixel = view.project(point, label.lift)
+          if (pixel) pixels.push(pixel)
+        }
+        full = pixels.length === hole.length && fits(pixels, center, width, 26)
+      }
     }
     slots.push({
       label,
