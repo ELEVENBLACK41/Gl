@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 /** 定义编辑器主题与面板样式变量 */
 
 @import "@gl/ui-web/styles.css";
@@ -51,6 +51,8 @@
   /* 正式墙的哑光侧面与封边，保持场景材质不随面板明暗切换 */
   --editor-wall-face: #e9e3d7;
   --editor-wall-cap: #878b90;
+  --editor-room-floor-plan: #dbb47c;
+  --editor-room-floor: #ffb96d;
   /* 地面区域的颜色 */
   --editor-site-fill: #c1c3c5;
   --editor-site-edge: #587064;

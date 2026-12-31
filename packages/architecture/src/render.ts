@@ -1,9 +1,21 @@
 /** 公开建筑构件渲染器与绘制预览 */
-/* 最后修改时间：2026-12-24；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
+import { roomDefinition } from './room/definition.js'
+import { RoomFloorRenderer } from './room/render.js'
 import { wallDefinition } from './wall/definition.js'
 import { WallRenderer } from './wall/render.js'
 
+export { RoomFloorMaterialProvider } from './room/render.js'
+export const roomDisplay = {
+  type: roomDefinition.type,
+  Renderer: RoomFloorRenderer,
+  plan: {
+    underlay: true,
+    /** 净区淡底由平面视口按主题绘制 */
+    getFill: () => 'var(--editor-room-floor-plan)',
+  },
+} as const
 export { WallMaterialProvider } from './wall/render.js'
 export { WallRenderer }
 export { WallSplitPreview } from './wall/split-preview.js'

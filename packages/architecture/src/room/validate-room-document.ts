@@ -1,7 +1,7 @@
 /** 在同一份文档候选上复核房间编号、围护引用、实际围合和净区，不修改节点 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
-import type { NodeRegistry } from '@gl/core'
+import type { FloorPlanPolygon, NodeRegistry, SceneSnapshot } from '@gl/core'
 import { LevelNodeSchema } from '@gl/nodes'
 import type { z } from 'zod'
 import { getWallGeometry } from '../wall/geometry.js'
@@ -13,7 +13,7 @@ import { getRoomInteriors } from './room-interior.js'
 import { type RoomNode, RoomNodeSchema } from './schema.js'
 
 type Span = RoomBoundary['spans'][number]
-type FaceIndex = Map<string, { ring: Span[]; referenceArea: number; reason?: string }[]>
+type FaceIndex = Map<string, { ring: Span[]; interior: ReturnType<typeof getRoomInteriors>[number] }[]>
 
 /* 只有同层全部正式墙引用均未变化时才能复用。编号、边和认领检查不进缓存 */
 const faceCache = new WeakMap<WallNode, { walls: WallNode[]; faces: FaceIndex }>()
@@ -150,15 +150,38 @@ function indexFaces(walls: WallNode[], interiors?: ReturnType<typeof getRoomInte
     const ring = normalizedRing(interior.boundary.spans)
     const key = ring[0]!.wallId
     const candidates = faces.get(key) ?? []
-    candidates.push({
-      ring,
-      referenceArea: interior.boundary.referenceArea,
-      reason: interior.status === 'invalid' ? interior.reason : undefined,
-    })
+    candidates.push({ ring, interior })
     faces.set(key, candidates)
   }
   if (first && !interiors) faceCache.set(first, { walls, faces })
   return faces
+}
+
+/** faces 按首墙分桶，ring 必须与实际有界面的完整有向区间匹配，校验和显示共用 */
+function findInterior(faces: FaceIndex, ring: Span[]) {
+  return faces.get(ring[0]!.wallId)?.find(
+    /** candidate 可能是共享同一面长墙的另一间房 */ (candidate) => sameRing(candidate.ring, ring),
+  )?.interior
+}
+
+/** nodes 为同一正式楼层的冻结节点。仅返回已认领的有效净区，旧闭环和失围房间不铺地 */
+export function getRoomFloorPlans(nodes: readonly SceneSnapshot['nodes'][string][]) {
+  const plans = new Map<string, FloorPlanPolygon>()
+  const rooms: RoomNode[] = []
+  const walls: WallNode[] = []
+  for (const node of nodes) {
+    if (node.type === RoomNodeSchema.shape.type.value && node.enclosureStatus === 'enclosed')
+      rooms.push(node as RoomNode)
+    else if (node.type === WallNodeSchema.shape.type.value) walls.push(node as WallNode)
+  }
+  if (!rooms.length) return plans
+  const faces = indexFaces(walls)
+  for (const room of rooms) {
+    const ring = normalizedRing(room.edges.flatMap(/** edge 保留正式环序 */ (edge) => edge.spans))
+    const interior = findInterior(faces, ring)
+    if (interior?.status === 'ready') plans.set(room.id, interior.footprint)
+  }
+  return plans
 }
 
 /** rooms 是同层闭合房间，walls 提供候选墙，context 收集错误，interiors 可复用同一次分室的净区 */
@@ -173,17 +196,14 @@ export function validateEnclosures(
   for (const room of rooms) {
     const ring = validateEdges(room, walls, context)
     if (!ring) continue
-    const match = faces.get(ring[0]!.wallId)?.find(
-      /** candidate 来自实际墙网，环序与完整区间共同确定唯一有界面 */
-      (candidate) => sameRing(candidate.ring, ring),
-    )
+    const match = findInterior(faces, ring)
     const path = ['nodes', room.id, 'edges']
     if (!match) {
       context.addIssue({ code: 'custom', path, message: '边界未按顺序围成一个完整的同层房间' })
-    } else if (match.reason) {
+    } else if (match.status === 'invalid') {
       context.addIssue({ code: 'custom', path, message: match.reason })
     } else {
-      claimed.set({ levelId: room.parentId, spans: ring, referenceArea: match.referenceArea }, room)
+      claimed.set({ levelId: room.parentId, spans: ring, referenceArea: match.boundary.referenceArea }, room)
     }
   }
   /* 只在匹配几何时吸收投影误差，实际认领区间必须严格互斥 */

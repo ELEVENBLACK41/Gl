@@ -1,7 +1,7 @@
 /** 使用真实注册表验证编辑操作、文档隔离与双视口显示贡献 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
-import { buildRectangleWallSegments, collectWallSnapTargets, createWallCurveValidator, createWallEndpointValidator, createWallNode, createWallPolygonValidator, createWallThicknessValidator, type WallNode, wallDefinition } from '@gl/architecture'
+import { buildRectangleWallSegments, collectWallSnapTargets, createWallCurveValidator, createWallEndpointValidator, createWallNode, createWallPolygonValidator, createWallThicknessValidator, roomDefinition, type WallNode, wallDefinition } from '@gl/architecture'
 import {
   CONTACT_TOLERANCE,
   checkFloorPlacement,
@@ -103,15 +103,19 @@ test('内置构件都已注册，平面与三维显示能力成对提供', () =>
     buildingDefinition,
     levelDefinition,
     wallDefinition,
+    roomDefinition,
     blockDefinition,
   ]) {
     expect(registry.get(definition.type)?.schema).toBe(definition.schema)
   }
   const expected = sceneDefinitions
-    .filter(/* 仅统计可绘制构件 */ (item) => item.floorplan)
+    .filter(/** item 以单节点几何或房间宿主净区参与绘制 */ (item) => item.floorplan || item.type === roomDefinition.type)
     .map(/* 按持久类型匹配 */ (item) => item.type)
   expect(new Set(sceneRenderers.keys())).toEqual(new Set(expected))
   expect(new Set(planRenderers.keys())).toEqual(new Set(expected))
+  const room = planRenderers.get(roomDefinition.type)
+  expect(room?.underlay).toBe(true)
+  expect(room?.buildGeometry).toBeUndefined()
   const box = createBlockNode({ parentId: 'level' })
   expect(planRenderers.get(box.type)?.getFill?.(box)).toBe(box.color)
 })

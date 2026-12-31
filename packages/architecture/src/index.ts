@@ -1,10 +1,10 @@
 /** 公开建筑构件的纯数据定义与类型 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 export { roomDefinition } from './room/definition.js'
 export { planRoomAdditions } from './room/room-creation.js'
 export { type RoomNode, RoomNodeSchema } from './room/schema.js'
-export { validateRoomDocument } from './room/validate-room-document.js'
+export { getRoomFloorPlans, validateRoomDocument } from './room/validate-room-document.js'
 export { type CreateWallNodeInput, createWallNode } from './wall/create.js'
 export { wallDefinition } from './wall/definition.js'
 export { buildRectangleWallSegments } from './wall/draft.js'

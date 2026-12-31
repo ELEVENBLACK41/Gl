@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 /** 组装楼层编辑会话、历史命令、工具输入和双视口预览 */
 /**
  * 编辑器的组合Root，不负责具体实现所有功能，主要负责把不同模块组合起来
@@ -22,13 +22,13 @@
  *  楼层派生和接角计算由 getSceneLevels 统一提供
  *  createWallPolygonValidator 用于创建墙体多边形绘制的校验器 例如用户通过鼠标绘制墙体轮廓时，需要判断用户点击的点列是否合法
  */
-import { collectWallSnapTargets, createWallPolygonValidator, wallDefinition } from '@gl/architecture'
-import { WallMaterialProvider } from '@gl/architecture/render'
+import { collectWallSnapTargets, createWallPolygonValidator, getRoomFloorPlans, wallDefinition } from '@gl/architecture'
+import { RoomFloorMaterialProvider, WallMaterialProvider } from '@gl/architecture/render'
 /**
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
  * createEditorOperations 复核每次确认操作
  */
-import type { createSceneStore, NodeRegistry } from '@gl/core'
+import type { createSceneStore, FloorPlanPolygon, NodeRegistry } from '@gl/core'
 /**
  * 整个场景的文档的数据结构
  */
@@ -128,6 +128,20 @@ function EditableSite({
     y,
     z,
   } = levels
+  const displayFootprints = useMemo(
+    /** 合并可见楼层的净区供两侧显示，摆放、吸附和墙体校验仍使用原始占地 */
+    () => {
+      let plans: Map<string, FloorPlanPolygon> | undefined
+      for (const layer of levels.levelLayers) {
+        for (const [id, plan] of getRoomFloorPlans(layer.nodes)) {
+          plans ??= new Map(footprints)
+          plans.set(id, plan)
+        }
+      }
+      return plans ?? footprints
+    },
+    [footprints, levels.levelLayers],
+  )
   const {
     commitSiteBoundary: onCommit,
     commitTwoPointDrawing: onCommitTwoPointDrawing,
@@ -557,7 +571,7 @@ function EditableSite({
                       <PlanSceneRenderer
                         nodes={levelNodes}
                         meshPreview={selectedPreview}
-                        footprints={footprints}
+                        footprints={displayFootprints}
                         renderers={planRenderers}
                         hoveredNodeId={levelSelection.hoveredNodeId}
                         selectedNodeId={levelSelection.selectedNodeId}
@@ -605,8 +619,12 @@ function EditableSite({
         scene={
           /* actions 由视口布局按插件策略唯一分配 */
           (actions) => (
-            /* 由宿主为三维视口统一提供墙面与封边的主题颜色 */
-            <WallMaterialProvider palette={palette}>
+            /** 只在可见楼层有净区时提供共享地板材质 */
+            <RoomFloorMaterialProvider
+              color={displayFootprints !== footprints ? palette?.roomFloorColor : undefined}
+            >
+              {/* 由宿主为三维视口统一提供墙面与封边的主题颜色 */}
+              <WallMaterialProvider palette={palette}>
               {/* 3D 编辑层，组装楼层构件、场地手柄和工具预览 */}
               <Editor3D
                 resizing={resizing}
@@ -628,7 +646,7 @@ function EditableSite({
                 onPointerMissed={selectionEnabled ? clearSelection : undefined}
                 planPointer={scenePointer}
                 levelLayers={levels.levelLayers}
-                footprints={footprints}
+                footprints={displayFootprints}
                 renderers={sceneRenderers}
                 selection={{
                   ...levelSelection,
@@ -686,7 +704,8 @@ function EditableSite({
                 onCloudCoverChange={setCloudCover}
                 daylight={{ ...daylightPreview, time, onChange: setTime }}
               />
-            </WallMaterialProvider>
+              </WallMaterialProvider>
+            </RoomFloorMaterialProvider>
           )
         }
       />

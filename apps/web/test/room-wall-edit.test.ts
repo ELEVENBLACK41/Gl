@@ -1,11 +1,12 @@
 /** 以真实墙体预览、编辑命令和 v3 文档复验矩形房间的联动与拒绝路径 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   createWallMoveValidator,
   createWallNode,
   createWallPolygonValidator,
   createWallThicknessValidator,
+  getRoomFloorPlans,
   planRoomAdditions,
   planWallMerge,
   prepareWallCornerMove,
@@ -816,4 +817,53 @@ test.each([0, 1])('M5-2f 从原房间外侧借墙闭合新矩形，端部缩进 
   expect(adjacent.edges[3]!.spans[0]!.wallId).toBe(old.edges[0]!.spans[inset]!.wallId)
   expect(store.undo()).toBe(true)
   expect(store.getState()).toBe(before)
+})
+
+test('M5-3a 地板随墙厚和支墙更新，分室历史与重开只铺有效净区', /** 在同一楼层依次更新正式快照 */ () => {
+  const { store, operations, registry, level } = fixture()
+  /** snapshot 为当前或重新加载的场景，按宿主的楼层分组读取净区 */
+  function floors(snapshot = store.getState()) {
+    return getRoomFloorPlans(getFloorContext(snapshot, registry).nodesByLevel.get(level)!)
+  }
+  const initial = floors().get('living')!
+  expect(initial.outer).toHaveLength(4)
+  expect(floors().get('living')).toBe(initial)
+  expect(operations.commitWallThickness(store.getState(), 'AB', 0.3)).toBe(true)
+  const thicker = floors().get('living')!
+  expect(Math.min(...thicker.outer.map(/** z 是墙内侧坐标 */ ([, z]) => z))).toBeCloseTo(0.15)
+  expect(store.undo()).toBe(true)
+  const draw = operations.commitTwoPointDrawing
+  expect(draw(wallTool, level, [3, 0], [3, 2])).toBeNull()
+  const stub = floors()
+  expect(stub.size).toBe(1)
+  expect(stub.get('living')!.outer).toHaveLength(8)
+  expect(draw(wallTool, level, [3, 2], [3, 4])).toBeNull()
+  const split = floors()
+  expect(split.size).toBe(2)
+  for (const { outer } of split.values()) {
+    const xs = outer.map(/** x 是各室地板端点 */ ([x]) => x)
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(2.8)
+  }
+  expect(store.undo()).toBe(true)
+  expect(floors()).toEqual(stub)
+  expect(store.redo()).toBe(true)
+  expect(floors()).toEqual(split)
+  expect(floors(openSceneFile(serializeSceneFile(store.getState()), registry).getState())).toEqual(split)
+  const beforeBlock = floors().get('living')
+  const block = createBlockNode({ parentId: level, position: [1, 0, 1], size: [1, 1, 1] })
+  expect(operations.commitNewNode(block)).toBeNull()
+  expect(floors().get('living')).toBe(beforeBlock)
+})
+
+test('M5-3a 旧闭环、失围与缺少净区的楼层不继承旧地板', /** 保留同一房间 ID 和旧墙 */ () => {
+  const { store, level, registry } = fixture()
+  /** 读取当前层的正式构件 */
+  function nodes() {
+    return getFloorContext(store.getState(), registry).nodesByLevel.get(level)!
+  }
+  expect(getRoomFloorPlans(nodes()).size).toBe(1)
+  expect(getRoomFloorPlans(nodes().filter(/** 旧档只有墙 */ (node) => node.id !== 'living')).size).toBe(0)
+  expect(getRoomFloorPlans(nodes().filter(/** 缺少必要墙带 */ (node) => node.id !== 'AB')).size).toBe(0)
+  expect(store.updateNode('living', { enclosureStatus: 'open', edges: [] })).toBe(true)
+  expect(getRoomFloorPlans(nodes()).size).toBe(0)
 })

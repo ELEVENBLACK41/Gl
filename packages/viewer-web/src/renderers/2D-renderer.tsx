@@ -1,6 +1,6 @@
 /**
  * 2D 平面渲染器，按宿主注册的几何生成能力绘制构件轮廓
- * 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+ * 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type {
   FloorPlanGeometryBuilder,
@@ -8,16 +8,18 @@ import type {
   FloorPlanRing,
   SceneSnapshot,
 } from '@gl/core'
-import { memo } from 'react'
+import { memo, type ReactNode } from 'react'
 import { MeshPreview, type MeshPreviewSource } from './mesh-preview'
 
 type SceneNode = SceneSnapshot['nodes'][string]
 
-/* 宿主注册纯几何生成能力，getFill 可从 node 提供显示颜色 */
-export interface PlanNodeRenderer {
-  readonly buildGeometry: FloorPlanGeometryBuilder
+/** 普通构件可回退到单节点几何，底图只消费宿主提供的轮廓，不参与拾取 */
+export type PlanNodeRenderer = {
   readonly getFill?: (node: SceneNode) => string | undefined
-}
+} & (
+  | { readonly underlay?: false; readonly buildGeometry: FloorPlanGeometryBuilder }
+  | { readonly underlay: true; readonly buildGeometry?: never }
+)
 
 /* 将 ring 的楼层局部 XZ 点序转成闭合的 SVG 子路径 */
 function toClosedPath(ring: FloorPlanRing) {
@@ -57,7 +59,7 @@ export const PlanNodeGeometry = memo(
     renderer: PlanNodeRenderer
     footprint?: FloorPlanPolygon
   }) {
-    const geometry = footprint ? [footprint] : renderer.buildGeometry(node)
+    const geometry = footprint ? [footprint] : (renderer.buildGeometry?.(node) ?? [])
     const fill = renderer.getFill?.(node) ?? 'var(--muted-foreground)'
 
     return geometry.map(
@@ -107,11 +109,23 @@ export const PlanSceneRenderer = memo(
     meshPreview?: MeshPreviewSource
     hiddenNodeId?: string | null
   }) {
-    return nodes.map(
+    const underlays: ReactNode[] = []
+    const foreground = nodes.map(
       /* 为 node 查找平面显示能力，命中由外层按文档 ID 分派 */
       (node) => {
         const renderer = renderers.get(node.type)
         if (!renderer) return null
+        if (renderer.underlay) {
+          const footprint = footprints?.get(node.id)
+          if (footprint && node.id !== hiddenNodeId)
+            underlays.push(
+              <g key={node.id} data-plan-underlay-id={node.id} pointerEvents="none" stroke="none">
+                {/* 仅绘制本次宿主解析出的底图，保持在所有可编辑构件下方 */}
+                <PlanNodeGeometry node={node} renderer={renderer} footprint={footprint} />
+              </g>,
+            )
+          return null
+        }
 
         const selected = node.id === selectedNodeId
         const hovered = node.id === hoveredNodeId
@@ -152,6 +166,12 @@ export const PlanSceneRenderer = memo(
           </MeshPreview>
         )
       },
+    )
+    return (
+      <>
+        {underlays}
+        {foreground}
+      </>
     )
   },
 )
