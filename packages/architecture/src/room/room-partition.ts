@@ -2,13 +2,13 @@
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint, FloorPlanRing } from '@gl/core'
-import { isRectangle } from '../wall/draft.js'
 import type { WallNode } from '../wall/schema.js'
 import { wallJunctionTolerance } from '../wall/wall-junctions.js'
 import { getRoomAdjacencies } from './room-adjacency.js'
 import type { RoomBoundary } from './room-boundary.js'
 import {
   compareChild,
+  isRectangularRoom,
   newRoomFaces,
   rectangleSides,
   type RoomFace as Child,
@@ -185,7 +185,7 @@ export function planRoomPartitions(
     if (!inserted.has(wallId)) continue
     const a = children.get(left)
     const b = children.get(right)
-    if (a && b && isRectangle(a.sides) && isRectangle(b.sides)) {
+    if (a && b && isRectangularRoom(a.sides) && isRectangularRoom(b.sides)) {
       divided.add(a)
       divided.add(b)
     }

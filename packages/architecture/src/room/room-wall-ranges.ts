@@ -1,10 +1,10 @@
-/** 将直墙分合的有向区间映射到原房间逻辑边，复核候选墙网，确认时只替换临时身份 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/** 将直墙和同圆弧分合的有向区间映射到原房间逻辑边，确认时只替换临时身份 */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPolygon } from '@gl/core'
-import { getWallGeometry } from '../wall/geometry.js'
 import type { WallNode } from '../wall/schema.js'
 import { wallJunctionTolerance } from '../wall/wall-junctions.js'
+import { roomWallLength } from './room-boundary.js'
 import { getRoomInteriors } from './room-interior.js'
 import { planRoomPartitions } from './room-partition.js'
 import type { indexRoomWalls } from './room-wall-edit.js'
@@ -129,9 +129,9 @@ export function planRoomWallRanges(
     if (!index.owners.has(sourceId)) continue
     const original = index.walls.get(sourceId)!
     const target = walls.get(wallId)!
-    const sourceLength = getWallGeometry(original)!.length
-    const length = getWallGeometry(target)?.length
-    if (!length || target.curveOffset) return invalid
+    const sourceLength = roomWallLength(original)
+    const length = roomWallLength(target)
+    if (!!original.curveOffset !== !!target.curveOffset) return invalid
     const parts = mappings.get(sourceId) ?? []
     if (deletionIds) {
       parts.push({ start: 0, end: sourceLength, target: { wallId, from, to } })
@@ -148,7 +148,7 @@ export function planRoomWallRanges(
   }
   for (const id of sources) {
     if (!index.owners.has(id)) continue
-    if (mappings.get(id)?.at(-1)?.end !== getWallGeometry(index.walls.get(id)!)!.length)
+    if (mappings.get(id)?.at(-1)?.end !== roomWallLength(index.walls.get(id)!))
       return invalid
   }
   const rooms = new Map<string, RoomNode>()

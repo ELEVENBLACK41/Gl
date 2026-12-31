@@ -9,9 +9,11 @@ import { createLightReceivers } from '../src/room/light-receivers.js'
 import { getRoomInteriors } from '../src/room/room-interior.js'
 import type { getRoomMeasurements } from '../src/room/validate-room-document.js'
 import { createWallNode } from '../src/wall/create.js'
+import { buildWallCurveMesh } from '../src/wall/curve-mesh.js'
 import { getWallGeometry } from '../src/wall/geometry.js'
 import { buildJoinedWallPlans } from '../src/wall/joins.js'
 import { groupWallFaces } from '../src/wall/render.js'
+import type { WallCurveFootprint } from '../src/wall/wall-curve.js'
 
 /** start 和 end 使用楼层局部坐标，反向画墙也要映射到同一物理侧 */
 function wall(start: FloorPlanPoint, end: FloorPlanPoint) {
@@ -45,6 +47,34 @@ function receivers(
   result.addLevel(blocks, measurements, { ...snapshot, nodes })
   return result
 }
+
+/** reverse 将弧端和弓高同时反向，只有向室内的侧面有权重，重新分配时可单独熄灯 */
+test.each([false, true])('M5-4b 弧墙受光沿真实侧面，反向 %s', (reverse) => {
+  const arc = reverse
+    ? { ...wall([8, 0], [0, 0]), curveOffset: -1 }
+    : { ...outer[0]!, curveOffset: 1 }
+  const walls = [arc, ...outer.slice(1)]
+  const plan = buildJoinedWallPlans(walls).get(arc.id)! as WallCurveFootprint
+  const mesh = buildWallCurveMesh(plan, 4, { cap: 0, a: 1, b: 2 })
+  const lights = receivers(walls, []).walls.get(arc.id)!
+  const light = (reverse ? lights.b : lights.a)[0]!
+  groupWallFaces(mesh, plan.curve.chord, plan, lights)
+  const offsets = mesh.getAttribute('roomLightOffset')
+  const positions = mesh.getAttribute('position')
+  for (const group of mesh.groups) {
+    const inside = group.materialIndex === (reverse ? 2 : 1)
+    for (let i = group.start; i < group.start + group.count; i++) {
+      const v = mesh.index!.getX(i)
+      expect(offsets.getW(v)).toBe(inside ? 1 : 0)
+      if (!inside) continue
+      expect(positions.getX(v) + 4 - 3.6 * offsets.getX(v)).toBeCloseTo(light.anchor[0], 5)
+      expect(positions.getZ(v) - 3.6 * offsets.getY(v)).toBeCloseTo(light.anchor[1], 5)
+    }
+  }
+  groupWallFaces(mesh, plan.curve.chord, plan)
+  expect(offsets.array.every(/** 熄灯后不保留上一房间偏移 */ (v) => v === 0)).toBe(true)
+  mesh.dispose()
+})
 
 /** 按三角形位置反推真实灯位，四个区间必须能分别熄灭，端面不受室内光影响 */
 test.each([true, false])('四房共墙反向 %s，熄灭一室保留另外三间', (reverse) => {

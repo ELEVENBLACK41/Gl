@@ -1,4 +1,4 @@
-/** 规划直墙闭合出的多边形房间，提供分室共用的逻辑边和同层编号 */
+/** 规划直弧墙闭合出的房间，提供分室共用的逻辑边和同层编号 */
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
@@ -7,7 +7,8 @@ import { isRectangle } from '../wall/draft.js'
 import { getWallGeometry } from '../wall/geometry.js'
 import type { WallFootprint } from '../wall/joins.js'
 import { type WallNode, WallNodeSchema } from '../wall/schema.js'
-import type { RoomBoundary } from './room-boundary.js'
+import { getWallCurveFrame, getWallCurveGeometry } from '../wall/wall-curve.js'
+import { continuesRoomArc, type RoomBoundary } from './room-boundary.js'
 import { getRoomInteriors } from './room-interior.js'
 import { type RoomNode, RoomNodeSchema } from './schema.js'
 
@@ -16,28 +17,45 @@ function parallel(a: FloorPlanPoint, b: FloorPlanPoint) {
   return Math.abs(a[0] * b[1] - a[1] * b[0]) <= 1e-10
 }
 
+/** sides 来自同一条有向环，弧边即使弦线正交也不参与矩形分室 */
+export function isRectangularRoom(sides: NonNullable<ReturnType<typeof roomSides>>) {
+  return sides.length === 4 && !sides.some(/** 仅允许直墙 */ (side) => side.curved) && isRectangle(sides)
+}
+
 /** 仅矩形分室沿用正交限制，boundary 和 walls 来自同一份原墙网 */
 export function rectangleSides(boundary: RoomBoundary, walls: ReadonlyMap<string, WallNode>) {
   const sides = roomSides(boundary, walls)
-  return sides && isRectangle(sides) ? sides : undefined
+  return sides && isRectangularRoom(sides) ? sides : undefined
 }
 
-/** boundary 为直墙环，walls 按墙 ID 索引。由最小转角起步，避免环首把同一直边截成两条 */
+/** boundary 为有向环，walls 按墙 ID 索引。由最小转角起步，避免截断共线或同圆的逻辑边 */
 function roomSides(
   boundary: RoomBoundary,
   walls: ReadonlyMap<string, WallNode>,
-): { start: FloorPlanPoint; end: FloorPlanPoint; spans: RoomNode['edges'][number]['spans'] }[] | undefined {
+): { start: FloorPlanPoint; end: FloorPlanPoint; curved: boolean; spans: RoomNode['edges'][number]['spans'] }[] | undefined {
   const parts = boundary.spans.map(
     /** span 只使用原墙在本房间内的有向区间 */ (span) => {
       const wall = walls.get(span.wallId)!
       const { normal } = getWallGeometry(wall)!
-      return { start: pointAt(wall, span.from), end: pointAt(wall, span.to), normal, spans: [span] }
+      return {
+        start: pointAt(wall, span.from),
+        end: pointAt(wall, span.to),
+        curved: !!wall.curveOffset,
+        normal,
+        spans: [span],
+      }
     },
   )
+  /** a、b 是前后两段，同圆时比较连接端的切向，不能比较两段的弦方向 */
+  function continuation(a: typeof parts[number], b: typeof parts[number]) {
+    return a.curved || b.curved
+      ? a.curved && b.curved && continuesRoomArc(a.spans.at(-1)!, b.spans[0]!, walls)
+      : parallel(a.normal, b.normal)
+  }
   let first = -1
   for (const [i, part] of parts.entries()) {
     /* 分段点可能因投影舍入比两端更靠左，不能作为环的起始转角 */
-    if (parallel(parts.at(i - 1)!.normal, part.normal)) continue
+    if (continuation(parts.at(i - 1)!, part)) continue
     const [x, z] = part.start
     const head = parts[first]?.start
     if (!head || x < head[0] || (x === head[0] && z < head[1])) first = i
@@ -47,7 +65,7 @@ function roomSides(
   for (let i = 0; i < parts.length; i++) {
     const part = parts[(first + i) % parts.length]!
     const last = sides.at(-1)
-    if (last && parallel(last.normal, part.normal)) {
+    if (last && continuation(last, part)) {
       last.end = part.end
       last.spans.push(...part.spans)
     } else sides.push(part)
@@ -88,9 +106,13 @@ export function compareChild(a: RoomFace, b: RoomFace) {
   return a.sides.length - b.sides.length
 }
 
-/** wall 为正式直墙，distance 从原墙起点量取，完整端点沿用原值 */
+/** wall 为正式墙，distance 从原墙起点沿中心线量取，完整端点沿用原值 */
 export function pointAt(wall: WallNode, distance: number): FloorPlanPoint {
   if (distance === 0) return wall.start
+  if (wall.curveOffset) {
+    const axis = getWallCurveGeometry(wall, wall.curveOffset)!
+    return getWallCurveFrame(axis, distance / axis.length)!.point
+  }
   const { length, normal } = getWallGeometry(wall)!
   if (distance === length) return wall.end
   return [wall.start[0] + distance * normal[1], wall.start[1] - distance * normal[0]]

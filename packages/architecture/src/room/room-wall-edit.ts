@@ -9,7 +9,8 @@ import {
 } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import { wallDefinition } from '../wall/definition.js'
-import { getWallGeometry, type WallSegment } from '../wall/geometry.js'
+import type { WallSegment } from '../wall/geometry.js'
+import { getWallCurveFootprint } from '../wall/wall-curve.js'
 import { type WallNode, WallNodeSchema } from '../wall/schema.js'
 import {
   wallJunctionTolerance,
@@ -17,10 +18,10 @@ import {
   wallRangesOverlap,
 } from '../wall/wall-junctions.js'
 import { pointAt } from './room-creation.js'
-import type { RoomBoundary } from './room-boundary.js'
+import { appendRoomArc, type RoomBoundary, roomWallLength } from './room-boundary.js'
 import { containsPoint, getRoomInteriors } from './room-interior.js'
 import { type RoomNode, RoomNodeSchema } from './schema.js'
-import { normalizedRing, type RoomMeasurement, sameRing } from './validate-room-document.js'
+import { normalizedRing, type RoomMeasurement, sameRing, validateEdges } from './validate-room-document.js'
 
 type Floor = readonly Readonly<BaseNode>[]
 type Span = RoomNode['edges'][number]['spans'][number]
@@ -48,14 +49,15 @@ function indexRanges(walls: Iterable<WallNode>, footprints: ReadonlyMap<string, 
 
 /** span 属于原墙 source，移动端跟随新墙 target，段内标记相对固定端保持原距离 */
 function resizeSpan(span: Span, source: WallNode, target: WallNode) {
-  const before = getWallGeometry(source)!.length
-  const after = getWallGeometry(target)!.length
+  const before = roomWallLength(source)
+  const after = roomWallLength(target)
   if (before === after) return span
   const fixedEnd = source.end[0] === target.end[0] && source.end[1] === target.end[1]
   /** distance 从原墙起点计量，反向引用保留原序 */
   function station(distance: number) {
     if (distance === 0) return 0
     if (distance === before) return after
+    if (source.curveOffset || target.curveOffset) return after * (distance / before)
     return fixedEnd ? after - (before - distance) : distance
   }
   const from = station(span.from)
@@ -92,7 +94,9 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
         const group = owners.get(span.wallId) ?? new Set<RoomNode>()
         group.add(room)
         owners.set(span.wallId, group)
-        outline.push(pointAt(walls.get(span.wallId)!, span.from))
+        const wall = walls.get(span.wallId)!
+        outline.push(pointAt(wall, span.from))
+        if (wall.curveOffset) appendRoomArc(outline, wall, span)
       }
     }
     outlines.set(room, outline)
@@ -119,7 +123,15 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
     if (walls.size === known.size) return false
     nearby ??= indexRanges(walls.values(), footprints)
     const points: FloorPlanPoint[] = []
-    for (const wall of candidates) points.push(wall.start, wall.end)
+    for (const wall of candidates) {
+      points.push(wall.start, wall.end)
+      if (wall.curveOffset) {
+        const plan = getWallCurveFootprint(wall)
+        if (!plan) return true
+        const { x, z } = getAxisAlignedBounds({ footprint: plan, minY: 0, maxY: 1 })
+        points.push([x[0], z[0]], [x[1], z[1]])
+      }
+    }
     const { x, z } = getAxisAlignedBounds({ footprint: { outer: points }, minY: 0, maxY: 1 })
     const range = { start: [x[0], z[0]], end: [x[1], z[1]] } as const
     return nearby(range, wallJunctionTolerance).some(
@@ -140,7 +152,7 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
       for (const room of owners.get(wall.id) ?? []) affected.add(room)
     }
     if (!affected.size) return
-    const reason = '推墙和调厚须保留原有房间边界'
+    const reason = '编辑墙体须保留原有房间边界'
     if (additions.length || deletionIds.length) return { reason }
     const next = new Map<string, WallNode>()
     for (const wall of replacements) next.set(wall.id, wall)
@@ -162,8 +174,16 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
         }
         edges.push({ ...edge, spans })
       }
-      if (changed) roomReplacements.push({ ...room, edges })
-      const ring = normalizedRing(edges.flatMap(/** 按存档环序比较 */ (edge) => edge.spans))
+      const candidate = changed ? { ...room, edges } : room
+      if (changed) roomReplacements.push(candidate)
+      let message = reason
+      const ring = validateEdges(candidate, next, {
+        /** issue 与正式文档校验共用，避免只改一段时把折线误认成同一逻辑边 */
+        addIssue(issue) {
+          message = typeof issue === 'string' ? issue : (issue.message ?? reason)
+        },
+      })
+      if (!ring) return { reason: message }
       rings.push({ id: room.id, ring })
     }
     /* 共墙两侧只追一次候选墙网，原环和目标轮廓之间出现其他墙体时复核整层 */

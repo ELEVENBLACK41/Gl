@@ -1,5 +1,5 @@
 /** 复用独立墙的编辑与占用检查，生成连接墙固定端弯曲候选 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   CONTACT_TOLERANCE,
@@ -18,6 +18,7 @@ import {
 import { getLevelHeight, type LevelNode, LevelNodeSchema } from '@gl/nodes'
 import { prepareRoomAdditions } from '../room/room-creation.js'
 import { getRoomWallEdit } from '../room/room-wall-edit.js'
+import type { RoomMeasurement } from '../room/validate-room-document.js'
 import { type RoomNode, RoomNodeSchema } from '../room/schema.js'
 import { createWallNode } from './create.js'
 import { checkCurveNeighbors, hasUnjoinedCurveContact, wallDefinition } from './definition.js'
@@ -35,6 +36,8 @@ type WallPlacement = Exclude<FloorPlacementResult, { status: 'unsupported' }> & 
   candidate: WallNode
   footprints?: ReadonlyMap<string, WallFootprint>
   roomArea?: number
+  roomReplacements?: RoomNode[]
+  roomMeasurements?: ReadonlyMap<string, RoomMeasurement>
   createRoom?: () => RoomNode
   hosts?: ReadonlySet<string>
 }
@@ -382,10 +385,11 @@ export function createWallCurveValidator(
       : prepareWallCornerCurve(wallId, snapshot, registry)
   if (edit.status !== 'ready') return edit
   const { wall, length } = edit
-  const floor = getFloorContext(snapshot, registry).nodesByLevel.get(wall.parentId)!
+  const { nodesByLevel, footprints } = getFloorContext(snapshot, registry)
+  const floor = nodesByLevel.get(wall.parentId)!
   const rooms = getRoomWallEdit(floor)
-  if (rooms?.owners.has(wallId) || rooms?.intrusion(wall))
-    return { status: 'invalid' as const, reason: '房间边界和接入墙暂不支持改弯' }
+  if (rooms && !rooms.owners.has(wallId) && rooms.intrusion(wall))
+    return { status: 'invalid' as const, reason: '房间接入墙暂不支持改弯' }
   const connected = 'links' in edit ? prepareConnectedCurve(edit, snapshot, registry) : undefined
   const original = wall.curveOffset ?? 0
   const limit = length / 2
@@ -412,7 +416,13 @@ export function createWallCurveValidator(
   /** curveOffset 是精确的有符号弓高，输入非法时不替用户选择另一个落点 */
   function validate(curveOffset: number): WallEditResult {
     if (curveOffset === original) return { status: 'unchanged' }
-    if (independent.status !== 'ready') return connected!.check(curveOffset)
+    if (independent.status !== 'ready') {
+      const result = connected!.check(curveOffset)
+      if (result.status !== 'clear' || !rooms) return result
+      const change = rooms.update([result.candidate], footprints)
+      if (change?.reason) return { status: 'invalid', reason: change.reason }
+      return { ...result, ...change }
+    }
     return independent.checkJunction(
       independent.check({ ...wall, curveOffset }),
       curveOffset ? '弯曲' : '拉直',

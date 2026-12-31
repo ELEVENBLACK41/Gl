@@ -1,5 +1,5 @@
 /** 组装 Web 宿主的绘制工具、卡片外观和预览组件 */
-/* 最后修改时间：2026-12-29；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   buildPolygonWallSegments,
@@ -120,8 +120,8 @@ function PolygonWallPreview({
   return (
     <>
       {renderGuides?.(vertices.at(-1) ?? first, active ? active.end : undefined)}
-      {/* 固定边和合法候选边共用墙段预览 */}
-      <WallPreview segments={segments} {...display} />
+      {/* 借弧闭合时两侧预览复用正式接角，开放折线继续显示已有段 */}
+      <WallPreview segments={segments} outlines={candidate?.kind === 'close' ? candidate.outlines : undefined} {...display} />
       {active && renderMeasurements?.(active)}
     </>
   )

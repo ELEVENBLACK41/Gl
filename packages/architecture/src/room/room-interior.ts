@@ -1,4 +1,4 @@
-/** 从直墙有向区间和支墙的实际内侧墙面派生净轮廓、净面积和室内显示锚点 */
+/** 从直弧围护与支墙的实际内侧墙面派生净轮廓、净面积和室内显示锚点 */
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -32,6 +32,13 @@ type RoomInterior =
 
 /** wall 为正式墙，plan 为同批接角结果。按原墙分段 partIndex 取纵边，forward 正向取左面，反向取右面 */
 function interiorFace(wall: WallNode, plan: WallFootprint, forward: boolean, partIndex: number) {
+  if (wall.curveOffset) {
+    /* 墙带先走右面正序再走左面逆序。按房间在左取出整侧，保留实际斜接和中间采样 */
+    if (!plan.arcBand || partIndex !== 0 || !plan.joinedWallIds?.size) return
+    const half = plan.outer.length / 2
+    const points = (forward ? plan.outer.slice(half) : plan.outer.slice(0, half)).reverse()
+    return { start: points[0]!, end: points.at(-1)!, middle: points.slice(1, -1) }
+  }
   const { normal, halfThickness } = getWallGeometry(wall)!
   /* 接角按 B 面正序、A 面逆序写入，必须先定位分段，再量测，避免贯通侧共线边被提前合并 */
   const edges = plan.sideEdges
@@ -259,20 +266,38 @@ export function getRoomInteriors(
           outer.push(previous.end)
         }
         outer.push(start)
+        if (face.middle) outer.push(...face.middle)
       }
       if (getSimpleRingWinding(outer) !== 1)
         return { status: 'invalid', boundary, reason: '净轮廓退化、自交或方向错误' }
 
-      /* 旧直墙半厚下溢时无可用墙带。仅用中心线定位受影响的净区，不能将其视为空地 */
+      const footprint = { outer }
+      const room = planarRange(footprint)
+      /* 旧直墙半厚下溢时仅用中心线定位。弧带超出采样预算时按弓高覆盖可能范围，不能用空弦放行 */
       for (const wall of unresolved) {
         if (wall.parentId !== boundary.levelId) continue
+        if (wall.curveOffset) {
+          const reach = Math.abs(wall.curveOffset) + wall.thickness / 2
+          const { x, z } = room.bounds
+          if (Math.max(wall.start[0], wall.end[0]) + reach < x[0] ||
+              Math.min(wall.start[0], wall.end[0]) - reach > x[1] ||
+              Math.max(wall.start[1], wall.end[1]) + reach < z[0] ||
+              Math.min(wall.start[1], wall.end[1]) - reach > z[1]) continue
+          return { status: 'invalid', boundary, reason: '邻近弧墙无法生成有效墙带' }
+        }
         if (wallOutlinesTouch(outer, [wall.start, wall.end]) || containsPoint(outer, wall.start))
           return { status: 'invalid', boundary, reason: `净区内墙「${wall.id}」无法生成有效墙带` }
       }
-      const footprint = { outer }
-      const room = planarRange(footprint)
       for (const other of query(room)) {
         if (other.wall.parentId !== boundary.levelId || ids.has(other.wall.id)) continue
+        /* 弧外支墙的端盖止于两段内弧的公共背角。只对两侧均已收口的直臂放行零面积接触 */
+        const arm = joined.get(other.wall.id)
+        if (arm?.curveWallId && !other.wall.curveOffset && arm.joinedWallIds) {
+          let arcs = 0
+          for (const id of arm.joinedWallIds)
+            if (ids.has(id) && joined.get(id)?.arcBand) arcs++
+          if (arcs >= 2 && !overlapsFloorVolumes(room.bounds, other.bounds)) continue
+        }
         if (interferesWithRoom(room, other))
           return { status: 'invalid', boundary, reason: '净区内还有墙体，暂不支持内孔或多片净区' }
       }

@@ -407,6 +407,66 @@ test('M5-3b 三维平移、旋转和缩放时标签中心与当帧锚点对齐',
   await checkMotion(2)
 })
 
+/** page 在分屏中弯曲上边，预览只改标签读数，确认后两侧完成面和历史仍属于原房间 */
+test('M5-4b 房间弧墙预览、取消、确认和拉直同步两侧净区', async ({ page }) => {
+  await observeScenes(page)
+  await page.goto('/editor')
+  /** name 对应绘墙或历史命令 */
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Split').click()
+  if (!(await button('Rectangle').isVisible())) await button('Build').click()
+  await button('Rectangle').click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  await plan.click({ position: { x: 105, y: 308 } })
+  await plan.click({ position: { x: 390, y: 592 } })
+  await page.keyboard.press('Escape')
+  const labels = page.locator('[data-room-label]')
+  const floor = plan.locator('[data-plan-underlay-id]')
+  const id = await floor.getAttribute('data-plan-underlay-id')
+  const original = await floor.locator('path').getAttribute('d')
+  await expect(labels).toHaveCount(2)
+  await plan.click({ position: { x: 176, y: 308 } })
+  const panel = page.getByLabel('3D 视图').locator('[data-inspector-node-id]')
+  const input = panel.getByRole('textbox', { name: '弓高 (m)' })
+  const field = panel.getByRole('button', { name: /^弓高/ })
+  await field.click()
+  await input.fill('1')
+  await expect(labels.first()).not.toHaveAccessibleName('Room 1 · 60.8 m²')
+  const bent = (await labels.first().getAttribute('aria-label'))!
+  await expect(labels.last()).toHaveAccessibleName(bent)
+  await expect(floor.locator('path')).toHaveAttribute('d', original!)
+  await input.press('Escape')
+  await expect(labels.first()).toHaveAccessibleName('Room 1 · 60.8 m²')
+  await field.click()
+  await input.fill('1')
+  await input.press('Enter')
+  await expect(floor.locator('path')).not.toHaveAttribute('d', original!)
+  await expect(floor).toHaveAttribute('data-plan-underlay-id', id!)
+  await expect(labels.last()).toHaveAccessibleName(bent)
+  await expect.poll(
+    /** 顶面和地板共用弧边三角网，不允许仅二维更新 */
+    () => page.evaluate(/** 在正式场景里核对三维完成面 */ () => {
+      for (const scene of window.roomScenes)
+        for (const object of scene.getObjectsByProperty('type', 'Mesh')) {
+          const mesh = object as Mesh
+          if (mesh.geometry.type !== 'ShapeGeometry' || !(mesh.material as MeshStandardMaterial).map) continue
+          return mesh.geometry.getAttribute('position').count > 4 &&
+            mesh.parent!.children.some(/** 同一室的天花 */ (other) =>
+              other !== mesh && (other as Mesh).geometry === mesh.geometry)
+        }
+      return false
+    }),
+  ).toBe(true)
+  await field.click()
+  await input.fill('0')
+  await input.press('Enter')
+  await expect(floor.locator('path')).toHaveAttribute('d', original!)
+  await button('撤销').click()
+  await expect(labels.first()).toHaveAccessibleName(bent)
+  await button('重做').click()
+  await expect(labels.last()).toHaveAccessibleName('Room 1 · 60.8 m²')
+})
+
 /** page 在分屏创建房间，验证手势草稿与正式改名始终按原 ID 同步 */
 test('M5-3b 标签同步改名、推墙预览、取消与切层', async ({ page }) => {
   await page.goto('/editor')

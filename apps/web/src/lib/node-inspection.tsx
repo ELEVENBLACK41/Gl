@@ -89,7 +89,8 @@ interface NodeInspection {
   editor?: (tools: InspectorTools) => ReactNode
   resize?: FaceResize & MeshPreviewSource
   roomPreview?: {
-    subscribe: FaceResize['subscribe']
+    /** 标签只订阅变化通知，推墙手柄和弓高会话分别保留各自的草稿类型 */
+    subscribe: (listener: () => void) => () => void
     getSnapshot: () => ReadonlyMap<string, RoomMeasurement> | undefined
   }
   feedback?: ReactNode

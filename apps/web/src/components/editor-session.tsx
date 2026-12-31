@@ -483,7 +483,15 @@ function EditableSite({
   const roomLabels = {
     labels,
     nodes: levels.snapshot.nodes,
-    preview: inspection?.roomPreview,
+    preview: numeric ? {
+      subscribe: placement.preview.subscribe,
+      /** 两侧标签直接订阅弓高候选的净区，取消和非法输入立即恢复正式读数 */
+      getSnapshot: () => {
+        const result = placement.preview.getState().draft?.placement?.result
+        return result?.status === 'clear' && 'roomMeasurements' in result && result.roomMeasurements instanceof Map
+          ? result.roomMeasurements : undefined
+      },
+    } : inspection?.roomPreview,
     selected: selectedNodeId,
     onSelect: selectionEnabled && !meshMode && !resizing && !handles?.captured ? selectLevelNode : undefined,
   }

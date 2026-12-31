@@ -1,5 +1,5 @@
 /** 在同层直墙的有限中心线上查找接点，供独立性判定、接角轮廓和绘墙提交共用 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   cornerTurn,
@@ -67,14 +67,15 @@ export function wallOutlinesTouch(a: FloorPlanPolygon['outer'], b: FloorPlanPoly
 
 /**
  * 将弧带 outer 的两个端盖投影到直墙 axis，检查轴上接点和偏心续接
- * 两个端盖共面且横向重合才算续接，单个角点擦边仍允许
+ * 两个端盖共面且横向重合才算续接，单个角点擦边仍允许。borrowed 只释放与草稿共端的弧端，另一端仍须复核
  */
-function curveEndContact(axis: ProjectionAxis, outer: readonly FloorPlanPoint[]) {
+function curveEndContact(axis: ProjectionAxis, outer: readonly FloorPlanPoint[], borrowed?: WallNode) {
   const half = axis.wall.thickness / 2
   let start = false
   let end = false
   let touches = false
   for (const index of [0, outer.length / 2 - 1]) {
+    if (borrowed && singleEnd(axis.wall, index === 0 ? borrowed.start : borrowed.end)) continue
     const a = locateWallPoint(axis, outer[index]!)
     const b = locateWallPoint(axis, outer[outer.length - 1 - index]!)
     const station = (a.station + b.station) / 2
@@ -196,7 +197,7 @@ function inspectWallConnections(
 }
 
 /** point 必须与 source 的一个端点精确重合，不能把近邻或墙身落点焊成公共角 */
-function singleEnd(source: WallNode, point: FloorPlanPoint) {
+function singleEnd(source: WallSegment, point: FloorPlanPoint) {
   for (const key of ['start', 'end'] as const) {
     if (source[key][0] === point[0] && source[key][1] === point[1]) return key
   }
@@ -790,19 +791,20 @@ export function uncoveredRectangleEdge(
   return gaps
 }
 
-/** 对 segments 与同层直墙 walls 分段，按实际厚度 thickness 和 curveRings 复核弧端续接 */
+/** 对 segments 与同层直墙 walls 分段，按实际厚度 thickness 和 curveRings 复核弧端，borrowed 仅标记借墙候选 */
 export function planWallIntersections(
   segments: readonly WallSegment[],
   walls: Iterable<WallNode>,
   curveRings: readonly FloorPlanPolygon['outer'][] = [],
   thickness = defaultWallThickness,
+  borrowed?: ReadonlyMap<FloorPlanPolygon['outer'], WallNode>,
 ) {
   const drafts = []
   for (const segment of segments) {
     const axis = createAxis({ ...segment, thickness })
     if (!axis) return { kind: 'invalid' as const, reason: '墙段尺寸无效' }
     for (const outer of curveRings) {
-      if (curveEndContact(axis, outer).touches)
+      if (curveEndContact(axis, outer, borrowed?.get(outer)).touches)
         return { kind: 'invalid' as const, reason: '暂不支持连接弧墙端点' }
     }
     drafts.push(axis)

@@ -8,7 +8,7 @@ import { getWallGeometry } from '../wall/geometry.js'
 import { type WallNode, WallNodeSchema } from '../wall/schema.js'
 import { wallJunctionTolerance } from '../wall/wall-junctions.js'
 import { getRoomAdjacencies } from './room-adjacency.js'
-import type { RoomBoundary } from './room-boundary.js'
+import { continuesRoomArc, type RoomBoundary, roomWallLength } from './room-boundary.js'
 import { getGroupedInteriors } from './room-face-groups.js'
 import type { getRoomInteriors } from './room-interior.js'
 import { type RoomNode, RoomNodeSchema } from './schema.js'
@@ -67,11 +67,11 @@ export function sameRing(a: readonly Span[], b: readonly Span[]) {
 }
 
 /** room 已通过字段校验，walls 只含本层正式墙。context 按存档中的边和区间下标定位错误 */
-function validateEdges(
+export function validateEdges(
   room: RoomNode,
   walls: ReadonlyMap<string, WallNode>,
   context: Pick<z.RefinementCtx, 'addIssue'>,
-) {
+): Span[] | undefined {
   const ids = new Set<string>()
   const spans: Span[] = []
   for (const [i, edge] of room.edges.entries()) {
@@ -89,11 +89,11 @@ function validateEdges(
     for (const [j, span] of edge.spans.entries()) {
       const field = [...path, 'spans', j]
       const wall = walls.get(span.wallId)
-      if (!wall || wall.curveOffset) {
+      if (!wall) {
         context.addIssue({
           code: 'custom',
           path: [...field, 'wallId'],
-          message: '房间边界必须引用本层已有的直墙',
+          message: '房间边界必须引用本层已有的墙',
         })
         return
       }
@@ -106,7 +106,7 @@ function validateEdges(
         return
       }
       const axis = getWallGeometry(wall)
-      if (!axis || Math.max(span.from, span.to) > axis.length) {
+      if (!axis || Math.max(span.from, span.to) > (wall.curveOffset ? roomWallLength(wall) : axis.length)) {
         context.addIssue({
           code: 'custom',
           path: [...field, span.from > span.to ? 'from' : 'to'],
@@ -116,15 +116,17 @@ function validateEdges(
       }
       const [nx, nz] = axis.normal
       const sign = span.from < span.to ? 1 : -1
-      if (
-        direction &&
-        (Math.abs(direction[0] * nz - direction[1] * nx) > 1e-10 ||
-          sign * (direction[0] * nx + direction[1] * nz) <= 0)
-      ) {
+      const previous = edge.spans[j - 1]
+      if (previous && direction && (
+        wall.curveOffset || walls.get(previous.wallId)!.curveOffset
+          ? !continuesRoomArc(previous, span, walls)
+          : Math.abs(direction[0] * nz - direction[1] * nx) > 1e-10 ||
+            sign * (direction[0] * nx + direction[1] * nz) <= 0
+      )) {
         context.addIssue({
           code: 'custom',
           path: field,
-          message: '同一条逻辑边只能沿同向直墙连续延伸',
+          message: '同一条逻辑边只能沿同向直墙或同圆弧连续延伸',
         })
         return
       }

@@ -1,9 +1,11 @@
 /** 从墙网有界面提取有向区间，区分房间边界和伸入房内的支墙 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import { type FloorPlanPoint, getSimpleRingWinding } from '@gl/core'
 import { getWallGeometry } from '../wall/geometry.js'
+import { isWallCurveContinuation } from '../wall/joins.js'
 import type { WallNode } from '../wall/schema.js'
+import { getWallCurveFootprint, getWallCurveFrame, getWallCurveGeometry } from '../wall/wall-curve.js'
 import {
   getWallIndependence,
   indexWallChain,
@@ -27,10 +29,40 @@ export interface RoomBoundary {
   readonly walk?: readonly { span: RoomSpan; partIndex: number; spur: boolean }[]
 }
 
-/** 把接点 point 投到正式墙 wall 的有向轴上，原始两端直接取零和全长 */
+/** wall 的引用区间按有向中心线量米，弧墙无法求解时禁止回退到弦长 */
+export function roomWallLength(wall: WallNode) {
+  return wall.curveOffset
+    ? getWallCurveGeometry(wall, wall.curveOffset)!.length
+    : getWallGeometry(wall)!.length
+}
+
+/** a、b 是环上相邻有向区间，walls 提供原墙。分段沿用接角与合并的同圆判定 */
+export function continuesRoomArc(a: RoomSpan, b: RoomSpan, walls: ReadonlyMap<string, WallNode>) {
+  if (a.wallId === b.wallId) return a.to === b.from && (a.to - a.from) * (b.to - b.from) > 0
+  return isWallCurveContinuation(
+    walls.get(a.wallId)!, a.from < a.to ? 'end' : 'start',
+    walls.get(b.wallId)!, b.from < b.to ? 'start' : 'end',
+  )
+}
+
+/** 将 wall 上 span 的内部采样点按行进方向写入 points，端点由调用方提供，分辨率沿用正式弧带 */
+export function appendRoomArc(points: FloorPlanPoint[], wall: WallNode, span: RoomSpan) {
+  const plan = getWallCurveFootprint(wall)
+  if (!plan) return false
+  const count = plan.outer.length / 2 - 1
+  const from = span.from / plan.curve.length
+  const to = span.to / plan.curve.length
+  for (let i = 1; i < count; i++)
+    points.push(getWallCurveFrame(plan.curve, from + (to - from) * (i / count))!.point)
+  return true
+}
+
+/** 把接点 point 投到正式墙 wall 的有向轴上，弧身接点已拆为正式子弧，只能使用两个原端点 */
 function station(wall: WallNode, point: FloorPlanPoint) {
   const { start, end } = wall
   if (point[0] === start[0] && point[1] === start[1]) return 0
+  if (wall.curveOffset)
+    return point[0] === end[0] && point[1] === end[1] ? roomWallLength(wall) : Number.NaN
   const { length, normal } = getWallGeometry(wall)!
   if (point[0] === end[0] && point[1] === end[1]) return length
   return (point[0] - start[0]) * normal[1] - (point[1] - start[1]) * normal[0]
@@ -49,7 +81,7 @@ function hasOutsideConnection(
       if (other.parentId !== wall.parentId || other.id === wall.id) return false
       if (!known.has(other.id)) return true
       const peer = index.byId.get(other.id)!
-      if (peer.curveOffset) return false
+      if (wall.curveOffset || peer.curveOffset) return false
       for (const p of [peer.start, peer.end]) {
         const distance = (p[0] - wall.start[0]) * normal[0] + (p[1] - wall.start[1]) * normal[1]
         if (Math.abs(distance) > wallJunctionTolerance) return false
@@ -72,8 +104,7 @@ export function getRoomBoundaries(walls: readonly WallNode[]): RoomBoundary[] {
     walls,
     /** ring 和 referenceArea 来自墙网，isolated 跳过额外路径，isSpur 识别同面的往返臂 */
     (ring, referenceArea, isolated, isSpur) => {
-      if (!Number.isFinite(referenceArea) || ring.some(/** 弧身留待弧长映射 */ (arm) => arm.curved))
-        return
+      if (!Number.isFinite(referenceArea)) return
       index ??= indexWallChain(walls, new Map())
       const points: FloorPlanPoint[] = []
       const spans: RoomSpan[] = []
@@ -83,11 +114,12 @@ export function getRoomBoundaries(walls: readonly WallNode[]): RoomBoundary[] {
         const wall = index.byId.get(wallId)!
         const from = station(wall, ring.at(i - 1)!.toward)
         const to = station(wall, toward)
-        if (Math.abs(to - from) <= wallJunctionTolerance) return
+        if (!(Math.abs(to - from) > wallJunctionTolerance)) return
         const span = { wallId, from, to }
         const spur = !isolated && isSpur(arm)
         if (!isolated) walk.push({ span, partIndex, spur })
         if (spur) continue
+        if (arm.curved && !appendRoomArc(points, wall, span)) return
         points.push(toward)
         spans.push(span)
       }

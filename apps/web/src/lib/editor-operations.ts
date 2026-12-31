@@ -481,7 +481,9 @@ export function createEditorOperations(
     const validator = createWallCurveValidator(wallId, current, registry)
     if (validator.status !== 'ready') return false
     const result = validator.validate(curveOffset)
-    return result.status === 'clear' && sceneStore.applyNodeChanges([], [result.candidate]).success
+    return result.status === 'clear' && sceneStore.applyNodeChanges(
+      [], [result.candidate, ...(result.roomReplacements ?? [])],
+    ).success
   }
 
   /** snapshot 锁定手势来源，wallId 与 endpoint 指定活动端，point 是最终落点，join 表示命中了正式墙 */

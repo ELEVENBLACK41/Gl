@@ -1,4 +1,4 @@
-/** 以真实墙体预览、编辑命令和 v3 文档复验直墙房间的联动与拒绝路径 */
+/** 以真实墙体预览、编辑命令和 v3 文档复验直弧房间的联动与拒绝路径 */
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
@@ -358,7 +358,124 @@ test('M5-2c 旧档未写入逻辑边的室内支墙也不能预览改弯', /** �
   expect(store.getState()).toBe(before)
 })
 
-test('M5-2c 已认领矩形拒绝拖斜、改弯、斜向分室和室内孤墙，失败保留重做', /** 对照相同快照的预览和确认 */ () => {
+test.each([1, -1])('M5-4b 弓高 %s 弯曲、同圆切割合并、重开和拉直保留房间身份',
+  /** rise 指定正反弯曲，改弯与区间迁移只能发布一步 */
+  (rise) => {
+    const { store, operations, room, registry, publish } = fixture()
+    const before = store.getState()
+    const length = 10 * Math.asin(0.6)
+    const preview = operations.prepareWallCurve(before, 'AB')!.shape.numeric.evaluate(rise)
+    expect(preview.result.status).toBe('clear')
+    expect(publish).not.toHaveBeenCalled()
+    expect(operations.commitWallCurve(before, 'AB', rise)).toBe(true)
+    expect(publish).toHaveBeenCalledTimes(1)
+    const curved = store.getState()
+    const original = curved.nodes.living as RoomNode
+    expect(original.edges[3]!.spans[0]!.to).toBeCloseTo(length, 10)
+    expect(store.undo()).toBe(true)
+    expect(store.getState()).toBe(before)
+    expect(store.redo()).toBe(true)
+    const split = operations.prepareSplit(curved, 'AB')!
+    expect(split.commit({ ...split.node, cuts: [length * 0.4] })).toBeNull()
+    const cut = store.getState()
+    const edge = (cut.nodes.living as RoomNode).edges[3]!
+    expect(edge.edgeId).toBe('south')
+    expect(edge.spans).toHaveLength(2)
+    expect(edge.spans[1]!.to).toBeCloseTo(length * 0.6, 10)
+    expect(openSceneFile(serializeSceneFile(cut), registry).getState()).toEqual(cut)
+    expect(operations.commitWallMerge(cut, ['AB', edge.spans[1]!.wallId])).toBeNull()
+    const merged = store.getState()
+    expect((merged.nodes.living as RoomNode).edges[3]!.spans).toHaveLength(1)
+    expect(operations.commitWallCurve(merged, 'AB', 0)).toBe(true)
+    expect(store.getState().nodes.living).toMatchObject(room)
+  },
+)
+
+test('M5-4b 弧身接入短支墙，保留原逻辑边并扣减净区', /** 起点是向外弯曲的中心弧中点 */ () => {
+  const { store, operations, level, rooms } = fixture()
+  expect(operations.commitWallCurve(store.getState(), 'AB', 1)).toBe(true)
+  const before = store.getState()
+  expect(operations.commitTwoPointDrawing(wallTool, level, [3, -1], [3, 1])).toBeNull()
+  const after = store.getState()
+  expect(rooms()).toHaveLength(1)
+  const edge = (after.nodes.living as RoomNode).edges[3]!
+  expect(edge.edgeId).toBe('south')
+  expect(edge.spans).toHaveLength(2)
+  const oldArea = getRoomMeasurements(Object.values(before.nodes)).get('living')!.area
+  const area = getRoomMeasurements(Object.values(after.nodes)).get('living')!.area
+  expect(oldArea - area).toBeCloseTo(0.38, 2)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
+})
+
+test.each([1, -1])('M5-4b 弓高 %s 外侧接入只触及背角，净区不扣支墙', /** rise 决定接点的 Z 坐标 */ (rise) => {
+  const { store, operations, level, rooms } = fixture()
+  expect(operations.commitWallCurve(store.getState(), 'AB', rise)).toBe(true)
+  const before = getRoomMeasurements(Object.values(store.getState().nodes)).get('living')!
+  expect(operations.commitTwoPointDrawing(wallTool, level, [3, -rise - 1], [3, -rise])).toBeNull()
+  const after = getRoomMeasurements(Object.values(store.getState().nodes)).get('living')!
+  expect(rooms()).toHaveLength(1)
+  expect(Math.abs(after.area - before.area)).toBeLessThan(0.0035)
+  expect(after.boundary.spans).toHaveLength(5)
+})
+
+test('M5-4b 旧档已有三面墙，末笔直墙接到弧端才建房', /** 闭合前没有 Room，新墙不应重复原弧 */ () => {
+  const { store, operations, level, rooms, wall } = fixture('legacy')
+  const arc = { ...wall('arc', [10, 0], [16, 0]), curveOffset: 1 }
+  expect(store.addNodes([arc, wall('right', [16, 0], [16, 4]), wall('back', [16, 4], [10, 4])]).success).toBe(true)
+  expect(operations.commitTwoPointDrawing(wallTool, level, [10, 4], [10, 0])).toBeNull()
+  expect(rooms()).toHaveLength(1)
+  expect((rooms()[0] as RoomNode).edges[0]!.spans[0]!.to).toBeCloseTo(10 * Math.asin(0.6), 10)
+})
+
+test('M5-4b 从独立弧端起笔，Polygon 依次取点后借弧闭合', /** 开放折线不提前结束，不能把空弦当成一段围护 */ () => {
+  const { store, operations, level, rooms, wall, registry } = fixture('legacy')
+  const arc = { ...wall('arc', [10, 0], [16, 0]), curveOffset: 1 }
+  expect(store.addNode(arc).success).toBe(true)
+  const { footprints, nodesByLevel } = getFloorContext(store.getState(), registry)
+  const validate = createWallPolygonValidator(nodesByLevel.get(level)!, level, {
+    height: 4, registry, footprints, nodesByLevel,
+  })
+  const points = [[10, 0], [10, 4], [16, 4]] as const
+  expect(validate([points[0]], [13, -1]).kind).toBe('invalid')
+  expect(validate([points[0]], [17, 0]).kind).toBe('invalid')
+  expect(validate([points[0]], points[1]).kind).toBe('append')
+  expect(validate(points.slice(0, 2), points[2]).kind).toBe('append')
+  expect(operations.commitPolygon(level, points, [16, 0])).toBeNull()
+  expect(rooms()).toHaveLength(1)
+  expect(getRoomMeasurements(Object.values(store.getState().nodes)).get(rooms()[0]!.id)!.area).toBeCloseTo(26.08, 2)
+})
+
+test.each([3, 6])('M5-4b 混合围合的对边仍可接入直臂，落点 Z 为 %s', /** z 区分室内扣减和室外续墙 */ (z) => {
+  const { store, operations, level } = fixture()
+  expect(operations.commitWallCurve(store.getState(), 'AB', 1)).toBe(true)
+  const before = getRoomMeasurements(Object.values(store.getState().nodes)).get('living')!
+  expect(operations.commitTwoPointDrawing(wallTool, level, [3, 4], [3, z])).toBeNull()
+  const after = getRoomMeasurements(Object.values(store.getState().nodes)).get('living')!
+  expect(before.area - after.area).toBeCloseTo(z === 3 ? 0.18 : 0, 2)
+})
+
+test('M5-4b 反向共墙弯曲时同步更新两侧，篡改为弦长的文件拒绝重开', /** CB 从下往上，原房间沿反向区间行进 */ () => {
+  const { store, operations, level, rooms, registry } = fixture()
+  expect(operations.commitTwoPointDrawing(rectangleTool, level, [6, 0], [10, 4])).toBeNull()
+  const before = store.getState()
+  expect(operations.commitWallCurve(before, 'CB', -0.5)).toBe(true)
+  const after = store.getState()
+  const spans = rooms().map(/** 两间房应认领同一原墙的相反两侧 */ (room) =>
+    (room as RoomNode).edges.flatMap(/** 保留每段方向 */ (edge) => edge.spans)
+      .find(/** 共享墙 ID 不变 */ (span) => span.wallId === 'CB')!)
+  expect(spans).toHaveLength(2)
+  expect(spans[0]!.from).toBeGreaterThan(4)
+  expect(spans[0]!.from).toBe(spans[1]!.to)
+  expect(spans[0]!.to).toBe(spans[1]!.from)
+  const data = JSON.parse(serializeSceneFile(after))
+  data.nodes.living.edges[0].spans[0].from = 4
+  expect(/** 不能依靠字段解析放行错误弧长 */ () => openSceneFile(JSON.stringify(data), registry)).toThrow()
+  expect(operations.commitWallCurve(after, 'CB', 0)).toBe(true)
+  expect(store.getState().nodes.living).toEqual(before.nodes.living)
+})
+
+test('M5-2c 已认领矩形拒绝拖斜、过度弯曲、斜向分室和室内孤墙，失败保留重做', /** 对照相同快照的预览和确认 */ () => {
   const { store, registry, operations, level, publish } = fixture()
   expect(operations.commitWallThickness(store.getState(), 'AB', 0.3)).toBe(true)
   expect(store.undo()).toBe(true)
@@ -368,8 +485,8 @@ test('M5-2c 已认领矩形拒绝拖斜、改弯、斜向分室和室内孤墙�
   const joint = prepareWallJointMove('AB', 'start', before, registry)
   expect(joint?.validate([0.5, 0]).status).not.toBe('clear')
   expect(operations.commitWallJointMove(before, 'AB', 'start', [0.5, 0])).toBe(false)
-  expect(operations.prepareWallCurve(before, 'AB')).toBeUndefined()
-  expect(operations.commitWallCurve(before, 'AB', 0.5)).toBe(false)
+  expect(operations.prepareWallCurve(before, 'AB')!.shape.numeric.evaluate(3.1).result.status).toBe('invalid')
+  expect(operations.commitWallCurve(before, 'AB', 3.1)).toBe(false)
   const validate = createWallPolygonValidator(Object.values(before.nodes), level, {
     registry,
     height: 4,

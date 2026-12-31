@@ -1,9 +1,11 @@
 /** 验证独立墙环的顺序、原墙有向距离、楼层隔离与只读查询 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import { expect, test } from 'vitest'
 import { getRoomBoundaries } from '../src/room/room-boundary.js'
+import { planRoomAdditions } from '../src/room/room-creation.js'
+import { containsPoint, getRoomInteriors } from '../src/room/room-interior.js'
 import { createWallNode } from '../src/wall/create.js'
 import { wallJunctionTolerance } from '../src/wall/wall-junctions.js'
 import { buildWallNetwork } from '../src/wall/wall-network.js'
@@ -106,10 +108,47 @@ test('M5-1c 外伸支墙不分室，穿越两边的墙分室，弧墙仍不按�
     const span = room.spans.find(/** 交叉墙两端各有一米在房外 */ (span) => span.wallId === 'cross')!
     expect([span.from, span.to].sort()).toEqual([1, 5])
   }
-  expect(getRoomBoundaries([{ ...rectangle[0]!, curveOffset: 1 }, ...rectangle.slice(1)])).toEqual(
-    [],
-  )
 })
+
+test('M5-4b 弧带超出采样预算时不能按弦建房', /** 直线替代时本可闭合，弧线必须明确放弃该面 */ () => {
+  const arc = { ...wall('arc', [0, 0], [100000, 0]), curveOffset: 50000 }
+  const rest = [
+    wall('right', [100000, 0], [100000, 4]),
+    wall('back', [100000, 4], [0, 4]),
+    wall('left', [0, 4], [0, 0]),
+  ]
+  expect(planRoomAdditions('floor', 4, [arc], rest)).toEqual([])
+  const straight = { ...arc, curveOffset: 0 }
+  expect(planRoomAdditions('floor', 4, [straight], rest)).toHaveLength(1)
+})
+
+test.each([0.05, 0.5, 1, 1.5, -0.05, -0.5, -1, -1.5])(
+  'M5-4b 弓高 %s m 的反向存储不改变净区，参考面积与弧长按圆弓解析式计算',
+  /** rise 为 AB 有向弓高，净区左右界在 x=0.1、5.9，顶边在 z=3.9 */
+  (rise) => {
+    const sign = Math.sign(rise)
+    const s = Math.abs(rise)
+    const radius = (9 + s * s) / (2 * s)
+    const angle = 2 * Math.asin(3 / radius)
+    const r = radius - sign * 0.1
+    const sweep = 2 * Math.asin(2.9 / r)
+    const z = sign * (radius - s - Math.sqrt(r * r - 2.9 ** 2))
+    const area = 5.8 * (3.9 - z) + sign * r * r * (sweep - Math.sin(sweep)) / 2
+    for (const reverse of [false, true]) {
+      const arc = reverse ? { ...wall('AB', b, a), curveOffset: -rise } : { ...rectangle[0]!, curveOffset: rise }
+      const walls = [arc, ...rectangle.slice(1)]
+      const [face] = getRoomInteriors(walls)
+      if (face?.status !== 'ready') throw new Error(face?.reason ?? '未识别弧墙环')
+      const span = face.boundary.spans.find(/** 仅核对中心弧 */ (part) => part.wallId === 'AB')!
+      expect(span.to - span.from).toBeCloseTo((reverse ? -1 : 1) * radius * angle, 10)
+      expect(face.boundary.referenceArea).toBeCloseTo(24 + sign * radius ** 2 * (angle - Math.sin(angle)) / 2, 9)
+      expect(Math.abs(face.area - area)).toBeLessThan(0.0035)
+      expect(containsPoint(face.footprint.outer, face.anchor)).toBe(true)
+      expect(containsPoint(face.footprint.outer, [3, 0.1 - rise / 2])).toBe(rise > 0)
+      expect(planRoomAdditions('floor', 4, [arc], walls.slice(1))[0]?.edges).toHaveLength(4)
+    }
+  },
+)
 
 test.each([
   wall('共线重叠', [3, 0], [4, 0]),

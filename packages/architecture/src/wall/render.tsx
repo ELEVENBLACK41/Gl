@@ -1,4 +1,4 @@
-/** 使用楼层平面几何绘制直墙和独立弧墙，按中心线方向绑定两侧与封边材质 */
+/** 使用楼层平面几何绘制直墙和弧墙，按中心线方向绑定两侧与封边材质 */
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
@@ -83,6 +83,25 @@ export function groupWallFaces(
     previousOffsets.array.fill(0)
     previousOffsets.needsUpdate = true
   }
+  if (wall && footprint?.arcBand) {
+    /* 弧墙在 XZ 平面成网，弧身接入已切成正式子弧。复用原侧面索引，不改法线、材质组或端盖 */
+    if (!offsets || !lights || !index) return
+    for (const group of buffer.groups) {
+      const light = group.materialIndex === slots.a ? lights.a[0]
+        : group.materialIndex === slots.b ? lights.b[0] : undefined
+      if (!light) continue
+      const h = getLightHeight(light.height)
+      for (let i = group.start; i < group.start + group.count; i++) {
+        const v = index.getX(i)
+        offsets.setXYZW(v,
+          (wall.center[0] - light.anchor[0] + positions.getX(v)) / h,
+          (wall.center[1] - light.anchor[1] + positions.getZ(v)) / h,
+          (positions.getY(v) - h) / h, 1)
+      }
+    }
+    if (!previousOffsets) buffer.setAttribute('roomLightOffset', offsets)
+    return
+  }
   if (wall && footprint?.sideEdges) {
     const [x, z] = wall.center
     for (const [order, i] of footprint.sideEdges.entries()) {
@@ -161,7 +180,7 @@ export function WallRenderer({
   const wall = WallNodeSchema.parse(node)
   const materials = useContext(WallMaterials)
   const lighting = useContext(SurfaceLight)
-  const lights = !preview && footprint && 'sideEdges' in footprint
+  const lights = !preview && footprint && ('sideEdges' in footprint || footprint.arcBand)
     ? lighting?.receivers.walls.get(node.id)
     : undefined
   const plan = useMemo(
@@ -197,7 +216,8 @@ export function WallRenderer({
   useLayoutEffect(
     /** 光照归属单独变化时复用墙体几何和属性缓冲，例如隔壁房间失围或重新认领 */
     () => {
-      if (straight.current && geometry) groupWallFaces(straight.current, geometry, footprint, lights)
+      const buffer = extrusion?.mesh ?? straight.current
+      if (buffer && geometry) groupWallFaces(buffer, geometry, footprint, lights)
     },
     [extrusion, geometry?.rotation, footprint, lights],
   )
