@@ -1,5 +1,5 @@
 /** 协调已认领房间与墙体编辑，按原墙身份迁移站距，预览和确认共用同一候选 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   createSegmentRangeQuery,
@@ -17,9 +17,10 @@ import {
   wallRangesOverlap,
 } from '../wall/wall-junctions.js'
 import { pointAt, rectangleSides } from './room-creation.js'
+import type { RoomBoundary } from './room-boundary.js'
 import { containsPoint, getRoomInteriors } from './room-interior.js'
 import { type RoomNode, RoomNodeSchema } from './schema.js'
-import { normalizedRing, sameRing } from './validate-room-document.js'
+import { normalizedRing, type RoomMeasurement, sameRing } from './validate-room-document.js'
 
 type Floor = readonly Readonly<BaseNode>[]
 type Span = RoomNode['edges'][number]['spans'][number]
@@ -144,7 +145,7 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
     const next = new Map<string, WallNode>()
     for (const wall of replacements) next.set(wall.id, wall)
     const roomReplacements: RoomNode[] = []
-    const rings: ReturnType<typeof normalizedRing>[] = []
+    const rings: { id: string; ring: RoomBoundary['spans'] }[] = []
     for (const room of affected) {
       const edges = []
       let changed = false
@@ -162,7 +163,8 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
         edges.push({ ...edge, spans })
       }
       if (changed) roomReplacements.push({ ...room, edges })
-      rings.push(normalizedRing(edges.flatMap(/** 按存档环序比较 */ (edge) => edge.spans)))
+      const ring = normalizedRing(edges.flatMap(/** 按存档环序比较 */ (edge) => edge.spans))
+      rings.push({ id: room.id, ring })
     }
     /* 共墙两侧只追一次候选墙网，原环和目标轮廓之间出现其他墙体时复核整层 */
     let candidates = [...next.values()]
@@ -171,20 +173,27 @@ export function indexRoomWalls(floor: Floor, drawing = false) {
         walls.values(),
         /** wall 仅按本次变更覆盖 */ (wall) => next.get(wall.id) ?? wall,
       )
+    const ownersByBoundary = new Map<RoomBoundary, string>()
     const interiors = getRoomInteriors(
       candidates,
       undefined,
       /** boundary 必须仍由同一组有向墙覆盖，不能用最近的面代替 */
       (boundary) => {
         const actual = normalizedRing(boundary.spans)
-        return rings.some(/** ring 为本次联动的原房间 */ (ring) => sameRing(actual, ring)) &&
-          !!rectangleSides(boundary, next)
+        const owner = rings.find(/** ring 保留本次候选的有向区间 */ ({ ring }) => sameRing(actual, ring))
+        if (!owner || !rectangleSides(boundary, next)) return false
+        ownersByBoundary.set(boundary, owner.id)
+        return true
       },
     )
-    if (interiors.length !== rings.length) return { reason }
-    for (const interior of interiors) if (interior.status === 'invalid') return { reason: interior.reason }
+    const roomMeasurements = new Map<string, RoomMeasurement>()
+    for (const interior of interiors) {
+      if (interior.status === 'invalid') return { reason: interior.reason }
+      roomMeasurements.set(ownersByBoundary.get(interior.boundary)!, interior)
+    }
+    if (roomMeasurements.size !== affected.size || interiors.length !== affected.size) return { reason }
     const single = interiors.length === 1 ? interiors[0] : undefined
-    return { roomArea: single?.status === 'ready' ? single.area : undefined, roomReplacements }
+    return { roomArea: single?.status === 'ready' ? single.area : undefined, roomMeasurements, roomReplacements }
   }
   return { owners, intrusion, update, rooms, walls, hasOtherWalls, numbers }
 }

@@ -1,5 +1,5 @@
 /** 为宿主注册的构件提供属性编辑、量测和双视口标记 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   collectWallSnapTargets,
@@ -11,6 +11,7 @@ import {
   prepareWallActions,
   type prepareWallCornerMove,
   type prepareWallJointMove,
+  type RoomMeasurement,
   type WallDragBlock,
   type WallNode,
   WallNodeSchema,
@@ -64,7 +65,8 @@ type InspectorTools = Pick<
 >
 
 interface NodeInspection {
-  title: string
+  title: ReactNode
+  showInPlan?: boolean
   content: ReactNode
   /** 构件提供楼层局部锚点，交由平面视口投影 */
   planActionAnchor?: PlanPoint
@@ -86,6 +88,10 @@ interface NodeInspection {
   }
   editor?: (tools: InspectorTools) => ReactNode
   resize?: FaceResize & MeshPreviewSource
+  roomPreview?: {
+    subscribe: FaceResize['subscribe']
+    getSnapshot: () => ReadonlyMap<string, RoomMeasurement> | undefined
+  }
   feedback?: ReactNode
 }
 
@@ -391,6 +397,7 @@ function WallCurveEditor({
 
 type WallDisplay = {
   node: SceneSnapshot['nodes'][string]
+  roomMeasurements?: ReadonlyMap<string, RoomMeasurement>
   bridge?: readonly { node: WallNode; footprint: FloorPlanPolygon }[]
   deletionIds?: readonly string[]
   jointPreview?: ReadonlyMap<string, ReturnType<MeshPreviewSource['getSnapshot']>>
@@ -515,6 +522,7 @@ function createCornerResize(
           footprint,
           bridge,
           deletionIds: result.deletionIds,
+          roomMeasurements: result.status === 'clear' ? result.roomMeasurements : undefined,
           distance,
           reason,
           conflictId: conflict?.nodeId,
@@ -744,6 +752,7 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
       if (!plans) return display
       return {
         ...display,
+        roomMeasurements: result.roomMeasurements,
         linked: sides.map(
           /** side 通过原 ID 读取同批接角 */ (side) => ({
             node: side,
@@ -983,6 +992,11 @@ export const inspectWall: InspectNode = (node, levels, operations) => {
 
   return {
     resize,
+    roomPreview: resize && {
+      subscribe: resize.subscribe,
+      /** 标签只订阅手柄已求得的净区，取消手势后回到正式读数 */
+      getSnapshot: () => resize.getSnapshot().roomMeasurements,
+    },
     planActionAnchor: selection.center,
     editor: canBend
       ? /** tools 提供当前编辑会话 */ (tools) => (

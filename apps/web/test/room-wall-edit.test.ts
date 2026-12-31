@@ -7,6 +7,7 @@ import {
   createWallPolygonValidator,
   createWallThicknessValidator,
   getRoomFloorPlans,
+  getRoomMeasurements,
   planRoomAdditions,
   planWallMerge,
   prepareWallCornerMove,
@@ -14,6 +15,7 @@ import {
   type RoomNode,
   roomDefinition,
 } from '@gl/architecture'
+import { roomDisplay } from '@gl/architecture/render'
 import { getFloorContext, type FloorPlanPoint } from '@gl/core'
 import { createBlockNode, createDefaultScene, levelDefinition } from '@gl/nodes'
 import { expect, test, vi } from 'vitest'
@@ -866,4 +868,49 @@ test('M5-3a 旧闭环、失围与缺少净区的楼层不继承旧地板', /** �
   expect(getRoomFloorPlans(nodes().filter(/** 缺少必要墙带 */ (node) => node.id !== 'AB')).size).toBe(0)
   expect(store.updateNode('living', { enclosureStatus: 'open', edges: [] })).toBe(true)
   expect(getRoomFloorPlans(nodes()).size).toBe(0)
+})
+
+test('M5-3b 改名只变名称，清空、撤销与重开保持编号、色点和净面积', /** 复用正式存档和改名命令 */ () => {
+  const { store, level, operations, registry, publish } = fixture()
+  /** snapshot 只取当前房间所在层的读数 */
+  function label(snapshot = store.getState()) {
+    const floor = getFloorContext(snapshot, registry).nodesByLevel.get(level)!
+    return roomDisplay.label(snapshot.nodes.living!, getRoomMeasurements(floor).get('living')!)
+  }
+  const initial = label()
+  const original = store.getState().nodes.living!
+  expect(initial.area).toBeCloseTo(22.04)
+  expect(initial.areaText).toBe('22.0 m²')
+  expect(operations.commitRoomName(original, '  书房 ')).toBe(true)
+  expect(operations.commitRoomName(original, '过期')).toBe(false)
+  expect(label().footprint).toBe(initial.footprint)
+  const renamed = store.getState()
+  expect(label(openSceneFile(serializeSceneFile(renamed), registry).getState())).toMatchObject({
+    number: 16, title: '书房', color: initial.color, area: initial.area,
+  })
+  expect(operations.commitRoomName(renamed.nodes.living!, '  ')).toBe(true)
+  expect(label().description).toBe('Room 16 · 22.0 m²')
+  expect(publish).toHaveBeenCalledTimes(2)
+  expect(store.undo()).toBe(true)
+  expect(label().title).toBe('书房')
+})
+
+test('M5-3b 共墙两侧分别按房间 ID 预览推墙与调厚净面积', /** 反向共墙区分左右增减，候选不发布 */ () => {
+  const { store, operations, level, rooms, registry, publish } = fixture('legacy')
+  expect(operations.commitTwoPointDrawing(wallTool, level, [3, 4], [3, 0])).toBeNull()
+  const [left, right] = rooms() as RoomNode[]
+  const shared = left!.edges[1]!.spans[0]!.wallId
+  const before = store.getState()
+  const push = prepareWallCornerMove(shared, before, registry)
+  const thickness = createWallThicknessValidator(shared, before, registry)
+  if (push.status !== 'ready' || thickness.status !== 'ready') throw new Error('共墙不可编辑')
+  const moved = push.validate(0.5)
+  if (moved.status !== 'clear') throw new Error('推墙失败')
+  expect(moved.roomMeasurements?.get(left!.id)?.area).toBeCloseTo(3.3 * 3.8)
+  expect(moved.roomMeasurements?.get(right!.id)?.area).toBeCloseTo(2.3 * 3.8)
+  const thicker = thickness.validateValue(0.3)
+  expect(thicker.roomMeasurements?.size).toBe(2)
+  for (const room of thicker.roomMeasurements!.values()) expect(room.area).toBeCloseTo(2.75 * 3.8)
+  expect(publish).toHaveBeenCalledTimes(1)
+  expect(store.getState()).toBe(before)
 })

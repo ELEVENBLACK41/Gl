@@ -53,6 +53,20 @@
   --editor-wall-cap: #878b90;
   --editor-room-floor-plan: #dbb47c;
   --editor-room-floor: #ffb96d;
+  --editor-room-dot-0: #61cebd;
+  --editor-room-dot-1: #ff7817;
+  --editor-room-dot-2: #8fb6ff;
+  --editor-room-dot-3: #f78ca2;
+  --editor-room-dot-4: #c0a0ff;
+  --editor-room-dot-5: #b9d86c;
+  --editor-room-label: #151413cf;
+  --editor-room-label-text: #fff;
+  --editor-room-label-border: #ffffff1a;
+  --editor-room-panel: #f7f7f8f7;
+  --editor-room-panel-muted: #717581;
+  --editor-room-panel-line: #e9e9ec;
+  --editor-room-panel-control: #ebebed;
+  --editor-room-panel-focus: #bfc0ca;
   /* 地面区域的颜色 */
   --editor-site-fill: #c1c3c5;
   --editor-site-edge: #587064;
@@ -83,7 +97,44 @@
   --editor-alignment-label-fg: #fff;
 }
 
+[data-room-label] {
+  background: var(--editor-room-label);
+  color: var(--editor-room-label-text);
+  border-color: var(--editor-room-label-border);
+}
+
+/* 房间使用可编辑标题，面板控件保持浅灰底和紧凑间距 */
+[data-inspector-node-id]:has([data-room-name]) {
+  background: var(--editor-room-panel);
+  border-color: var(--editor-room-panel-line);
+  border-radius: 14px;
+}
+
+[data-inspector-node-id]:has([data-room-name]) header > button:not(:hover) {
+  color: var(--editor-room-panel-muted);
+  background: var(--editor-room-panel-control);
+}
+
+[data-room-label][aria-pressed="true"] {
+  border-color: var(--editor-room-label-text);
+}
+
+[data-room-label]:focus-visible {
+  outline: 2px solid var(--editor-node-selection);
+  outline-offset: 1px;
+}
+
+/* 提示正文和 Radix 定位容器都要放行墙体与手柄点击 */
+[data-radix-popper-content-wrapper]:has(> [data-room-tooltip]) {
+  pointer-events: none;
+}
+
 .dark {
+  --editor-room-panel: var(--popover);
+  --editor-room-panel-muted: var(--muted-foreground);
+  --editor-room-panel-line: var(--border);
+  --editor-room-panel-control: var(--secondary);
+  --editor-room-panel-focus: var(--ring);
   --editor-sky-accent: #ceb0ff;
   --editor-sky-selected: #352648;
   --editor-placement-grid: #f1eee6;

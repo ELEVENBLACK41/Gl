@@ -1,7 +1,7 @@
 /** 在同一份文档候选上复核房间编号、围护引用、实际围合和净区，不修改节点 */
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
-import type { FloorPlanPolygon, NodeRegistry, SceneSnapshot } from '@gl/core'
+import type { FloorPlanPoint, FloorPlanPolygon, NodeRegistry, SceneSnapshot } from '@gl/core'
 import { LevelNodeSchema } from '@gl/nodes'
 import type { z } from 'zod'
 import { getWallGeometry } from '../wall/geometry.js'
@@ -164,9 +164,16 @@ function findInterior(faces: FaceIndex, ring: Span[]) {
   )?.interior
 }
 
-/** nodes 为同一正式楼层的冻结节点。仅返回已认领的有效净区，旧闭环和失围房间不铺地 */
-export function getRoomFloorPlans(nodes: readonly SceneSnapshot['nodes'][string][]) {
-  const plans = new Map<string, FloorPlanPolygon>()
+/** 正式房间与墙体候选共用楼层局部净区，面积单位为平方米 */
+export interface RoomMeasurement {
+  readonly footprint: FloorPlanPolygon
+  readonly area: number
+  readonly anchor: FloorPlanPoint
+}
+
+/** nodes 为同一正式楼层的冻结节点，按房间身份读取已认领的有效净区 */
+export function getRoomMeasurements(nodes: readonly SceneSnapshot['nodes'][string][]) {
+  const plans = new Map<string, RoomMeasurement>()
   const rooms: RoomNode[] = []
   const walls: WallNode[] = []
   for (const node of nodes) {
@@ -179,8 +186,15 @@ export function getRoomFloorPlans(nodes: readonly SceneSnapshot['nodes'][string]
   for (const room of rooms) {
     const ring = normalizedRing(room.edges.flatMap(/** edge 保留正式环序 */ (edge) => edge.spans))
     const interior = findInterior(faces, ring)
-    if (interior?.status === 'ready') plans.set(room.id, interior.footprint)
+    if (interior?.status === 'ready') plans.set(room.id, interior)
   }
+  return plans
+}
+
+/** nodes 为只需绘制地板的楼层，复用净区索引，不为未认领旧环或失围房间铺地 */
+export function getRoomFloorPlans(nodes: readonly SceneSnapshot['nodes'][string][]) {
+  const plans = new Map<string, FloorPlanPolygon>()
+  for (const [id, room] of getRoomMeasurements(nodes)) plans.set(id, room.footprint)
   return plans
 }
 

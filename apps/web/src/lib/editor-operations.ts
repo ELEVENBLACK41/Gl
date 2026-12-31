@@ -1,5 +1,5 @@
 /** 从最新正式快照复核编辑意图，确认后只发布一次 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   createWallCurveValidator,
@@ -14,6 +14,7 @@ import {
   prepareWallCornerMove,
   prepareWallJointMove,
   prepareWallSplit,
+  roomDefinition,
   wallDefinition,
 } from '@gl/architecture'
 import {
@@ -624,7 +625,16 @@ export function createEditorOperations(
     return sceneStore.applyNodeChanges(additions, changes, deletionIds).success
   }
 
+  /** source 固定改名前的房间，text 留空时清除名称，编号和边界始终沿用原值 */
+  function commitRoomName(source: SceneSnapshot['nodes'][string], text: string) {
+    if (source.type !== roomDefinition.type || source.parentId !== getActiveLevelId() ||
+      sceneStore.getState().nodes[source.id] !== source) return false
+    const name = text.trim() || undefined
+    return name === source.name || sceneStore.updateNode(source.id, { name })
+  }
+
   return {
+    commitRoomName,
     prepareWallMove,
     commitWallCornerMove,
     commitWallJointMove,

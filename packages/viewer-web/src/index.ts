@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 /** 导出 Web 视口、输入与场景绘制能力 */
 export { useViewer2D, Viewer2D } from './canvas/2D-viewer'
@@ -7,6 +7,7 @@ export { AxisHandleOverlay, EndpointHandleOverlay } from './canvas/axis-handle-o
 export { PlanDragHandle } from './canvas/plan-drag-handle'
 export { PlanEdgeOverlay } from './canvas/plan-edge-overlay'
 export { PlanOverlay } from './canvas/plan-overlay'
+export { type PlanProjection, ScenePlanOverlay } from './canvas/scene-plan-overlay'
 export {
   type PlanPoint,
   type PlanReference,

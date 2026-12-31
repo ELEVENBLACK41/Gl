@@ -1,5 +1,5 @@
 /** 选中构件共用的属性侧栏，字段和编辑内容由宿主提供 */
-/* 最后修改时间：2026-12-25；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import { ChevronDownIcon, XIcon } from '@gl/ui-web'
 import { Button } from '@gl/ui-web/components/button'
@@ -58,25 +58,30 @@ export function NodeInspector({
   onClose,
 }: {
   node: { readonly id: string; readonly type: string }
-  title?: string
+  title?: ReactNode
   keepOpen?: boolean
   children?: ReactNode
   onClose: () => void
 }) {
   const [open, setOpen] = useState(true)
+  const customTitle = typeof title !== 'string'
   return (
     <aside
       aria-label="构件属性"
       data-inspector-node-id={node.id}
-      className="absolute right-2 top-[calc(var(--view-tools,3rem)+var(--snap-tools,0rem))] z-1 max-h-[calc(100%-var(--view-tools,3rem)-var(--snap-tools,0rem)-4rem)] w-64 max-w-[calc(100%-1rem)] overflow-y-auto rounded-2xl border border-border bg-popover/95 text-xs text-popover-foreground shadow-lg backdrop-blur-md @max-[36rem]:w-52"
+      className={`absolute right-2 top-[calc(var(--view-tools,3rem)+var(--snap-tools,0rem))] max-h-[calc(100%-var(--view-tools,3rem)-var(--snap-tools,0rem)-4rem)] max-w-[calc(100%-1rem)] rounded-2xl border border-border bg-popover/95 text-xs text-popover-foreground shadow-lg backdrop-blur-md ${customTitle ? 'z-10 w-80 @max-[18rem]/views:[--view-tools:5.5rem]' : 'z-1 w-64 overflow-y-auto @max-[36rem]:w-52'}`}
     >
       <Collapsible open={keepOpen || open} onOpenChange={setOpen}>
-        <header className="flex items-center gap-1 px-2 py-2">
-          <span
-            aria-hidden="true"
-            className="mx-1.5 h-2.5 w-3 -skew-y-12 rounded-xs bg-[var(--editor-inspector-accent)]"
-          />
-          <h2 className="mr-auto font-semibold">{title}</h2>
+        <header className={`flex items-center gap-1 ${customTitle ? 'p-3' : 'p-2'}`}>
+          {customTitle ? title : (
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-1.5 h-2.5 w-3 -skew-y-12 rounded-xs bg-[var(--editor-inspector-accent)]"
+              />
+              <h2 className="mr-auto font-semibold">{title}</h2>
+            </>
+          )}
           <CollapsibleTrigger asChild disabled={keepOpen}>
             <Button
               variant="secondary"

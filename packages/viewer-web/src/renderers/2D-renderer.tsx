@@ -90,6 +90,7 @@ export const PlanSceneRenderer = memo(
    */
   function PlanSceneRenderer({
     nodes,
+    children,
     footprints,
     renderers,
     hoveredNodeId,
@@ -100,6 +101,8 @@ export const PlanSceneRenderer = memo(
     hiddenNodeId,
   }: {
     nodes: readonly SceneNode[]
+    /** 底图标注位于可拾取构件下方 */
+    children?: ReactNode
     footprints?: ReadonlyMap<string, FloorPlanPolygon>
     renderers: ReadonlyMap<string, PlanNodeRenderer>
     hoveredNodeId: string | null
@@ -170,6 +173,7 @@ export const PlanSceneRenderer = memo(
     return (
       <>
         {underlays}
+        {children}
         {foreground}
       </>
     )

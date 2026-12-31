@@ -1,11 +1,15 @@
 /** 按构件显示贡献组装双视口，数据注册表始终独立于 React */
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
-import { roomDisplay, wallDisplay } from '@gl/architecture/render'
+import { getRoomMeasurements } from '@gl/architecture'
+import { type RoomLabel, roomDisplay, wallDisplay } from '@gl/architecture/render'
+import type { FloorPlanPolygon } from '@gl/core'
 import { blockDisplay } from '@gl/nodes/render'
 import type { PlanNodeRenderer, SceneNodeRenderer } from '@gl/viewer-web'
 import { memo } from 'react'
 import { type InspectNode, inspectBlock, inspectWall } from './node-inspection'
+import { inspectRoom } from './room-inspection'
+import type { getSceneLevels } from './scene-levels'
 import { sceneDefinitions } from './scene-registry'
 
 interface NodeDisplay {
@@ -17,7 +21,7 @@ interface NodeDisplay {
 }
 
 const displays: NodeDisplay[] = [
-  roomDisplay,
+  { ...roomDisplay, inspect: inspectRoom },
   { ...wallDisplay, inspect: inspectWall },
   { ...blockDisplay, inspect: inspectBlock },
 ]
@@ -56,3 +60,18 @@ function createPlanRenderers(): ReadonlyMap<string, PlanNodeRenderer> {
 }
 
 export const planRenderers = createPlanRenderers()
+
+/** levels 只读正式快照，所有可见层铺地，只给活动层显示标签 */
+export function getRoomDisplay(levels: ReturnType<typeof getSceneLevels>) {
+  const { activeLevelId, levelLayers, footprints, snapshot } = levels
+  let plans: Map<string, FloorPlanPolygon> | undefined
+  const labels: RoomLabel[] = []
+  for (const layer of levelLayers) {
+    for (const [id, measurement] of getRoomMeasurements(layer.nodes)) {
+      plans ??= new Map(footprints)
+      plans.set(id, measurement.footprint)
+      if (layer.id === activeLevelId) labels.push(roomDisplay.label(snapshot.nodes[id]!, measurement))
+    }
+  }
+  return { displayFootprints: plans ?? footprints, labels }
+}

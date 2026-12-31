@@ -4,7 +4,12 @@
 export { roomDefinition } from './room/definition.js'
 export { planRoomAdditions } from './room/room-creation.js'
 export { type RoomNode, RoomNodeSchema } from './room/schema.js'
-export { getRoomFloorPlans, validateRoomDocument } from './room/validate-room-document.js'
+export {
+  getRoomFloorPlans,
+  getRoomMeasurements,
+  type RoomMeasurement,
+  validateRoomDocument,
+} from './room/validate-room-document.js'
 export { type CreateWallNodeInput, createWallNode } from './wall/create.js'
 export { wallDefinition } from './wall/definition.js'
 export { buildRectangleWallSegments } from './wall/draft.js'

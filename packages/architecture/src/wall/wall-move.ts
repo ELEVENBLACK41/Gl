@@ -1,5 +1,5 @@
 /** 规划等高直墙与弧墙的法向推移，复核接角、新增接点与整组占用 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   createSegmentRangeQuery,
@@ -832,6 +832,7 @@ export function prepareWallCornerMove(
     return {
       ...preview, status: 'clear' as const,
       roomArea: change?.roomArea,
+      roomMeasurements: change?.roomMeasurements,
       roomReplacement: change?.roomReplacements?.length === 1 ? change.roomReplacements[0] : undefined,
       roomReplacements: change?.roomReplacements ?? [],
     }

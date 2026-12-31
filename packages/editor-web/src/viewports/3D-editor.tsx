@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-22；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 /** 组装 3D 编辑层，按楼层分派构件命中、场地手柄和工具预览 */
 
 'use client'
@@ -29,6 +29,8 @@ type Editor3DProps = Omit<ComponentProps<typeof Viewer>, 'children' | 'navigatio
   renderers: SceneProps['renderers']
   selection: SceneProps['selection']
   selectionDecoration?: ReactNode
+  /** 活动楼层的屏幕标注，不依赖节点被选中 */
+  overlay?: ReactNode
   resizing?: boolean
   placement: ReturnType<typeof useToolSession>['placement']
   handles?: FloorHandles
@@ -57,6 +59,7 @@ export function Editor3D({
   renderers,
   selection,
   selectionDecoration,
+  overlay,
   resizing,
   placement,
   handles,
@@ -115,6 +118,7 @@ export function Editor3D({
           )
         },
       )}
+      {overlay}
       {/* 活动工具的悬停反馈订阅楼层落点 */}
       {cursor && palette && (
         <DrawToolCursor

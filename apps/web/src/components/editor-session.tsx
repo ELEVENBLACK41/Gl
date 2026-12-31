@@ -22,13 +22,13 @@
  *  楼层派生和接角计算由 getSceneLevels 统一提供
  *  createWallPolygonValidator 用于创建墙体多边形绘制的校验器 例如用户通过鼠标绘制墙体轮廓时，需要判断用户点击的点列是否合法
  */
-import { collectWallSnapTargets, createWallPolygonValidator, getRoomFloorPlans, wallDefinition } from '@gl/architecture'
+import { collectWallSnapTargets, createWallPolygonValidator, wallDefinition } from '@gl/architecture'
 import { RoomFloorMaterialProvider, WallMaterialProvider } from '@gl/architecture/render'
 /**
  * createSceneStore 创建场景状态的Store ，里面会保存所有的场景节点以及根节点，EditorSession会通过它创建当前编辑会话的Store
  * createEditorOperations 复核每次确认操作
  */
-import type { createSceneStore, FloorPlanPolygon, NodeRegistry } from '@gl/core'
+import type { createSceneStore, NodeRegistry } from '@gl/core'
 /**
  * 整个场景的文档的数据结构
  */
@@ -70,9 +70,10 @@ import { createEditorNodeActions, useEditorNodeActions } from '@/lib/node-action
 import { loadSceneDocument } from '@/lib/scene-file'
 import { getSceneLevels } from '@/lib/scene-levels'
 import { createEditorSceneRegistry } from '@/lib/scene-registry'
-import { inspectNode, planRenderers, sceneRenderers } from '@/lib/scene-renderers'
+import { getRoomDisplay, inspectNode, planRenderers, sceneRenderers } from '@/lib/scene-renderers'
 import { prepareWallMergePreview } from '@/lib/wall-merge-preview'
 import { BuildPalette } from './build-palette'
+import { RoomLabels } from './room-labels'
 import { SceneFileControls } from './scene-file-controls'
 import { SiteDisplay } from './site-display'
 
@@ -128,19 +129,10 @@ function EditableSite({
     y,
     z,
   } = levels
-  const displayFootprints = useMemo(
-    /** 合并可见楼层的净区供两侧显示，摆放、吸附和墙体校验仍使用原始占地 */
-    () => {
-      let plans: Map<string, FloorPlanPolygon> | undefined
-      for (const layer of levels.levelLayers) {
-        for (const [id, plan] of getRoomFloorPlans(layer.nodes)) {
-          plans ??= new Map(footprints)
-          plans.set(id, plan)
-        }
-      }
-      return plans ?? footprints
-    },
-    [footprints, levels.levelLayers],
+  const { displayFootprints, labels } = useMemo(
+    /** 同一正式快照只组装一份显示数据，工具继续使用原始占地 */
+    () => getRoomDisplay(levels),
+    [levels],
   )
   const {
     commitSiteBoundary: onCommit,
@@ -486,6 +478,13 @@ function EditableSite({
     [placement.preview, selectedNode, editingCurve, moveNeighbors, levels.snapshot],
   )
   const selectedPreview = meshPreview ?? inspection?.resize ?? shapePreview
+  const roomLabels = {
+    labels,
+    nodes: levels.snapshot.nodes,
+    preview: inspection?.roomPreview,
+    selected: selectedNodeId,
+    onSelect: selectionEnabled && !meshMode && !resizing && !handles?.captured ? selectLevelNode : undefined,
+  }
   const meshMenu = meshPreview && menu ? { ...menu, feedbackSource: meshPreview } : undefined
   const levelSelection = {
     mesh: meshPreview?.getSnapshot().mesh,
@@ -534,6 +533,12 @@ function EditableSite({
         }
         selectionActions={resizing ? undefined : (meshMenu ?? menu)}
         floorSelection={{ groups: levelGroups, activeLevelId, onSelect: onSelectLevel }}
+        sharedPanel={inspector?.showInPlan && selectedNode && (
+          /** 单视图与分屏共用一份名称输入，切换视图不丢弃草稿 */
+          <NodeInspector key={selectedNode.id} node={selectedNode} title={inspector.title} onClose={clearSelection}>
+            {inspector.content}
+          </NodeInspector>
+        )}
         onLayoutChange={clearViewportInput}
         plan={
           /* actions 仅在平面视口拥有菜单时提供 */ (actions) => (
@@ -577,7 +582,15 @@ function EditableSite({
                         selectedNodeId={levelSelection.selectedNodeId}
                         customOutline={!!inspection?.plan || multiple}
                         hiddenNodeId={placement.replacedNodeId}
-                      />
+                      >
+                        {/* 标签固定在净区锚点，与构件重叠时由上层构件接收点击 */}
+                        {labels.length > 0 && (
+                          <RoomLabels
+                            {...roomLabels}
+                            view={{ pixelsPerMeter, heading, center, width, height }}
+                          />
+                        )}
+                      </PlanSceneRenderer>
                       {/* 当前构件提供的平面选中标记 */}
                       {inspection?.plan?.({
                         pixelsPerMeter,
@@ -646,6 +659,10 @@ function EditableSite({
                 onPointerMissed={selectionEnabled ? clearSelection : undefined}
                 planPointer={scenePointer}
                 levelLayers={levels.levelLayers}
+                overlay={labels.length > 0 && (
+                  /** 复用同一组楼层读数，按三维镜头独立投影 */
+                  <RoomLabels {...roomLabels} reference={reference} />
+                )}
                 footprints={displayFootprints}
                 renderers={sceneRenderers}
                 selection={{
@@ -678,7 +695,7 @@ function EditableSite({
                 }
               />
               {/* 选中构件共用三维视口右侧面板，切换节点时重置折叠状态 */}
-              {showInspector && !multiple && selectedNode && (
+              {showInspector && !multiple && selectedNode && !inspector?.showInPlan && (
                 <NodeInspector
                   key={selectedNode.id}
                   node={selectedNode}

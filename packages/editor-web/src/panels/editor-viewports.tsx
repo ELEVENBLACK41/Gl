@@ -1,4 +1,4 @@
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 /** 双视口编辑器，支持 2D 平面和 3D 场景的组合布局 */
 
 'use client'
@@ -134,6 +134,7 @@ function FloorPicker({ groups, activeLevelId, onSelect }: FloorSelection) {
 export function EditorViewports({
   plan,
   scene,
+  sharedPanel,
   isEditing,
   feedback,
   feedbackInInspector,
@@ -144,6 +145,8 @@ export function EditorViewports({
   onLayoutChange,
 }: {
   plan: (menu: ReactNode) => ReactNode
+  /** 跨视口共享的属性面板只挂载一次 */
+  sharedPanel?: ReactNode
   scene: (menu: ReactNode) => ReactNode
   isEditing: boolean
   feedback?: ReactNode
@@ -371,6 +374,7 @@ export function EditorViewports({
           </section>
         ),
       )}
+      {sharedPanel}
     </div>
   )
 }

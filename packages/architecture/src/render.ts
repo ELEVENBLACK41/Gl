@@ -2,13 +2,16 @@
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import { roomDefinition } from './room/definition.js'
+import { getRoomLabel } from './room/label.js'
 import { RoomFloorRenderer } from './room/render.js'
 import { wallDefinition } from './wall/definition.js'
 import { WallRenderer } from './wall/render.js'
 
 export { RoomFloorMaterialProvider } from './room/render.js'
+export type { RoomLabel } from './room/label.js'
 export const roomDisplay = {
   type: roomDefinition.type,
+  label: getRoomLabel,
   Renderer: RoomFloorRenderer,
   plan: {
     underlay: true,
