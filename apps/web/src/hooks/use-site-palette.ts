@@ -13,6 +13,7 @@ interface SitePalette {
   wallFaceColor: string
   wallCapColor: string
   roomFloorColor: string
+  roomCeilingColor: string
   fillColor: string
   edgeColor: string
   selectionColor: string
@@ -54,6 +55,7 @@ export function useSitePalette() {
           wallFaceColor: styles.getPropertyValue('--editor-wall-face').trim(),
           wallCapColor: styles.getPropertyValue('--editor-wall-cap').trim(),
           roomFloorColor: styles.getPropertyValue('--editor-room-floor').trim(),
+          roomCeilingColor: styles.getPropertyValue('--editor-room-ceiling').trim(),
           fillColor: styles.getPropertyValue('--editor-site-fill').trim(),
           edgeColor: styles.getPropertyValue('--editor-site-edge').trim(),
           selectionColor: styles.getPropertyValue('--editor-site-selection').trim(),

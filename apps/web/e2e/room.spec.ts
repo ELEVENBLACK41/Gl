@@ -1,4 +1,4 @@
-/** 用真实绘墙与摆放手势复验房间底图、标签、分室及历史 */
+/** 用真实编辑手势复验房间完成面、标签及历史 */
 /* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import { readFile } from 'node:fs/promises'
@@ -54,6 +54,16 @@ async function checkFloors(page: Page, count: number) {
                   const mesh = object as Mesh
                   const material = mesh.material as MeshStandardMaterial
                   if (mesh.geometry?.type !== 'ShapeGeometry' || !material.map) return
+                  const ceiling = mesh.parent!.children.find(
+                    /** 天花和地板复用同一三角网，重开和分室后每间仍有一对完成面 */
+                    (other) => other !== mesh && (other as Mesh).geometry === mesh.geometry,
+                  ) as Mesh | undefined
+                  const finish = ceiling?.material as MeshStandardMaterial
+                  if (!ceiling || ceiling.matrixWorld.determinant() >= 0 || finish.side !== 0 ||
+                    finish.shadowSide !== 1 || finish.transparent || !finish.depthWrite ||
+                    !ceiling.castShadow || ceiling.raycast !== mesh.raycast ||
+                    Math.abs(ceiling.matrixWorld.elements[13] - mesh.matrixWorld.elements[13] - 4) > 1e-6)
+                    throw new Error('四米层高的天花须只绘制下表面、写深度、投影且不抢拾取')
                   materials.add(material)
                   const position = mesh.geometry.getAttribute('position')
                   const uv = mesh.geometry.getAttribute('uv')
@@ -310,4 +320,35 @@ test('M5-3b 取消标题编辑保留原文和历史，窄屏可关闭面板', as
   await page.setViewportSize({ width: 640, height: 800 })
   await button('折叠构件属性').click({ timeout: 3500 })
   await button('关闭构件属性').click({ timeout: 3500 })
+})
+
+/** page 在上下层重合的净区俯视取点，确认天花不拦截上层摆放 */
+test('M5-3c 上下层天花不拦截二层俯视摆放', async ({ page }) => {
+  await page.goto('/editor')
+  /** name 为当前工具或命令 */
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Split').click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const scene = page.getByLabel('3D 视图')
+  if (!(await button('Rectangle').isVisible())) await button('Build').click()
+  for (const floor of [1, 2]) {
+    if (floor === 2) {
+      await page.getByRole('button', { name: /^楼层/ }).click()
+      await page.getByRole('button', { name: /^2 层/ }).click()
+    }
+    await button('Rectangle').click()
+    await plan.click({ position: { x: 105, y: 308 } })
+    await plan.click({ position: { x: 390, y: 592 } })
+    await page.keyboard.press('Escape')
+    await expect(plan.locator('[data-plan-underlay-id]')).toHaveCount(1)
+  }
+  const canvas = scene.locator('canvas').first()
+  await expect(canvas).toBeVisible()
+  await button('放置 Box').click()
+  await canvas.click()
+  await page.keyboard.press('Escape')
+  await expect(plan.locator('[data-plan-node-id^="box_"]')).toHaveCount(1)
+  await button('撤销').click()
+  await expect(plan.locator('[data-plan-node-id^="box_"]')).toHaveCount(0)
+  await expect(plan.locator('[data-plan-underlay-id]')).toHaveCount(1)
 })

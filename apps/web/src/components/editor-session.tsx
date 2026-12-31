@@ -635,6 +635,7 @@ function EditableSite({
             /** 只在可见楼层有净区时提供共享地板材质 */
             <RoomFloorMaterialProvider
               color={displayFootprints !== footprints ? palette?.roomFloorColor : undefined}
+              ceilingColor={palette?.roomCeilingColor}
             >
               {/* 由宿主为三维视口统一提供墙面与封边的主题颜色 */}
               <WallMaterialProvider palette={palette}>
