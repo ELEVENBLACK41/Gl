@@ -3,6 +3,7 @@
 
 export { roomDefinition } from './room/definition.js'
 export { planRoomAdditions } from './room/room-creation.js'
+export { prepareRoomMerge, prepareRoomOpening } from './room/room-enclosure.js'
 export { type RoomNode, RoomNodeSchema } from './room/schema.js'
 export {
   getRoomFloorPlans,

@@ -1,5 +1,5 @@
 /** 识别整边共墙两侧的多边形及已分段的矩形闭环，按原墙身份规划整组推移 */
-/* 最后修改时间：2026-12-30；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import {
   type FloorPlanPoint,
@@ -250,8 +250,8 @@ export function prepareSharedWallMove(
   return { status: 'ready' as const, neighbors: moving.slice(1), fixed, roles, plan, whole }
 }
 
-/** value 是文档中的 JSON 扩展数据，未知引用语义时保留被直接引用的短墙 id */
-function referencesSegment(value: unknown, id: string): boolean {
+/** value 是文档中的 JSON 扩展数据，按值和字典键保护待退役的墙或房间 id */
+export function referencesSegment(value: unknown, id: string): boolean {
   if (value === id) return true
   if (!value || typeof value !== 'object') return false
   /* 扩展字典可能直接按墙 ID 索引，数组下标不代表引用 */

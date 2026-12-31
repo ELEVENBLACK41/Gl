@@ -34,6 +34,7 @@ export {
   invalidFaceContact,
   preparePlanarFace,
 } from './spatial/geometry/face-contact.js'
+export { getPolygonIntersectionArea } from './spatial/geometry/polygon-intersection.js'
 export { projectToSegmentInterior } from './spatial/geometry/project-to-segment.js'
 export { createSegmentRangeQuery } from './spatial/geometry/segment-range.js'
 export { cornerTurn, getSimpleRingWinding } from './spatial/geometry/simple-ring.js'

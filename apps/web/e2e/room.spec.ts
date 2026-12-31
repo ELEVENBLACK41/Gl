@@ -407,6 +407,61 @@ test('M5-3b 三维平移、旋转和缩放时标签中心与当帧锚点对齐',
   await checkMotion(2)
 })
 
+/** page 在分屏给八米方室改名，再正反向画同一条对角线。两次都由左下三角形保留原房间 */
+test('M5-4d 等分落墙时切换视口、重开和反向绘制不改变继承者', async ({ page }) => {
+  await page.goto('/editor')
+  /** name 为绘制、布局或历史命令 */
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Split').click()
+  const plan = page.getByRole('group', { name: '场地平面图' })
+  const floors = plan.locator('[data-plan-underlay-id]')
+  const a = { x: 105, y: 308 }
+  const b = { x: 390, y: 592 }
+  if (!(await button('Rectangle').isVisible())) await button('Build').click()
+  await button('Rectangle').click()
+  await plan.click({ position: a })
+  await plan.click({ position: b })
+  await page.keyboard.press('Escape')
+  const id = await floors.getAttribute('data-plan-underlay-id')
+  const kept = plan.locator(`[data-plan-underlay-id="${id}"] path`)
+  const label = page.getByLabel('2D 视图').locator(`[data-room-label="${id}"]`)
+  await label.click()
+  const input = page.getByRole('combobox', { name: '房间名称' })
+  await input.fill('书房')
+  await input.press('Enter')
+  await button('关闭构件属性').click()
+  await expect(label).toHaveAccessibleName('Room 1 · 书房 · 60.8 m²')
+  const download = page.waitForEvent('download')
+  await button('导出 JSON').click()
+  const buffer = await readFile(await (await download).path())
+  for (const reverse of [false, true]) {
+    if (reverse) {
+      await page.getByLabel('3D 视图').getByRole('button', { name: '2D', exact: true }).click()
+      page.once('dialog', /** 确认重新打开分割前的文件 */ (dialog) => dialog.accept())
+      const chooser = page.waitForEvent('filechooser')
+      await button('导入 JSON').click()
+      await (await chooser).setFiles({ name: 'square.json', mimeType: 'application/json', buffer })
+      await expect(button('撤销')).toBeDisabled()
+      if (!(await plan.isVisible())) await button('Split').click()
+      await expect(floors).toHaveCount(1)
+    }
+    if (!(await button('Wall').isVisible())) await button('Build').click()
+    await button('Wall').click()
+    await plan.click({ position: reverse ? b : a })
+    await plan.click({ position: reverse ? a : b })
+    await page.keyboard.press('Escape')
+    await expect(floors).toHaveCount(2)
+    await expect(label).toHaveAccessibleName('Room 1 · 书房 · 29.3 m²')
+    await expect(page.getByLabel('3D 视图').getByRole('button', { name: 'Room 2 · 29.3 m²' })).toBeVisible()
+    expect(await kept.evaluate(/** 检查旧 ID 对应的真实净区 */ (path: SVGPathElement) =>
+      path.isPointInFill(new DOMPoint(-2, 2)) && !path.isPointInFill(new DOMPoint(2, -2)))).toBe(true)
+    await button('撤销').click()
+    await expect(label).toHaveAccessibleName('Room 1 · 书房 · 60.8 m²')
+    await button('重做').click()
+    await expect(label).toHaveAccessibleName('Room 1 · 书房 · 29.3 m²')
+  }
+})
+
 /** page 从空场景围合两个同心矩形，逐三角形核对三维地板、天花和二维孔洞 */
 test('M5-4c 内室单独铺地，外间扣除整圈外墙皮，撤销重做恢复孔洞', async ({ page }) => {
   await observeScenes(page)

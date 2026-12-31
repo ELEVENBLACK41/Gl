@@ -10,6 +10,8 @@ import {
   getRoomMeasurements,
   planRoomAdditions,
   planWallMerge,
+  prepareRoomMerge,
+  prepareRoomOpening,
   prepareWallCornerMove,
   prepareWallJointMove,
   type RoomNode,
@@ -475,7 +477,7 @@ test('M5-4b 反向共墙弯曲时同步更新两侧，篡改为弦长的文件�
   expect(store.getState().nodes.living).toEqual(before.nodes.living)
 })
 
-test('M5-2c 已认领矩形拒绝拖斜、过度弯曲、斜向分室和室内孤墙，失败保留重做', /** 对照相同快照的预览和确认 */ () => {
+test('M5-2c 已认领矩形拒绝拖斜、过度弯曲和室内孤墙，失败保留重做', /** 对照相同快照的预览和确认 */ () => {
   const { store, registry, operations, level, publish } = fixture()
   expect(operations.commitWallThickness(store.getState(), 'AB', 0.3)).toBe(true)
   expect(store.undo()).toBe(true)
@@ -493,14 +495,6 @@ test('M5-2c 已认领矩形拒绝拖斜、过度弯曲、斜向分室和室内�
     nodesByLevel: getFloorContext(before, registry).nodesByLevel,
   })
   for (const [a, b] of [
-    [
-      [3, 0],
-      [4, 4],
-    ],
-    [
-      [0, 0],
-      [6, 4],
-    ],
     [
       [1, 1],
       [2, 1],
@@ -608,8 +602,8 @@ test.each(['Wall', 'Polygon', 'Rectangle'])(
       expect(['AB', 'CB', 'CD', 'DA']).not.toContain(id)
     }
     expect(confirm()).toBeTruthy()
-    /* 斜向贯通尚未开放，原房间不可被半笔变更破坏 */
-    expect(draw(wallTool, level, [13, 0], [14, 6])).toBeTruthy()
+    /* 室内独立墙不能破坏原房间或额外发布一步 */
+    expect(draw(wallTool, level, [13, 1], [14, 5])).toBeTruthy()
     expect(store.getState()).toBe(after)
     expect(publish).toHaveBeenCalledTimes(1)
     expect(store.undo()).toBe(true)
@@ -657,7 +651,7 @@ test('M5-2e 反向围护连续切割与合并，房间和墙段共用一步历�
   }
 })
 
-test('M5-2e 绘墙接入缺少 stations 的旧墙时覆盖全部子段，斜向贯通失败不发布', /** 先向外接墙，再向内伸入一段 */ () => {
+test('M5-4d 绘墙接入缺少 stations 的旧墙时覆盖全部子段，折线隔墙贯通一次发布', /** 先向外接墙，再向内伸入一段 */ () => {
   const { store, registry, level, operations, publish, rooms } = fixture()
   const before = store.getState()
   const { nodesByLevel, footprints } = getFloorContext(before, registry)
@@ -681,9 +675,11 @@ test('M5-2e 绘墙接入缺少 stations 的旧墙时覆盖全部子段，斜向�
   expect(rooms()).toHaveLength(1)
   const inside = store.getState()
   expect((inside.nodes.living as RoomNode).edges[3]!.spans).toHaveLength(3)
-  expect(draw(wallTool, level, [4, 2], [5, 4])).toBeTruthy()
+  expect(draw(wallTool, level, [4, 2], [5, 4])).toBeNull()
+  expect(rooms()).toHaveLength(2)
+  expect(publish).toHaveBeenCalledTimes(3)
+  expect(store.undo()).toBe(true)
   expect(store.getState()).toBe(inside)
-  expect(publish).toHaveBeenCalledTimes(2)
   expect(store.undo()).toBe(true)
   expect(store.getState()).toBe(after)
   expect(store.undo()).toBe(true)
@@ -1113,6 +1109,196 @@ test('M5-4c 内室分割不能抢走外间的身份或把共墙当成第二个�
   const outer = getRoomMeasurements(Object.values(after.nodes)).get('living')!
   expect(outer.footprint.holes).toHaveLength(1)
   expect(outer.area).toBeCloseTo(12.8, 9)
+})
+
+test.each([
+  [[3, 0], [4, 4], 'west'],
+  [[0, 0], [6, 4], 'west'],
+  [[0, 0], [4, 4], 'east'],
+] as const)('M5-4d 斜隔墙 %j 到 %j 反向绘制和重开不改变身份',
+  /** a、b 是隔墙端点。side 是按继承点或落墙时的实际重叠面积选中的旧逻辑边 */
+  (a, b, side) => {
+    const { store, registry, level } = fixture()
+    const doc = serializeSceneFile(store.getState())
+    for (const reverse of [false, true]) {
+      const current = openSceneFile(doc, registry)
+      const commands = createEditorOperations(current, registry, /** 当前工作层 */ () => level)
+      const before = current.getState()
+      expect(commands.commitTwoPointDrawing(wallTool, level, reverse ? b : a, reverse ? a : b)).toBeNull()
+      const after = current.getState()
+      const live = after.nodes.living as RoomNode
+      expect(live).toMatchObject({ number: 16, name: '客厅', extra: { source: 'test' } })
+      expect(live.edges.some(/** 既有边随保留者迁移 */ (edge) => edge.edgeId === side)).toBe(true)
+      const created = Object.values(after.nodes).find(/** 只查另一间 */ (node) =>
+        node.type === roomDefinition.type && node.id !== live.id) as RoomNode
+      expect(created).toMatchObject({ number: 1, floor: live.floor, ceiling: live.ceiling })
+      expect(created.name).toBeUndefined()
+      expect(created).not.toHaveProperty('extra')
+      expect(openSceneFile(serializeSceneFile(after), registry).getState()).toEqual(after)
+      expect(current.undo()).toBe(true)
+      expect(current.getState()).toBe(before)
+      expect(current.redo()).toBe(true)
+      expect(current.getState()).toBe(after)
+    }
+  },
+)
+
+test.each([1, -1])('M5-4d 弓高 %s 的弧身贯通后，两侧子弧的长度之和保留原值',
+  /** rise 为旧外墙弓高，隔墙从中心弧接入对边 */
+  (rise) => {
+    const { operations, level, store, rooms } = fixture()
+    expect(operations.commitWallCurve(store.getState(), 'AB', rise)).toBe(true)
+    expect(operations.commitTwoPointDrawing(wallTool, level, [3, -rise], [3, 4])).toBeNull()
+    expect(rooms()).toHaveLength(2)
+    const after = store.getState()
+    const spans = (rooms() as RoomNode[]).flatMap(/** 分别读取各室弧段 */ (room) =>
+      room.edges.flatMap(/** 原弧墙和新子弧均非零弓高 */ (edge) =>
+        edge.spans.filter(/** 只计弧段 */ (span) => after.nodes[span.wallId]!.curveOffset)))
+    expect(spans).toHaveLength(2)
+    expect(spans.reduce(/** 弧长不受端序影响 */ (sum, span) => sum + Math.abs(span.to - span.from), 0))
+      .toBeCloseTo(10 * Math.asin(0.6), 9)
+  },
+)
+
+test('M5-4d 从弧端分室时允许继承者独占旧弧，不能放行未闭合的外伸墙', /** 隔墙一端在弧端，另一端在对角 */ () => {
+  const { store, level, operations, rooms } = fixture()
+  expect(operations.commitWallCurve(store.getState(), 'AB', 1)).toBe(true)
+  const original = store.getState()
+  expect(operations.commitTwoPointDrawing(wallTool, level, [6, 0], [8, 0])).toBeTruthy()
+  expect(store.getState()).toBe(original)
+  expect(operations.commitTwoPointDrawing(wallTool, level, [6, 0], [0, 4])).toBeNull()
+  expect(rooms()).toHaveLength(2)
+  const kept = store.getState().nodes.living as RoomNode
+  expect(kept.edges.some(/** 原弧仍在保留者的有向边界中 */ (edge) => edge.spans[0]!.wallId === 'AB')).toBe(true)
+})
+
+test('M5-4d 原墙端的微小站距误差不生成额外逻辑边', /** 起点在校验容差内，真实的中间分界仍须保留 */ () => {
+  const { store, room, operations, level } = fixture()
+  room.edges[3]!.spans[0]!.from = 1e-10
+  expect(store.updateNode(room.id, { edges: room.edges })).toBe(true)
+  expect(operations.commitTwoPointDrawing(wallTool, level, [3, 0], [3, 4])).toBeNull()
+  const kept = store.getState().nodes.living as RoomNode
+  expect(kept.edges).toHaveLength(4)
+  expect(kept.edges[0]).toEqual({ edgeId: 'south', spans: [{ wallId: 'AB', from: 0, to: 3 }] })
+})
+
+test('M5-4d 凹形母室切出两间后分割子室，不重建无关房间', /** L 形内先切出上臂，再斜切左侧 */ () => {
+  const { operations, store, level, rooms } = fixture('legacy')
+  const polygon = [[10, 0], [18, 0], [18, 3], [14, 3], [14, 7], [10, 7]] as const
+  expect(operations.commitPolygon(level, polygon, polygon[0])).toBeNull()
+  const original = rooms()[0]!
+  expect(operations.commitRoomName(original, '书房')).toBe(true)
+  expect(operations.commitTwoPointDrawing(wallTool, level, [15, 0], [15, 3])).toBeNull()
+  const right = rooms().find(/** 未保留书房身份的新室 */ (room) => room.id !== original.id)!
+  expect(right.number).toBe(2)
+  expect(operations.commitTwoPointDrawing(wallTool, level, [10, 2], [14, 5])).toBeNull()
+  expect(rooms()).toHaveLength(3)
+  expect(store.getState().nodes[right.id]).toBe(right)
+  expect(store.getState().nodes[original.id]).toMatchObject({ name: '书房', number: 1 })
+})
+
+test('M5-4d 斜隔墙合室按指定身份退役，冲突和过期预览不能发布', /** 同一快照先验证不可丢失的引用和饰面 */ () => {
+  const { store, operations, level, registry, rooms, publish } = fixture()
+  expect(operations.commitTwoPointDrawing(wallTool, level, [3, 0], [4, 4])).toBeNull()
+  const second = rooms().find(/** 另一间只继承装修 */ (room) => room.id !== 'living') as RoomNode
+  expect(operations.commitRoomName(second, '餐厅')).toBe(true)
+  const before = store.getState()
+  const shared = Object.values(before.nodes).find(/** 隔墙由精确端点标识 */ (node) =>
+    String(node.start) === '3,0' && String(node.end) === '4,4')!
+  const plan = prepareRoomMerge(before, 'living', [shared.id])
+  if (plan.status !== 'ready') throw new Error(plan.reason)
+  expect(plan.retired).toEqual([{ id: second.id, number: second.number, name: '餐厅' }])
+  expect(prepareRoomMerge(before, second.id, [shared.id])).toMatchObject({ status: 'invalid' })
+  expect(prepareRoomMerge(before, 'living', ['AB'])).toMatchObject({ status: 'invalid' })
+  expect(store.updateNode(second.id, { floor: { elevation: 0, finish: 'tile' } })).toBe(true)
+  expect(plan.resolve(store.getState())).toBeUndefined()
+  expect(prepareRoomMerge(store.getState(), 'living', [shared.id])).toMatchObject({
+    status: 'invalid', reason: expect.stringContaining('饰面'),
+  })
+  expect(store.undo()).toBe(true)
+  expect(store.updateNode('living', { custom: { [second.id]: '引用' } })).toBe(true)
+  expect(prepareRoomMerge(store.getState(), 'living', [shared.id])).toMatchObject({
+    status: 'invalid', reason: expect.stringContaining('引用'),
+  })
+  expect(store.undo()).toBe(true)
+  publish.mockClear()
+  const changes = plan.resolve(before)!
+  expect(store.applyNodeChanges([], changes.replacements, changes.deletionIds).success).toBe(true)
+  expect(publish).toHaveBeenCalledTimes(1)
+  const merged = store.getState()
+  expect(rooms()).toHaveLength(1)
+  expect(merged.nodes.living).toMatchObject({ name: '客厅', number: 16, extra: { source: 'test' } })
+  expect(merged.nodes[shared.id]).toBeUndefined()
+  expect(getRoomMeasurements(Object.values(merged.nodes)).get('living')!.area).toBeCloseTo(22.04, 9)
+  expect(openSceneFile(serializeSceneFile(merged), registry).getState()).toEqual(merged)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
+  expect(store.redo()).toBe(true)
+  expect(store.getState()).toBe(merged)
+})
+
+test('M5-4d 失围不能一并拆掉原墙未参与围护的外伸段', /** 原墙十米，只有六米属于该房间 */ () => {
+  const { store } = fixture()
+  expect(store.updateNode('AB', { end: [10, 0] })).toBe(true)
+  expect(prepareRoomOpening(store.getState(), 'living', 'AB').status).toBe('invalid')
+})
+
+test('M5-4d 合室可以指定较小的房间为保留者', /** 原间与新间装修相同，采用新间的编号和名称 */ () => {
+  const { store, operations, rooms, level } = fixture('legacy')
+  expect(operations.commitTwoPointDrawing(wallTool, level, [1, 0], [1, 4])).toBeNull()
+  const [small, large] = rooms() as RoomNode[]
+  expect(operations.commitRoomName(small!, '小书房')).toBe(true)
+  const before = store.getState()
+  const shared = small!.edges[1]!.spans[0]!.wallId
+  const plan = prepareRoomMerge(before, small!.id, [shared])
+  if (plan.status !== 'ready') throw new Error(plan.reason)
+  const changes = plan.resolve(before)!
+  expect(store.applyNodeChanges([], changes.replacements, changes.deletionIds).success).toBe(true)
+  expect(store.getState().nodes[large!.id]).toBeUndefined()
+  expect(rooms()).toMatchObject([{ id: small!.id, number: small!.number, name: '小书房' }])
+})
+
+test('M5-4d 显式失围后不显示完成面和夜灯，按操作映射反向复闭恢复原身份', /** 复闭墙可换 ID，不能用相近位置猜测 */ () => {
+  const { store, room, registry, wall, operations } = fixture()
+  const before = store.getState()
+  const opening = prepareRoomOpening(before, room.id, 'AB')
+  if (opening.status !== 'ready') throw new Error(opening.reason)
+  const change = opening.resolve(before)!
+  expect(store.applyNodeChanges([], change.replacements, change.deletionIds).success).toBe(true)
+  const opened = store.getState()
+  expect(opened.nodes.living).toMatchObject({
+    number: 16, name: '客厅', enclosureStatus: 'open', edges: [], floor: room.floor, ceiling: room.ceiling,
+  })
+  expect(opening.resolve(opened)).toBeUndefined()
+  const saved = openSceneFile(serializeSceneFile(opened), registry).getState()
+  const nodes = Object.values(saved.nodes)
+  expect(getRoomFloorPlans(nodes).size).toBe(0)
+  const lights = roomDisplay.createLightReceivers()
+  lights.addLevel(nodes, getRoomMeasurements(nodes), saved)
+  expect(lights.lightAnchors.size).toBe(0)
+  expect(lights.walls.size).toBe(0)
+  expect(change.reclose(saved, wall('other', [0, 0], [6, 0])).status).toBe('invalid')
+  expect(change.reclose(opened, { ...wall('bad', [0, 0], [6, 0]), thickness: -1 }).status).toBe('invalid')
+  expect(change.reclose(opened, wall('wrong', [0, 0], [6, 0.1])).status).toBe('invalid')
+  expect(change.reclose(opened, wall('toString', [6, 0], [0, 0])).status).toBe('ready')
+  const closing = change.reclose(opened, wall('BA', [6, 0], [0, 0]))
+  if (closing.status !== 'ready') throw new Error(closing.reason)
+  const close = closing.resolve(opened)!
+  expect(store.applyNodeChanges(close.additions, close.replacements).success).toBe(true)
+  const closed = store.getState()
+  expect(closed.nodes.living).toMatchObject({ name: '客厅', number: 16, enclosureStatus: 'enclosed' })
+  expect((closed.nodes.living as RoomNode).edges[3]).toEqual({
+    edgeId: 'south', spans: [{ wallId: 'BA', from: 6, to: 0 }],
+  })
+  const restored = Object.values(closed.nodes)
+  lights.addLevel(restored, getRoomMeasurements(restored), closed)
+  expect(lights.lightAnchors.size).toBe(1)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(opened)
+  expect(store.undo()).toBe(true)
+  expect(store.getState()).toBe(before)
+  expect(operations.commitRoomName(before.nodes.living!, '书房')).toBe(true)
+  expect(opening.resolve(store.getState())).toBeUndefined()
 })
 
 test('M5-3a 地板随墙厚和支墙更新，分室历史与重开只铺有效净区', /** 在同一楼层依次更新正式快照 */ () => {

@@ -29,7 +29,7 @@ export function rectangleSides(boundary: RoomBoundary, walls: ReadonlyMap<string
 }
 
 /** boundary 为有向环，walls 按墙 ID 索引。由最小转角起步，避免截断共线或同圆的逻辑边 */
-function roomSides(
+export function roomSides(
   boundary: RoomBoundary,
   walls: ReadonlyMap<string, WallNode>,
 ): { start: FloorPlanPoint; end: FloorPlanPoint; curved: boolean; spans: RoomNode['edges'][number]['spans'] }[] | undefined {

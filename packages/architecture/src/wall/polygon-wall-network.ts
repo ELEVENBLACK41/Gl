@@ -360,9 +360,11 @@ export function createWallPolygonValidator(
       const mapped = planRoomWallRanges(rooms, changes, placement?.footprints, { inserted, height })
       if (!mapped.rooms) return { reason: mapped.reason }
       if (ends.size) {
-        /* 借用的每面弧墙都必须在本次新增围护中，不能用无关的新房间放行自由弧端 */
+        /* 新围护包括继承原身份的子室。只迁移了旧墙区间的房间不能放行自由弧端 */
         const missing = new Set(ends)
-        for (const room of mapped.created)
+        const inherited = [...mapped.rooms.values()].filter(/** 分室保留者须实际使用新增隔边 */ (room) =>
+          room.edges.some(/** 仅承认本轮构造的隔边 */ (edge) => mapped.newEdges?.has(edge)))
+        for (const room of [...mapped.created, ...inherited])
           for (const edge of room.edges)
             for (const span of edge.spans) missing.delete(span.wallId)
         if (missing.size) return 'curve'
