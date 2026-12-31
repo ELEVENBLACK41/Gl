@@ -1,4 +1,4 @@
-<!-- 最后修改时间：2026-12-21；Edit By 性感蟑螂-Sliye -->
+<!-- 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye -->
 
 # 0003：建筑园区编辑器的路线与架构基础
 
@@ -28,7 +28,9 @@
 
 ## 2. Pascal 参考事实与采用范围
 
-本次核对固定提交 `16b7d23b6a68b6dddf096eb9d58e29de2d412535`，区分三种证据：DECISIONS 表达设计约束；同提交源码及测试用于核验实现；视频用于理解交互和展示效果，不能单独证明源码能力或规模上限。
+**2026-12-31 参考方式调整**　每轮按[文件架构约定](../文件架构约定.md#改文件前后)核对 Pascal 官方默认分支的最新公开实现。后续 ADR 和专项记录中的旧提交仅对应当时的调研，GL 已采用的职责边界继续有效
+
+本节原始调研对应提交 `16b7d23b6a68b6dddf096eb9d58e29de2d412535`。DECISIONS 表达设计约束，同提交源码及测试用于核验实现，视频用于理解交互和展示效果，不能单独证明源码能力或规模上限
 
 - Pascal 的 Site 可容纳多栋 Building 和室外物体，Building 有场地内变换；不能把它概括成只支持普通单栋住宅。[Site](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/site.ts)、[Building](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/building.ts)
 - Level 直接包含墙、家具、空间区域和部分机电构件；Room 在参考模型中是 Zone 的空间角色。并非所有物体都以 Room 为父节点。[Level](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/level.ts)、[Zone](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/zone.ts)

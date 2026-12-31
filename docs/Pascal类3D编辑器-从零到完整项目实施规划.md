@@ -8,7 +8,7 @@ tags:
   - Pascal
   - 架构设计
   - 项目规划
-pascal_reference_commit: "16b7d23b6a68b6dddf096eb9d58e29de2d412535"
+pascal_reference: "https://github.com/pascalorg/editor"
 ---
 
 <!-- 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye -->
@@ -23,7 +23,7 @@ pascal_reference_commit: "16b7d23b6a68b6dddf096eb9d58e29de2d412535"
 >
 > **架构依据**　包职责与领域关系沿用 [ADR 0003](./decisions/0003-campus-editor-architecture.md)
 >
-> **资料核对：** 原基线 2026-10-22，园区/机电及交互补核 2026-10-29。Pascal 参考提交：16b7d23b6a68b6dddf096eb9d58e29de2d412535。阶段顺序是本项目的实施建议，不是 Pascal 官方的历史开发顺序。
+> **Pascal 参考方式**　每轮按[文件架构约定](./文件架构约定.md#改文件前后)查阅官方默认分支的最新公开源码。阶段顺序由 GL 按自身需求和验收结果确定
 
 ## 阅读方式：先知道今天做什么，再看长期架构
 
@@ -96,7 +96,7 @@ pascal_reference_commit: "16b7d23b6a68b6dddf096eb9d58e29de2d412535"
 | 园区与多楼栋 | 同一场地编辑多栋建筑及室外对象，支持局部坐标、范围管理与楼栋复制 | M12；数据边界从 M1 固定 |
 | 机电与系统连接 | 水管/线缆等可编辑，按专业显示，保存端口连接并追踪跨层/跨栋路径 | M13；关系边界现在确定 |
 
-“完整”应绑定这张能力表和明确参考版本，而不是追赶持续变化的 Pascal 主分支。每次新增一个能力，都补充可复现的验收用例。
+以这张能力表和可复现的验收用例判断 GL 的完成度。调研时查阅 Pascal 最新实现，新增能力经评估后再纳入 GL 的范围
 
 [S2](./plans/构件选择与编辑手柄实施计划（已完成）.md#s2-从-box-到可编辑-block) 将现有 Box 演进为可编辑 Block。Box 负责生成初始长方体，旧场景迁入同一种拓扑。S2-5、S2-6 先做对象操作栏、底部移动与旋转手柄、角度吸附和 Alt 自由旋转。S2-7 从「编辑网格」进入点边面选择，S2-8、S2-9 在有效选择上用三轴 Gizmo 移动、旋转和缩放组件。S2-10 做单面挤出，[S2-10A、S2-10B](./plans/构件选择与编辑手柄-单项plan/S2-10A、S2-10B%20受约束的多面体建模实施计划（已完成）.md) 扩展分段倾斜、局部悬挑和受约束旋转，S2-11 联合验收并验证 JSON 往返。M3 的 H1–H2 已完成，H5 已通过手动文件往返验收，M6 后做 H3 复制粘贴和 H4 删除，H6–H7 留到门窗复查后
 
@@ -170,9 +170,9 @@ V0 通过后，结合已完成的 M5、M6 验收 M7。创建并修改房间和�
 
 ### 3.1 参考依据与版本边界
 
-Pascal 当前公开决策将建筑语义图放在核心位置；几何、渲染和模拟是图的表现。公开 README 还明确区分开源编辑器与 /next 托管预览，不能把托管演示画面全部当作已有公开源码能力。[Pascal README](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/README.md)、[架构决策](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/DECISIONS.md)
+从 [Pascal 官方仓库](https://github.com/pascalorg/editor) 和[架构决策](https://github.com/pascalorg/editor/blob/main/DECISIONS.md#architecture-invariants)进入最新公开实现。GL 参考其建筑语义图、节点注册与视口隔离，具体依赖方向按 ADR 0003 执行
 
-本项目按问题选择证据：设计意图看固定提交的 DECISIONS 和 wiki；接口、实现范围与限制核对同提交源码及测试；产品演示用于理解用户体验。资料不一致时记录“方向与现状”的差异，不能以决策文字替代实现事实。
+每轮记录核对日期和最新公开提交号，以同一提交的决策、源码及测试分别核验设计意图与实现范围。产品演示用于理解体验，托管版本与开源实现的差异应单独说明
 
 Pascal 的 Site/Building 模型已有多楼栋基础，并非只能做普通单栋房子；公开代码有部分暖通、排水/通气和冷媒构件及连接分析。当前已核实的邻近推断图不等于完整显式电气网络。源码依据和托管 Next 演示的范围见 [ADR 0003 第 2 节](./decisions/0003-campus-editor-architecture.md#2-pascal-参考事实与采用范围)。本项目的园区规模和显式系统连接必须自行验收。
 
@@ -186,17 +186,17 @@ Pascal 的 Site/Building 模型已有多楼栋基础，并非只能做普通单�
 | 单一交互状态 | 防止选择、移动、摆放相互打架 | 一个当前交互，统一开始/更新/结束 |
 | 临时预览与正式提交分离 | 取消、历史和性能有清晰边界 | 预览不持续改正式文档，确认才提交 |
 
-对应资料：[节点定义](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/node-definitions.md)、[查看器隔离](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/viewer-isolation.md)、[交互状态](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/interaction-scope.md)。
+对应资料：[节点定义](https://github.com/pascalorg/editor/blob/main/wiki/architecture/node-definitions.md)、[查看器隔离](https://github.com/pascalorg/editor/blob/main/wiki/architecture/viewer-isolation.md)、[交互状态](https://github.com/pascalorg/editor/blob/main/wiki/architecture/interaction-scope.md)。
 
 ### 3.3 两个需要纠正的旧认识
 
 **依赖边界不是“nodes 永远不能依赖 viewer/editor”。**
 
-Pascal 当前 E-001 将 nodes 作为内置构件插件：它可以使用 core、viewer、editor 的公开契约，只有宿主加载具体 nodes。框架不反向导入内置构件。本项目进一步按纯数据、渲染和编辑贡献划分入口，目标依赖由 ADR 0003 固定；README 和包清单中的旧声明待后续实施同步，本次只修改 docs。[E-001 / E-002](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/DECISIONS.md)
+Pascal 当前 E-001 将 nodes 作为内置构件插件：它可以使用 core、viewer、editor 的公开契约，只有宿主加载具体 nodes。框架不反向导入内置构件。本项目进一步按纯数据、渲染和编辑贡献划分入口，目标依赖由 ADR 0003 固定；README 和包清单中的旧声明待后续实施同步，本次只修改 docs。[E-001 / E-002](https://github.com/pascalorg/editor/blob/main/DECISIONS.md)
 
 **最终建筑模型不能长期停留在“墙盒子 + 自动猜房间”。**
 
-当前 E-012 强调 room-first；同提交公开实现也有墙驱动的空间协调，不能推导出所有墙都是房间 polygon 的只读派生物。我们的矩形房间意图方案是本项目选择，须逐字段明确允许的写入者与派生结果，不能让房间、墙、楼板三方各改各的。[架构决策](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/DECISIONS.md)、[空间协调](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/space-detection.md)
+当前 E-012 强调 room-first；同提交公开实现也有墙驱动的空间协调，不能推导出所有墙都是房间 polygon 的只读派生物。我们的矩形房间意图方案是本项目选择，须逐字段明确允许的写入者与派生结果，不能让房间、墙、楼板三方各改各的。[架构决策](https://github.com/pascalorg/editor/blob/main/DECISIONS.md)、[空间协调](https://github.com/pascalorg/editor/blob/main/wiki/architecture/space-detection.md)
 
 这不要求第一轮写完整房间拓扑系统。建筑阶段以前先用简单节点；进入 M5 时，用矩形房间和有限结构规则验证该方向。
 
@@ -248,7 +248,7 @@ Zustand vanilla 用于核心状态，React 订阅适配在 Web 侧。公开入�
 | 交互草稿 | 复制候选、实时变换、吸附与校验结果 | 确认前否 | editor-core，Web 层显示 |
 | 渲染运行时 | Object3D、几何体、材质实例、纹理、加载任务 | 否 | viewer-web 与构件渲染实现 |
 
-本项目编辑选择由 editor-core 会话管理，Viewer 接收高亮/选择投影；纯查看器可有自己的只读浏览选择。不得双向维护两份编辑 selectedIds。相同文档的视口共享编辑结果，各自保留相机；独立文档会话隔离。Pascal 的职责分离可作参考，不照搬其全部 store 位置。[选择管理](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/selection-managers.md)
+本项目编辑选择由 editor-core 会话管理，Viewer 接收高亮/选择投影；纯查看器可有自己的只读浏览选择。不得双向维护两份编辑 selectedIds。相同文档的视口共享编辑结果，各自保留相机；独立文档会话隔离。Pascal 的职责分离可作参考，不照搬其全部 store 位置。[选择管理](https://github.com/pascalorg/editor/blob/main/wiki/architecture/selection-managers.md)
 
 一个业务节点可以对应多个 Mesh。建立节点 ID 到运行时对象的映射，不使用 Three.js UUID 代替文档节点 ID，也不要求每个子 Mesh 都成为一个文档节点。
 
@@ -320,7 +320,7 @@ M1 就固定最小 Site/Building/Level 容器及归属校验，rootNodeIds 只�
 
 core/schema 保存通用文档和节点契约；具体构件 schema 与默认工厂归 nodes、architecture、mep 的纯数据入口。内置和外部构件均通过注册接入，不要求扩展改核心联合类型。类型标识不随意改名/复用，重复注册报错；文档迁移与构件格式版本的责任见 ADR 0003 第 6 节。
 
-Pascal 的 geometry、renderer、system 是不同的可选能力。起步可用一个简单 renderer 跑通；参数化建筑几何逐步提取为纯构建函数；有动画或跨节点每帧任务时才增加 system。[构件定义与运行机制](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/node-definitions.md)
+Pascal 的 geometry、renderer、system 是不同的可选能力。起步可用一个简单 renderer 跑通；参数化建筑几何逐步提取为纯构建函数；有动画或跨节点每帧任务时才增加 system。[构件定义与运行机制](https://github.com/pascalorg/editor/blob/main/wiki/architecture/node-definitions.md)
 
 **第一版注册表不是插件市场。** 先由宿主静态加载可信内置定义，后期再考虑插件发现、卸载、版本和第三方代码执行边界。
 
@@ -380,7 +380,7 @@ rotating { nodeIds, original, candidate }
 - 取消清理预览，不留正式节点、隐藏节点或历史垃圾。
 - 移动时排除自身；取消恢复原结果，不影响其他对象。
 
-Pascal 的 live transforms/overrides 和历史草稿机制更完整，但我们先实现上述可观察行为，不一次照搬所有内部机制。[工具约定](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/tools.md)
+Pascal 的 live transforms/overrides 和历史草稿机制更完整，但我们先实现上述可观察行为，不一次照搬所有内部机制。[工具约定](https://github.com/pascalorg/editor/blob/main/wiki/architecture/tools.md)
 
 ### 5.4 何时接撤销和保存
 
@@ -607,7 +607,7 @@ flowchart TD
 - 未闭合的墙可独立编辑。绘墙形成新的有效闭环时自动生成 Room，贯通隔墙自动分室，推墙同步更新受影响房间。沿用原绘墙工具，不增加独立入口或开关。[绘墙与房间同步](./decisions/0006-room-model-and-boundaries.md#绘墙与房间同步)说明旧档与操作边界
 - 地板完成面与天花按房间 ID 和表面角色稳定寻址。[后续专项](./plans/M5%20房间模型与空间边界实施计划（正在进行）.md#后续专项--地面材质虚拟分隔露台与独立楼板)先区分整房换材质和局部铺装。Separator 参与空间分隔，Terrace 复用房间和虚拟边界。独立结构楼板归 M8.2
 
-Pascal 的 room-first 是方向依据；上述矩形意图模型是本项目选定的简化方案，不等于 Pascal 当前所有墙的实际写入模型。以字段权威表和明确操作验证，未公开算法不能靠推测补全。[空间协调](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/space-detection.md)
+Pascal 的 room-first 是方向依据；上述矩形意图模型是本项目选定的简化方案，不等于 Pascal 当前所有墙的实际写入模型。以字段权威表和明确操作验证，未公开算法不能靠推测补全。[空间协调](https://github.com/pascalorg/editor/blob/main/wiki/architecture/space-detection.md)
 
 **退出标准：**
 
@@ -705,7 +705,7 @@ M6 验收后暂停新增构件，一起推进 H3 复制粘贴和 H4 删除。先
 - 例如楼板以顶面为基准时，厚度向下发展，不能一改厚度把所有对象莫名抬高。
 - 修改楼层规则后的派生更新应有一致提交边界。
 - 跨层设施有一个权威归属，覆盖/服务楼层通过关系表达；不复制实体来满足每层归属。爆炸视图不改变真实标高。
-- 可以参考 Pascal 的竖向模型，但先实现本项目当前需要的子集。[竖向模型](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/vertical-model.md)
+- 可以参考 Pascal 的竖向模型，但先实现本项目当前需要的子集。[竖向模型](https://github.com/pascalorg/editor/blob/main/wiki/architecture/vertical-model.md)
 
 **退出标准：**
 
@@ -985,7 +985,7 @@ validatePlacement(candidate, context)
 
 初期允许线性扫描参与对象；规模证据出现后再加空间索引。不要先写八叉树或完整物理世界。
 
-Pascal 当前空间查询也提供合法性和冲突对象信息；它的具体规则存在构件和宿主差异。不能把“参考 Pascal”解释成全场景逐三角形物理碰撞。[空间查询](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/spatial-queries.md)、[空间查询实现](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/hooks/spatial-grid/spatial-grid-manager.ts)
+Pascal 当前空间查询也提供合法性和冲突对象信息；它的具体规则存在构件和宿主差异。不能把“参考 Pascal”解释成全场景逐三角形物理碰撞。[空间查询](https://github.com/pascalorg/editor/blob/main/wiki/architecture/spatial-queries.md)、[空间查询实现](https://github.com/pascalorg/editor/blob/main/packages/core/src/hooks/spatial-grid/spatial-grid-manager.ts)
 
 ### 8.3 建筑参数和网格如何联系
 
@@ -1222,7 +1222,7 @@ M6 后复查、H6、H7 和 M4 资产验证完成后逐项验收。V0 不阻塞�
 
 | 参考 | 建议借鉴的部分 | 适用阶段 | 使用边界 |
 | --- | --- | --- | --- |
-| Pascal | 语义节点、构件注册、工具、建筑关系、场地/多楼栋及机电端口 | 全程，按功能查阅 | 固定参考版本；区分实现、预留契约和托管演示 |
+| Pascal | 语义节点、构件注册、工具、建筑关系、场地/多楼栋及机电端口 | 每轮查默认分支最新公开提交 | 区分实现、预留契约和托管演示，保留本轮可复核的源码链接 |
 | Three.js Editor | 变换控件如何接入，命令、历史、属性修改 | M2—M3、M9 | 本项目保留业务文档真源，不照搬直接以 Object3D 作为主要编辑对象的路线 |
 | Excalidraw | 编辑器与宿主分离、文件与应用状态、历史行为 | M3、M9 | 借鉴边界，不搬入二维协作和完整内部框架 |
 | tldraw | 工具状态图、交互阶段和历史分批 | M2—M3 | 只参考设计；其当前 SDK 非宽松开源许可 |
@@ -1295,36 +1295,36 @@ tldraw 当前使用自定义 SDK 许可，默认条款仅允许开发使用，�
 
 ## 12. 已核对的主要一手资料
 
-资料基线：2026-10-22；园区、机电及交互补核：2026-10-29。Pascal 链接保持固定提交；其他项目文档可能继续更新，实现对应阶段时再确认 API、版本与许可。用途不代表应该立即采用全部能力。
+原始资料核对于 2026-10-22，园区、机电及交互补核于 2026-10-29。下表提供主线入口，实施时重新确认路径、API、版本与许可。文中带具体提交号的链接保留为历史依据
 
 ### 12.1 Pascal 主线
 
 | 资料 | 用途 |
 | --- | --- |
-| [README](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/README.md) | 产品、公开版和托管预览范围 |
-| [DECISIONS](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/DECISIONS.md) | 运行时依赖、注册、交互与 room-first 等当前不变量 |
-| [架构索引](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/README.md) | 按当前问题找到专题 |
-| [Node schemas](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/node-schemas.md) | 数据校验、创建更新与文件演进 |
-| [Node definitions](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/node-definitions.md) | 构件定义、几何/渲染/系统分工 |
-| [Registry types](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/registry/types.ts) | 具体扩展契约与只读上下文 |
-| [内置节点入口](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/index.ts) | 宿主加载的内置插件如何聚合 |
-| [Viewer isolation](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/viewer-isolation.md) | 独立查看器与外部注入 |
-| [SceneRenderer](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/viewer/src/components/renderers/scene-renderer.tsx) | 从根节点开始渲染 |
-| [NodeRenderer](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/viewer/src/components/renderers/node-renderer.tsx) | 按节点与注册定义分发 |
-| [Selection managers](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/selection-managers.md) | 命中事件与选择策略 |
-| [Interaction scope](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/interaction-scope.md) | 单一交互状态与生命周期 |
-| [Tools](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/tools.md) | 工具、预览、提交和清理 |
-| [物体工具入口](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/item/tool.tsx) | 从一个真实工具沿调用链学习 |
-| [Spatial queries](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/spatial-queries.md) | floor/wall/ceiling 查询与约束 |
-| [SpatialGridManager](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/hooks/spatial-grid/spatial-grid-manager.ts) | 当前空间检查的具体代理和规则 |
-| [Space detection](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/space-detection.md) | 建筑关系、派生更新与提交 |
-| [Vertical model](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/wiki/architecture/vertical-model.md) | 楼层、标高、楼板和支撑 |
-| [use-scene](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/store/use-scene.ts) | 文档操作与历史实现 |
-| [Editor 包说明](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/editor/README.md) | 通过宿主 onLoad/onSave 接入持久化 |
-| [Site](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/site.ts) / [Building](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/building.ts) | 多楼栋、场地归属与楼栋局部变换 |
-| [Level](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/level.ts) / [Zone](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/schema/nodes/zone.ts) | 楼层直接容纳构件，Room 为空间角色，不是所有节点必经父层 |
-| [端口专业定义](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/nodes/src/shared/port-systems.ts) | 已核实的暖通、排水/通气、冷媒范围 |
-| [system-graph](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/services/system-graph.ts) / [测试](https://github.com/pascalorg/editor/blob/16b7d23b6a68b6dddf096eb9d58e29de2d412535/packages/core/src/services/system-graph.test.ts) | 参考端口和跨层坐标；邻近推断不等同于本项目的持久显式连接 |
+| [README](https://github.com/pascalorg/editor/blob/main/README.md) | 产品、公开版和托管预览范围 |
+| [DECISIONS](https://github.com/pascalorg/editor/blob/main/DECISIONS.md) | 运行时依赖、注册、交互与 room-first 等当前不变量 |
+| [架构索引](https://github.com/pascalorg/editor/blob/main/wiki/architecture/README.md) | 按当前问题找到专题 |
+| [Node schemas](https://github.com/pascalorg/editor/blob/main/wiki/architecture/node-schemas.md) | 数据校验、创建更新与文件演进 |
+| [Node definitions](https://github.com/pascalorg/editor/blob/main/wiki/architecture/node-definitions.md) | 构件定义、几何/渲染/系统分工 |
+| [Registry types](https://github.com/pascalorg/editor/blob/main/packages/core/src/registry/types.ts) | 具体扩展契约与只读上下文 |
+| [内置节点入口](https://github.com/pascalorg/editor/blob/main/packages/nodes/src/index.ts) | 宿主加载的内置插件如何聚合 |
+| [Viewer isolation](https://github.com/pascalorg/editor/blob/main/wiki/architecture/viewer-isolation.md) | 独立查看器与外部注入 |
+| [SceneRenderer](https://github.com/pascalorg/editor/blob/main/packages/viewer/src/components/renderers/scene-renderer.tsx) | 从根节点开始渲染 |
+| [NodeRenderer](https://github.com/pascalorg/editor/blob/main/packages/viewer/src/components/renderers/node-renderer.tsx) | 按节点与注册定义分发 |
+| [Selection managers](https://github.com/pascalorg/editor/blob/main/wiki/architecture/selection-managers.md) | 命中事件与选择策略 |
+| [Interaction scope](https://github.com/pascalorg/editor/blob/main/wiki/architecture/interaction-scope.md) | 单一交互状态与生命周期 |
+| [Tools](https://github.com/pascalorg/editor/blob/main/wiki/architecture/tools.md) | 工具、预览、提交和清理 |
+| [物体移动工具](https://github.com/pascalorg/editor/blob/main/packages/editor/src/components/tools/item/move-tool.tsx) | 从一个真实工具沿调用链学习 |
+| [Spatial queries](https://github.com/pascalorg/editor/blob/main/wiki/architecture/spatial-queries.md) | floor/wall/ceiling 查询与约束 |
+| [SpatialGridManager](https://github.com/pascalorg/editor/blob/main/packages/core/src/hooks/spatial-grid/spatial-grid-manager.ts) | 当前空间检查的具体代理和规则 |
+| [Space detection](https://github.com/pascalorg/editor/blob/main/wiki/architecture/space-detection.md) | 建筑关系、派生更新与提交 |
+| [Vertical model](https://github.com/pascalorg/editor/blob/main/wiki/architecture/vertical-model.md) | 楼层、标高、楼板和支撑 |
+| [use-scene](https://github.com/pascalorg/editor/blob/main/packages/core/src/store/use-scene.ts) | 文档操作与历史实现 |
+| [Editor 包说明](https://github.com/pascalorg/editor/blob/main/packages/editor/README.md) | 通过宿主 onLoad/onSave 接入持久化 |
+| [Site](https://github.com/pascalorg/editor/blob/main/packages/core/src/schema/nodes/site.ts) / [Building](https://github.com/pascalorg/editor/blob/main/packages/core/src/schema/nodes/building.ts) | 多楼栋、场地归属与楼栋局部变换 |
+| [Level](https://github.com/pascalorg/editor/blob/main/packages/core/src/schema/nodes/level.ts) / [Zone](https://github.com/pascalorg/editor/blob/main/packages/core/src/schema/nodes/zone.ts) | 楼层直接容纳构件，Room 为空间角色，不是所有节点必经父层 |
+| [端口专业定义](https://github.com/pascalorg/editor/blob/main/packages/nodes/src/shared/port-systems.ts) | 已核实的暖通、排水/通气、冷媒范围 |
+| [system-graph](https://github.com/pascalorg/editor/blob/main/packages/core/src/services/system-graph.ts) / [测试](https://github.com/pascalorg/editor/blob/main/packages/core/src/services/system-graph.test.ts) | 参考端口和跨层坐标；邻近推断不等同于本项目的持久显式连接 |
 
 ### 12.2 技术与对照项目
 
