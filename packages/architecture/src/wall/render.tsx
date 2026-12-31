@@ -1,11 +1,13 @@
 /** 使用楼层平面几何绘制直墙和独立弧墙，按中心线方向绑定两侧与封边材质 */
-/* 最后修改时间：2026-12-23；Edit By 性感蟑螂-Sliye */
+/* 最后修改时间：2026-12-31；Edit By 性感蟑螂-Sliye */
 
 import type { FloorPlanPoint } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
 import type {} from '@react-three/fiber'
-import { createContext, type ReactNode, useContext, useEffect, useMemo } from 'react'
-import { type BufferGeometry, Mesh, MeshStandardMaterial, Shape, Vector2 } from 'three'
+import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { type BufferGeometry, Color, type ExtrudeGeometry, Float32BufferAttribute, Mesh, MeshStandardMaterial, Shape, Vector2 } from 'three'
+import type { WallLights } from '../room/light-receivers.js'
+import { applyRoomLight, getLightHeight, SurfaceLight } from '../room/surface-light.js'
 import { buildWallCurveMesh, createWallCurveRaycast } from './curve-mesh.js'
 import { getWallGeometry } from './geometry.js'
 import type { WallFootprint } from './joins.js'
@@ -13,9 +15,12 @@ import { type WallNode, WallNodeSchema } from './schema.js'
 import { getWallCurveFootprint, type WallCurveFootprint } from './wall-curve.js'
 
 const slots = { cap: 0, a: 1, b: 2 } as const
-const WallMaterials = createContext<MeshStandardMaterial[] | undefined>(undefined)
+const WallMaterials = createContext<{
+  plain: MeshStandardMaterial[]
+  lit: MeshStandardMaterial[]
+} | undefined>(undefined)
 
-/* palette 由宿主读取根样式，children 中的正式墙共享当前视口的哑光材质 */
+/** palette 由宿主读取根样式，children 中的正式墙共享当前视口的哑光材质 */
 export function WallMaterialProvider({
   palette,
   children,
@@ -23,20 +28,28 @@ export function WallMaterialProvider({
   palette?: { wallFaceColor: string; wallCapColor: string }
   children: ReactNode
 }) {
+  const lighting = useContext(SurfaceLight)
+  const weight = lighting?.weight
+  const color = lighting?.color
   const materials = useMemo(
     /* 两个独立侧面槽默认引用同一份暖白材质，封边单独受光 */
     () => {
       if (!palette) return undefined
       const cap = new MeshStandardMaterial({ color: palette.wallCapColor, roughness: 0.9 })
       const face = new MeshStandardMaterial({ color: palette.wallFaceColor, roughness: 0.9 })
-      return [cap, face, face]
+      const plain = [cap, face, face]
+      if (!weight || !color) return { plain, lit: plain }
+      const interior = face.clone()
+      applyRoomLight(interior, new Color(color).multiplyScalar(0.45), weight)
+      return { plain, lit: [cap, interior, interior] }
     },
-    [palette],
+    [palette, weight, color],
   )
   useEffect(
     /* 仅在调色板更换或视口卸载时释放，移除单墙不影响其他墙 */
     () => () => {
-      for (const material of new Set(materials)) material.dispose()
+      if (materials)
+        for (const material of new Set([...materials.plain, ...materials.lit])) material.dispose()
     },
     [materials],
   )
@@ -51,35 +64,43 @@ function edgeKey(ax: number, ay: number, bx: number, by: number) {
   return ax < bx || (ax === bx && ay < by) ? `${ax},${ay}:${bx},${by}` : `${bx},${by}:${ax},${ay}`
 }
 
-/* 按 buffer 分组，wall 提供墙心和楼层 A 面法向，footprint 标记纵向边 */
+/** 按 buffer 分组，wall 提供墙心和楼层 A 面法向，footprint 标记纵向边，lights 按原墙分段指定两侧灯位 */
 export function groupWallFaces(
   buffer: BufferGeometry,
   wall?: { center: FloorPlanPoint; normal: FloorPlanPoint },
   footprint?: WallFootprint,
+  lights?: WallLights,
 ) {
   const normals = buffer.getAttribute('normal')
   const positions = buffer.getAttribute('position')
   const index = buffer.getIndex()
   const count = index?.count ?? normals.count
   const normal = wall?.normal
-  const sides = new Set<string>()
+  const sides = new Map<string, number>()
+  const previousOffsets = buffer.getAttribute('roomLightOffset')
+  const offsets = lights && (previousOffsets ?? new Float32BufferAttribute(positions.count * 4, 4))
+  if (previousOffsets) {
+    previousOffsets.array.fill(0)
+    previousOffsets.needsUpdate = true
+  }
   if (wall && footprint?.sideEdges) {
     const [x, z] = wall.center
-    for (const i of footprint.sideEdges) {
+    for (const [order, i] of footprint.sideEdges.entries()) {
       const a = footprint.outer[i]!
       const b = footprint.outer[i + 1]!
       /* 与 Three 的 Float32 顶点精度一致，不依赖合并重复点后的三角形顺序 */
-      sides.add(
+      sides.set(
         edgeKey(
           Math.fround(a[0] - x),
           Math.fround(z - a[1]),
           Math.fround(b[0] - x),
           Math.fround(z - b[1]),
         ),
+        order,
       )
     }
   }
-  /* start 是三角形首个索引，侧壁的三个顶点投影到平面后只有两个不同端点 */
+  /** start 是三角形首个索引，按两个平面端点匹配纵边，只有被认领的墙侧写入光照 */
   function isSide(start: number) {
     const a = index ? index.getX(start) : start
     const x = positions.getX(a)
@@ -87,7 +108,24 @@ export function groupWallFaces(
     let b = index ? index.getX(start + 1) : start + 1
     if (positions.getX(b) === x && positions.getY(b) === y)
       b = index ? index.getX(start + 2) : start + 2
-    return sides.has(edgeKey(x, y, positions.getX(b), positions.getY(b)))
+    const order = sides.get(edgeKey(x, y, positions.getX(b), positions.getY(b)))
+    if (order === undefined) return false
+    if (offsets && wall && lights) {
+      /** 接角轮廓先走 B 面正序，再走 A 面逆序，不能将同向共线的两个房间合为一段 */
+      const count = footprint!.sideEdges!.length
+      const light = order < count / 2 ? lights.b[order] : lights.a[count - 1 - order]
+      if (light) {
+        const h = getLightHeight(light.height)
+        for (let i = start; i < start + 3; i++) {
+          const v = index ? index.getX(i) : i
+          offsets.setXYZW(v,
+            (wall.center[0] - light.anchor[0] + positions.getX(v)) / h,
+            (wall.center[1] - light.anchor[1] - positions.getY(v)) / h,
+            (positions.getZ(v) - h) / h, 1)
+        }
+      }
+    }
+    return true
   }
   buffer.clearGroups()
   for (let start = 0; start < count; start += 3) {
@@ -104,6 +142,7 @@ export function groupWallFaces(
     if (previous?.materialIndex === slot) previous.count += 3
     else buffer.addGroup(start, 3, slot)
   }
+  if (offsets && !previousOffsets) buffer.setAttribute('roomLightOffset', offsets)
 }
 
 /* 让预览墙体退出射线拾取 */
@@ -121,6 +160,10 @@ export function WallRenderer({
 }) {
   const wall = WallNodeSchema.parse(node)
   const materials = useContext(WallMaterials)
+  const lighting = useContext(SurfaceLight)
+  const lights = !preview && footprint && 'sideEdges' in footprint
+    ? lighting?.receivers.walls.get(node.id)
+    : undefined
   const plan = useMemo(
     /** 正式墙优先复用楼层轮廓，单独渲染候选时从节点派生弧带 */
     () => footprint ?? getWallCurveFootprint(node as WallNode),
@@ -150,6 +193,14 @@ export function WallRenderer({
     },
     [plan, wall.height, centerX, centerZ],
   )
+  const straight = useRef<ExtrudeGeometry>(null)
+  useLayoutEffect(
+    /** 光照归属单独变化时复用墙体几何和属性缓冲，例如隔壁房间失围或重新认领 */
+    () => {
+      if (straight.current && geometry) groupWallFaces(straight.current, geometry, footprint, lights)
+    },
+    [extrusion, geometry?.rotation, footprint, lights],
+  )
   const curveMesh = extrusion?.mesh
   useEffect(
     /** 手动创建的弧墙几何随轮廓替换或卸载释放，材质仍由视口共享 */
@@ -165,7 +216,7 @@ export function WallRenderer({
     /* 长轴沿局部 X，绕 Y 负向旋转使其对齐 XZ 中心线 */
     <mesh
       name={id}
-      material={preview ? undefined : materials}
+      material={preview ? undefined : lights ? materials?.lit : materials?.plain}
       position={[center[0], extrusion ? 0 : height / 2, center[1]]}
       rotation={curveMesh ? [0, 0, 0] : extrusion ? [-Math.PI / 2, 0, 0] : [0, rotation, 0]}
       castShadow={!preview}
@@ -178,11 +229,8 @@ export function WallRenderer({
       ) : extrusion ? (
         <extrudeGeometry
           key={rotation}
+          ref={straight}
           args={[extrusion.shape, extrusion.options]}
-          onUpdate={
-            /* buffer 随接角重建，方向沿用当前墙的存储端点 */ (buffer) =>
-              groupWallFaces(buffer, geometry, footprint)
-          }
         />
       ) : (
         <boxGeometry args={[length, height, thickness]} onUpdate={groupWallFaces} />

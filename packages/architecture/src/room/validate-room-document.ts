@@ -173,7 +173,8 @@ export interface RoomMeasurement {
 
 /** nodes 为同一正式楼层的冻结节点，按房间身份读取已认领的有效净区 */
 export function getRoomMeasurements(nodes: readonly SceneSnapshot['nodes'][string][]) {
-  const plans = new Map<string, RoomMeasurement>()
+  /** 正式量测保留已求解的有向分段，供墙侧显示复用，不再从净区坐标反查墙 */
+  const plans = new Map<string, RoomMeasurement & { readonly boundary: RoomBoundary }>()
   const rooms: RoomNode[] = []
   const walls: WallNode[] = []
   for (const node of nodes) {

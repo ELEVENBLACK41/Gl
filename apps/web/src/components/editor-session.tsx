@@ -129,7 +129,7 @@ function EditableSite({
     y,
     z,
   } = levels
-  const { displayFootprints, labels, lightAnchors } = useMemo(
+  const { displayFootprints, labels, lightAnchors, receivers } = useMemo(
     /** 同一正式快照只组装一份显示数据，工具继续使用原始占地 */
     () => getRoomDisplay(levels),
     [levels],
@@ -641,6 +641,7 @@ function EditableSite({
               nightLightColor={palette?.roomNightLightColor}
               nightWeight={nightWeight}
               lightAnchors={lightAnchors}
+              receivers={receivers}
             >
               {/* 由宿主为三维视口统一提供墙面与封边的主题颜色 */}
               <WallMaterialProvider palette={palette}>

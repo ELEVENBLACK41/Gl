@@ -3,10 +3,12 @@
 
 import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
 import type { BaseNode } from '@gl/core/schema'
+import type { BlockNode } from '@gl/nodes'
 import type {} from '@react-three/fiber'
 import { createContext, type ReactNode, useContext, useEffect, useMemo } from 'react'
 import {
   BackSide,
+  type BufferGeometry,
   Color,
   DataTexture,
   Float32BufferAttribute,
@@ -17,40 +19,17 @@ import {
   Shape,
   ShapeGeometry,
   Vector2,
+  type Vector3,
 } from 'three'
+import type { createLightReceivers } from './light-receivers.js'
 import type { RoomNode } from './schema.js'
+import { applyRoomLight, getLightHeight, SurfaceLight } from './surface-light.js'
 
 const FloorMaterial = createContext<
   { floor: MeshStandardMaterial; ceiling: MeshStandardMaterial } | undefined
 >(undefined)
 type LightAnchors = ReadonlyMap<string, FloorPlanPoint>
 const RoomLightAnchors = createContext<LightAnchors | undefined>(undefined)
-
-/** material 只接收本房的暖光，color 已按完成面区分直射与反射，weight 由视口在绘制前同步 */
-function applyRoomLight(material: MeshStandardMaterial, color: Color, weight: { value: number }) {
-  /** shader 沿用标准材质的木纹和色调映射，插值平面偏移后再求衰减，避免大三角形中央偏暗 */
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.roomNightWeight = weight
-    shader.uniforms.roomLightColor = { value: color }
-    shader.vertexShader = `
-      attribute vec2 roomLightOffset;
-      varying vec2 vRoomLightOffset;
-    ${shader.vertexShader}`.replace(
-      '#include <begin_vertex>',
-      '#include <begin_vertex>\n vRoomLightOffset = roomLightOffset;',
-    )
-    shader.fragmentShader = `
-      uniform float roomNightWeight;
-      uniform vec3 roomLightColor;
-      varying vec2 vRoomLightOffset;
-    ${shader.fragmentShader}`.replace(
-      '#include <emissivemap_fragment>',
-      `#include <emissivemap_fragment>
-       float attenuation = 1.0 / (1.0 + dot(vRoomLightOffset, vRoomLightOffset));
-       totalEmissiveRadiance += diffuseColor.rgb * roomLightColor * roomNightWeight * attenuation;`,
-    )
-  }
-}
 
 /** 生成可平铺的明度纹理。每 2.4 米铺十二行错缝板，底色由主题提供，不依赖外部贴图 */
 function createWoodMap() {
@@ -85,13 +64,14 @@ function createWoodMap() {
   return map
 }
 
-/** color、ceilingColor 和 nightLightColor 来自主题，nightWeight 驱动昼夜，lightAnchors 供 children 按房间身份取灯位 */
+/** color、ceilingColor 和 nightLightColor 来自主题，nightWeight 驱动昼夜，lightAnchors 与 receivers 供 children 查询灯位和受光面 */
 export function RoomFloorMaterialProvider({
   color,
   ceilingColor,
   nightLightColor,
   nightWeight,
   lightAnchors,
+  receivers,
   children,
 }: {
   color?: string
@@ -99,6 +79,7 @@ export function RoomFloorMaterialProvider({
   nightLightColor?: string
   nightWeight?: { value: number }
   lightAnchors?: LightAnchors
+  receivers?: ReturnType<typeof createLightReceivers>
   children: ReactNode
 }) {
   const material = useMemo(
@@ -139,11 +120,21 @@ export function RoomFloorMaterialProvider({
     },
     [material],
   )
+  const lighting = useMemo(
+    /** 受光关系随正式快照替换，调整时间时沿用共享权重 */
+    () => receivers && nightLightColor && nightWeight
+      ? { receivers, color: nightLightColor, weight: nightWeight }
+      : undefined,
+    [receivers, nightLightColor, nightWeight],
+  )
   return (
     /** 向画布内的房间提供共享材质 */
     <FloorMaterial.Provider value={material}>
       {/* 灯位变化独立于共享材质的生命周期 */}
-      <RoomLightAnchors.Provider value={lightAnchors}>{children}</RoomLightAnchors.Provider>
+      <RoomLightAnchors.Provider value={lightAnchors}>
+        {/* 墙和室内物件按正式身份取受光区间 */}
+        <SurfaceLight.Provider value={lighting}>{children}</SurfaceLight.Provider>
+      </RoomLightAnchors.Provider>
     </FloorMaterial.Provider>
   )
 }
@@ -162,7 +153,7 @@ export function RoomFloorRenderer({
   const material = useContext(FloorMaterial)
   const anchor = useContext(RoomLightAnchors)?.get(node.id)
   const { floor, ceiling } = node as RoomNode
-  const lightHeight = (ceiling.height - floor.elevation) * 0.9
+  const lightHeight = getLightHeight(ceiling.height - floor.elevation)
   const geometry = useMemo(
     /** 沿净区环序保留短支墙的凹口，旋转后正面朝上 */
     () => {
@@ -172,15 +163,15 @@ export function RoomFloorRenderer({
           footprint.outer.map(/** x、z 为楼层局部米制坐标 */ ([x, z]) => new Vector2(x, -z)),
         ),
       )
+      const position = shape.getAttribute('position')
+      const offsets = new Float32BufferAttribute(position.count * 4, 4)
       if (anchor) {
         /** 灯在净高九成处，以离地高度归一化水平距离。几何局部 Y 对应楼层负 Z */
-        const position = shape.getAttribute('position')
-        const offsets = new Float32BufferAttribute(position.count * 2, 2)
         for (let i = 0; i < position.count; i++) {
-          offsets.setXY(i, (position.getX(i) - anchor[0]) / lightHeight, (-position.getY(i) - anchor[1]) / lightHeight)
+          offsets.setXYZW(i, (position.getX(i) - anchor[0]) / lightHeight, (-position.getY(i) - anchor[1]) / lightHeight, 0, 1)
         }
-        shape.setAttribute('roomLightOffset', offsets)
       }
+      shape.setAttribute('roomLightOffset', offsets)
       return shape
     },
     [footprint, anchor, lightHeight],
@@ -212,5 +203,44 @@ export function RoomFloorRenderer({
         raycast={skipFloorHit}
       />
     </group>
+  )
+}
+
+/** node 为宿主配对的 Block，只向净区内的构件提供受光材质 */
+export function useBlockSurface(node: Readonly<BaseNode>) {
+  const lighting = useContext(SurfaceLight)
+  const light = lighting?.receivers.blocks.get(node.id)
+  const anchor = light?.anchor
+  const height = light?.height
+  const color = lighting?.color
+  const weight = lighting?.weight
+  return useMemo(
+    /** 按构件变换把灯位转回局部，旋转与悬挑不使用包围盒中心代替节点原点 */
+    () => {
+      if (!anchor || !height || !color || !weight) return
+      const block = node as BlockNode
+      const [x, y, z] = block.position
+      const cos = Math.cos(block.rotation)
+      const sin = Math.sin(block.rotation)
+      const dx = anchor[0] - x
+      const dz = anchor[1] - z
+      const h = getLightHeight(height)
+      /** geometry 使用相对显示原点 origin 的顶点，不改变原有拓扑与面索引 */
+      return (geometry: BufferGeometry, origin: Vector3) => {
+        const positions = geometry.getAttribute('position')
+        const offsets = new Float32BufferAttribute(positions.count * 4, 4)
+        const lx = dx * cos - dz * sin - origin.x
+        const lz = dx * sin + dz * cos - origin.z
+        for (let i = 0; i < positions.count; i++) {
+          offsets.setXYZW(i, (positions.getX(i) - lx) / h, (positions.getZ(i) - lz) / h,
+            (positions.getY(i) + origin.y + y - h) / h, 1)
+        }
+        geometry.setAttribute('roomLightOffset', offsets)
+        const material = new MeshStandardMaterial({ color: block.color })
+        applyRoomLight(material, new Color(color).multiplyScalar(0.65), weight)
+        return material
+      }
+    },
+    [node, anchor, height, color, weight],
   )
 }

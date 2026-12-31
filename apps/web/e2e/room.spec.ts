@@ -142,7 +142,7 @@ async function checkRoomNight(page: Page, fallback: boolean) {
       for (const scene of window.roomScenes) {
         for (const object of scene.getObjectsByProperty('type', 'Mesh')) {
           const mesh = object as Mesh
-          if (!mesh.geometry.hasAttribute('roomLightOffset')) continue
+          if (mesh.geometry.type !== 'ShapeGeometry' || !mesh.geometry.hasAttribute('roomLightOffset')) continue
           const state = renderer.properties.get(mesh.material) as { currentProgram?: { program: WebGLProgram } }
           const program = state.currentProgram?.program
           if (!program) continue
@@ -181,6 +181,41 @@ test('M5-3d-1 单室夜灯随太阳高度往返，不写历史', ({ page }) => c
 
 /** page 在大气预计算失败后继续调节时刻 */
 test('M5-3d-1 基础照明按示例日出日落交接夜灯', ({ page }) => checkRoomNight(page, true))
+
+/** page 重开四房样例后切到深夜，确认十六片内墙和室内 Block 实际绑定共用夜间权重 */
+async function checkNightSurfaces(page: Page) {
+  await page.getByRole('button', { name: /^天空，/ }).click()
+  await page.getByRole('slider', { name: '太阳轨迹' }).press('End')
+  await page.getByRole('button', { name: '关闭天空面板' }).click()
+  await expect.poll(
+    /** 等待真实绘制完成，排除只有几何数据而没有绑定材质的情况 */
+    () => page.evaluate(
+      /** 统计带光照的墙面顶点，每片内墙含两个三角形 */
+      () => {
+        const renderer = window.roomRenderer
+        const gl = renderer.getContext()
+        let walls = 0
+        let blocks = 0
+        for (const scene of window.roomScenes) {
+          for (const object of scene.getObjectsByProperty('type', 'Mesh')) {
+            const mesh = object as Mesh
+            const offsets = mesh.geometry.getAttribute('roomLightOffset')
+            if (!offsets || mesh.geometry.type === 'ShapeGeometry') continue
+            const material = Array.isArray(mesh.material) ? mesh.material[1] : mesh.material
+            const state = renderer.properties.get(material) as { currentProgram?: { program: WebGLProgram } }
+            const program = state.currentProgram?.program
+            if (!program) continue
+            const location = gl.getUniformLocation(program, 'roomNightWeight')
+            if (!location || gl.getUniform(program, location) !== 1) continue
+            if (mesh.geometry.userData.blockFaceIds) blocks++
+            else for (let i = 0; i < offsets.count; i++) walls += offsets.getW(i)
+          }
+        }
+        return { walls, blocks }
+      },
+    ),
+  ).toEqual({ walls: 16 * 6, blocks: 1 })
+}
 
 /** page 从空楼层建立房间，确认只有宿主轮廓的底图不占用普通构件的命中层 */
 test('M5-3a 矩形闭合铺地，贯通分室，撤销重做后仍可放置和选择 Block', async ({ page }) => {
@@ -251,6 +286,7 @@ test('M5-3a 矩形闭合铺地，贯通分室，撤销重做后仍可放置和�
   await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled()
   if (!(await plan.isVisible())) await page.getByRole('button', { name: 'Split' }).click()
   await checkFloors(page, 4)
+  await checkNightSurfaces(page)
 })
 
 /** page 在分屏创建房间，验证手势草稿与正式改名始终按原 ID 同步 */

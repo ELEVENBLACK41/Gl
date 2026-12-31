@@ -3,10 +3,10 @@
 
 import { getRoomMeasurements } from '@gl/architecture'
 import { type RoomLabel, roomDisplay, wallDisplay } from '@gl/architecture/render'
-import type { FloorPlanPoint, FloorPlanPolygon } from '@gl/core'
+import type { FloorPlanPolygon } from '@gl/core'
 import { blockDisplay } from '@gl/nodes/render'
 import type { PlanNodeRenderer, SceneNodeRenderer } from '@gl/viewer-web'
-import { memo } from 'react'
+import { type ComponentProps, createElement, memo } from 'react'
 import { type InspectNode, inspectBlock, inspectWall } from './node-inspection'
 import { inspectRoom } from './room-inspection'
 import type { getSceneLevels } from './scene-levels'
@@ -20,10 +20,17 @@ interface NodeDisplay {
   inspect?: InspectNode
 }
 
+/** props 沿用 Block 的拾取和网格编辑，宿主配对建筑受光与通用构件渲染器 */
+function RoomBlockRenderer(props: ComponentProps<typeof blockDisplay.Renderer>) {
+  const prepareSurface = roomDisplay.useBlockSurface(props.node)
+  /** 原渲染器继续管理几何和材质生命周期 */
+  return createElement(blockDisplay.Renderer, { ...props, prepareSurface })
+}
+
 const displays: NodeDisplay[] = [
   { ...roomDisplay, inspect: inspectRoom },
   { ...wallDisplay, inspect: inspectWall },
-  { ...blockDisplay, inspect: inspectBlock },
+  { ...blockDisplay, Renderer: RoomBlockRenderer, inspect: inspectBlock },
 ]
 
 /** 根据正式 node 查找可选的属性贡献，levels 与该节点来自同一快照，operations 负责确认编辑 */
@@ -65,15 +72,16 @@ export const planRenderers = createPlanRenderers()
 export function getRoomDisplay(levels: ReturnType<typeof getSceneLevels>) {
   const { activeLevelId, levelLayers, footprints, snapshot } = levels
   let plans: Map<string, FloorPlanPolygon> | undefined
-  const lightAnchors = new Map<string, FloorPlanPoint>()
+  const receivers = roomDisplay.createLightReceivers()
   const labels: RoomLabel[] = []
   for (const layer of levelLayers) {
-    for (const [id, measurement] of getRoomMeasurements(layer.nodes)) {
+    const measurements = getRoomMeasurements(layer.nodes)
+    receivers.addLevel(layer.nodes, measurements, snapshot)
+    for (const [id, measurement] of measurements) {
       plans ??= new Map(footprints)
       plans.set(id, measurement.footprint)
-      lightAnchors.set(id, measurement.anchor)
       if (layer.id === activeLevelId) labels.push(roomDisplay.label(snapshot.nodes[id]!, measurement))
     }
   }
-  return { displayFootprints: plans ?? footprints, labels, lightAnchors }
+  return { displayFootprints: plans ?? footprints, labels, lightAnchors: receivers.lightAnchors, receivers }
 }
